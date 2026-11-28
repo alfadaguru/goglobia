@@ -2303,15 +2303,28 @@ function ensureFlightFareTimerSchema($db): void
     // column creation, because on an install where fare_tolerance_pct already exists
     // the $added block above never fires. This is version-gated via
     // APP_SCHEMA_ENSURE_VERSION (bumped to 24) so it applies once on the next deploy.
-    // ONLY stays/hotelbeds gets 2% — evidence-based: hotelbeds' OWN API payload uses
-    // tolerance 2.00 (modules/stays/hotelbeds/actions/issue.php), so it will honour a
-    // confirmed rate within 2% and we should not refund it. Every other stays supplier
-    // stays 0% (zero-loss) and is admin-tunable. GUARDED with `= 0` so we NEVER
-    // overwrite a value an admin deliberately set — idempotent + non-destructive.
-    try {
-        $db->pdo->exec("UPDATE `modules` SET `fare_tolerance_pct` = 2.00 WHERE `type` = 'stays' AND LOWER(`name`) = 'hotelbeds' AND `fare_tolerance_pct` = 0");
-    } catch (Throwable $e) {
-        error_log('ensureFlightFareTimerSchema stays-seed: ' . $e->getMessage());
+    // Each value is EVIDENCE-BASED per that supplier's own code, GUARDED with `= 0` so
+    // we NEVER overwrite a value an admin deliberately set (idempotent + non-destructive):
+    //   • hotelbeds = 2% — its OWN API payload uses tolerance 2.00
+    //       (modules/stays/hotelbeds/actions/issue.php:637): it honours a confirmed
+    //       rate within 2%, so we should not refund within that band.
+    //   • ratehawk  = 2% — its prebook sets price_increase_percent=20
+    //       (modules/stays/ratehawk/actions/issue.php:244,589), meaning the supplier
+    //       MAY return a net rate up to 20% higher; at 0% tolerance every routine
+    //       small re-price would flag a legit booking into review, so a 2% band lets
+    //       routine moves complete while still blocking anything larger (owner-chosen).
+    //   • stuba (and all others) stay 0% — no documented accepted-increase band; its
+    //       PREPARE price is reconciled live, so any move flags (zero-loss). NOT seeded.
+    $__staysSeed = [
+        'hotelbeds' => 2.00,
+        'ratehawk'  => 2.00,
+    ];
+    foreach ($__staysSeed as $__sName => $__sTol) {
+        try {
+            $db->pdo->exec("UPDATE `modules` SET `fare_tolerance_pct` = " . number_format((float) $__sTol, 2, '.', '') . " WHERE `type` = 'stays' AND LOWER(`name`) = " . $db->pdo->quote($__sName) . " AND `fare_tolerance_pct` = 0");
+        } catch (Throwable $e) {
+            error_log('ensureFlightFareTimerSchema stays-seed (' . $__sName . '): ' . $e->getMessage());
+        }
     }
 }
 
