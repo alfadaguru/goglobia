@@ -28,14 +28,14 @@ $name = fn($u) => trim(((string)($u['first_name']??'')).' '.((string)($u['last_n
                 <span class="text-[11px] text-slate-400"><?= htmlspecialchars((string)($u['created_at']??'')) ?></span>
             </div>
             <div class="flex gap-2 mt-3">
-                <form method="post" action="<?= root.admin ?>/agents/approve/<?= urlencode((string)$u['user_id']) ?>">
+                <form method="post" action="<?= root.admin ?>/agents/approve/<?= urlencode((string)$u['user_id']) ?>" data-testid="admin-agent-approve-form" data-agent="<?= htmlspecialchars((string)$u['user_id'], ENT_QUOTES) ?>">
                     <?= CSRF::tokenField() ?>
-                    <button class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                    <button data-testid="admin-agent-approve" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
                 </form>
-                <form method="post" action="<?= root.admin ?>/agents/reject/<?= urlencode((string)$u['user_id']) ?>" onsubmit="this.reason.value=prompt('Reason for rejection (optional):')||'';">
+                <form method="post" action="<?= root.admin ?>/agents/reject/<?= urlencode((string)$u['user_id']) ?>" data-testid="admin-agent-reject-form" data-agent="<?= htmlspecialchars((string)$u['user_id'], ENT_QUOTES) ?>" onsubmit="this.reason.value=prompt('Reason for rejection (optional):')||'';">
                     <?= CSRF::tokenField() ?>
                     <input type="hidden" name="reason" value="">
-                    <button class="px-3 py-1.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50">Reject</button>
+                    <button data-testid="admin-agent-reject" class="px-3 py-1.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50">Reject</button>
                 </form>
             </div>
         </div>

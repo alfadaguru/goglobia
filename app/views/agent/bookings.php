@@ -57,7 +57,7 @@ $fmt = fn($n) => number_format((float)$n, 2);
                         <td class="px-4 py-2 text-right text-slate-500"><?= $clientPrice>0 ? $ccy.' '.$fmt($clientPrice) : '—' ?></td>
                         <td class="px-4 py-2 text-right whitespace-nowrap">
                             <?php if ($unpaid && !$deadBooking && agent_can($db,'bookings','add')): ?>
-                                <a href="<?= root ?>agent/booking/<?= urlencode($inv) ?>/pay" class="text-xs px-3 py-1.5 rounded-lg bg-violet-600 text-white font-semibold hover:bg-violet-700">Pay</a>
+                                <a href="<?= root ?>agent/booking/<?= urlencode($inv) ?>/pay" data-testid="booking-pay-link" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" class="text-xs px-3 py-1.5 rounded-lg bg-violet-600 text-white font-semibold hover:bg-violet-700">Pay</a>
                             <?php elseif ($deadBooking): ?>
                                 <?php if (agent_can($db,'bookings','view')): ?>
                                     <a href="<?= root ?>agent/booking/<?= urlencode($inv) ?>/client-credit-note" target="_blank" class="text-xs text-rose-600 hover:underline">Credit note</a>
@@ -68,7 +68,7 @@ $fmt = fn($n) => number_format((float)$n, 2);
                                 $__paidPending = (($b['payment_status']??'')==='paid')
                                     && !in_array(($b['booking_status']??''), ['confirmed','issued','cancelled'], true);
                                 if ($__paidPending && agent_can($db,'bookings','add')): ?>
-                                    <button type="button" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','retry_issue')" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500 text-white font-semibold hover:bg-amber-600 mr-2">Retry issue</button>
+                                    <button type="button" data-testid="booking-action-retry_issue" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','retry_issue')" class="text-xs px-2.5 py-1 rounded-lg bg-amber-500 text-white font-semibold hover:bg-amber-600 mr-2">Retry issue</button>
                                 <?php endif; ?>
                                 <?php if (agent_can($db,'bookings','view')):
                                     // View the invoice/voucher (where eSIM QR/ICCID + other
@@ -82,22 +82,22 @@ $fmt = fn($n) => number_format((float)$n, 2);
                                     if (($b['payment_status']??'')==='paid'): ?>
                                         <a href="<?= root ?>agent/booking/<?= urlencode($inv) ?>/client-invoice" target="_blank" class="text-xs text-violet-600 hover:underline mr-2">Client invoice</a>
                                     <?php endif; ?>
-                                    <button type="button" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','resend')" class="text-xs text-slate-600 hover:underline mr-2">Resend</button>
+                                    <button type="button" data-testid="booking-action-resend" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','resend')" class="text-xs text-slate-600 hover:underline mr-2">Resend</button>
                                 <?php endif; ?>
                                 <?php
                                 // CHANGE / NO-SHOW (bookings.edit). A paid, live booking can be amended
                                 // (fare diff +/- change fee) or flagged no-show. Hidden for terminal states.
                                 $__liveForChange = !in_array(strtolower((string)($b['booking_status']??'')), ['cancelled','voided','refunded'], true);
                                 if ($__liveForChange && agent_can($db,'bookings','edit')): ?>
-                                    <button type="button" onclick="agentBookingChange('<?= htmlspecialchars($inv, ENT_QUOTES) ?>')" class="text-xs text-indigo-600 hover:underline mr-2">Change</button>
+                                    <button type="button" data-testid="booking-action-change" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingChange('<?= htmlspecialchars($inv, ENT_QUOTES) ?>')" class="text-xs text-indigo-600 hover:underline mr-2">Change</button>
                                     <?php if (strtolower((string)($b['booking_status']??'')) !== 'no_show'): ?>
-                                        <button type="button" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','mark_no_show')" class="text-xs text-amber-600 hover:underline mr-2">No-show</button>
+                                        <button type="button" data-testid="booking-action-mark_no_show" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','mark_no_show')" class="text-xs text-amber-600 hover:underline mr-2">No-show</button>
                                     <?php endif; ?>
                                 <?php endif; ?>
                                 <?php if (($b['booking_status']??'') !== 'cancelled' && agent_can($db,'bookings','refund')): ?>
-                                    <button type="button" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','refund')" class="text-xs text-red-600 hover:underline">Cancel &amp; refund</button>
+                                    <button type="button" data-testid="booking-action-refund" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','refund')" class="text-xs text-red-600 hover:underline">Cancel &amp; refund</button>
                                 <?php elseif (($b['booking_status']??'') !== 'cancelled' && agent_can($db,'bookings','cancel')): ?>
-                                    <button type="button" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','cancel')" class="text-xs text-red-600 hover:underline">Cancel</button>
+                                    <button type="button" data-testid="booking-action-cancel" data-invoice="<?= htmlspecialchars($inv, ENT_QUOTES) ?>" onclick="agentBookingAction('<?= htmlspecialchars($inv, ENT_QUOTES) ?>','cancel')" class="text-xs text-red-600 hover:underline">Cancel</button>
                                 <?php endif; ?>
                             <?php endif; ?>
                         </td>

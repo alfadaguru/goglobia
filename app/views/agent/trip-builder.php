@@ -67,9 +67,9 @@ $itemsJson = htmlspecialchars(json_encode($items ?: []), ENT_QUOTES);
                 <h2 class="font-semibold text-emerald-900">Your client accepted this proposal</h2>
                 <p class="text-sm text-emerald-800 mt-0.5 mb-3">Convert it to a booking at the quoted total, then pay from your wallet to confirm. You'll fulfil each line through the normal service flows.</p>
                 <?php if (agent_can($db,'bookings','add')): ?>
-                <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/convert" onsubmit="return confirm('Create a booking for this trip at the quoted total?');">
+                <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/convert" data-testid="trip-convert-form" onsubmit="return confirm('Create a booking for this trip at the quoted total?');">
                     <?= CSRF::tokenField() ?>
-                    <button class="px-5 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Convert to booking &amp; pay</button>
+                    <button data-testid="trip-convert-submit" class="px-5 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Convert to booking &amp; pay</button>
                 </form>
                 <?php else: ?>
                 <p class="text-[12px] text-emerald-700">An owner or a team member with booking permission can convert this.</p>
@@ -103,7 +103,7 @@ $itemsJson = htmlspecialchars(json_encode($items ?: []), ENT_QUOTES);
             <a href="<?= htmlspecialchars($shareUrl) ?>" target="_blank" class="text-violet-600 hover:underline"><?= htmlspecialchars($shareUrl) ?></a>
         </div>
         <?php endif; ?>
-        <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/send" class="space-y-3">
+        <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/send" data-testid="trip-send-form" class="space-y-3">
             <?= CSRF::tokenField() ?>
             <textarea name="client_message" rows="2" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Optional message to your client…"><?= htmlspecialchars((string)($trip['client_message'] ?? '')) ?></textarea>
             <button class="px-5 py-2.5 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900"><?= !empty($shareUrl) ? 'Re-send / refresh link' : 'Generate proposal link' ?></button>
@@ -152,18 +152,18 @@ $itemsJson = htmlspecialchars(json_encode($items ?: []), ENT_QUOTES);
 
         <?php if (!empty($canEdit)): ?>
             <?php if (!empty($linkCandidates)): ?>
-            <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/link-booking" class="flex flex-wrap items-end gap-2">
+            <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/link-booking" data-testid="trip-link-form" class="flex flex-wrap items-end gap-2">
                 <?= CSRF::tokenField() ?>
                 <div>
                     <label class="block text-[11px] uppercase text-slate-400 mb-1">Link a booking</label>
-                    <select name="invoice_id" required class="rounded-lg border border-slate-300 px-3 py-2 text-sm min-w-[260px]">
+                    <select name="invoice_id" data-testid="trip-link-select" required class="rounded-lg border border-slate-300 px-3 py-2 text-sm min-w-[260px]">
                         <option value="">Choose one of your bookings…</option>
                         <?php foreach ($linkCandidates as $c): ?>
                         <option value="<?= htmlspecialchars((string)$c['invoice_id']) ?>"><?= htmlspecialchars((string)$c['invoice_id']) ?> · <?= htmlspecialchars((string)($c['module_type'] ?? '')) ?> · <?= htmlspecialchars((string)($c['currency_markup'] ?? '')) ?> <?= number_format((float)($c['price_markup'] ?? 0), 2) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <button class="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Link</button>
+                <button data-testid="trip-link-submit" class="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Link</button>
             </form>
             <?php else: ?>
             <p class="text-[12px] text-slate-400">No unlinked agency bookings to attach. Bookings you make from the Booking Centre will appear here.</p>

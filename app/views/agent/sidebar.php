@@ -56,8 +56,11 @@ $nav = [
     </div>
     <nav class="flex-1 overflow-y-auto py-2">
         <?php foreach ($nav as [$label, $icon, $url, $show]): ?>
-            <?php if (!$show) { continue; } ?>
-            <a href="<?= root . $url ?>" class="flex items-center gap-3 px-4 py-2.5 text-sm rounded-lg mx-2 <?= $active('/' . $url) ?>">
+            <?php if (!$show) { continue; }
+                // Stable test hook: nav-<last url segment> (e.g. agent/wallet -> nav-wallet).
+                $__navKey = 'nav-' . preg_replace('/[^a-z0-9]+/', '-', strtolower(basename((string) $url)));
+            ?>
+            <a href="<?= root . $url ?>" data-testid="<?= htmlspecialchars($__navKey) ?>" class="flex items-center gap-3 px-4 py-2.5 text-sm rounded-lg mx-2 <?= $active('/' . $url) ?>">
                 <span class="material-symbols-outlined text-[20px]"><?= htmlspecialchars($icon) ?></span>
                 <span><?= htmlspecialchars($label) ?></span>
             </a>

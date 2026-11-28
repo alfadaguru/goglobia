@@ -34,9 +34,9 @@ $inv = (string)($booking['invoice_id'] ?? '');
         <?php if ($short): ?>
             <div class="px-3 py-2 rounded-lg bg-red-50 text-red-700 text-sm">Not enough wallet balance + credit line. <a href="<?= root ?>agent/wallet" class="underline font-semibold">Top up your wallet</a> and try again.</div>
         <?php else: ?>
-            <form method="post" action="<?= root ?>agent/booking/<?= urlencode($inv) ?>/pay" onsubmit="this.querySelector('button').disabled=true;">
+            <form method="post" action="<?= root ?>agent/booking/<?= urlencode($inv) ?>/pay" data-testid="booking-pay-form" onsubmit="this.querySelector('button').disabled=true;">
                 <?= CSRF::tokenField() ?>
-                <button class="w-full mt-2 px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Pay <?= $ccy ?> <?= $fmt($agentCost) ?> from wallet</button>
+                <button data-testid="booking-pay-submit" class="w-full mt-2 px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Pay <?= $ccy ?> <?= $fmt($agentCost) ?> from wallet</button>
             </form>
         <?php endif; ?>
     </div>

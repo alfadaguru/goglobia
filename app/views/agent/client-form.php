@@ -13,17 +13,17 @@ $isEdit = !empty($client);
     <div class="mb-4 px-4 py-3 rounded-lg text-sm <?= ($m['type']??'')==='success'?'bg-emerald-50 text-emerald-800':'bg-red-50 text-red-800' ?>"><?= htmlspecialchars((string)($m['text']??'')) ?></div>
     <?php endif; ?>
 
-    <form method="post" action="<?= root ?>agent/clients/save" class="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+    <form method="post" action="<?= root ?>agent/clients/save" data-testid="client-save-form" class="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <?= CSRF::tokenField() ?>
         <?php if ($isEdit): ?><input type="hidden" name="id" value="<?= (int)$client['id'] ?>"><?php endif; ?>
 
         <div class="grid sm:grid-cols-4 gap-3">
             <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Title</label><input name="title" value="<?= $v('title') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Mr/Ms"></div>
-            <div class="sm:col-span-2"><label class="block text-[11px] uppercase text-slate-400 mb-1">First name</label><input name="first_name" value="<?= $v('first_name') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+            <div class="sm:col-span-2"><label class="block text-[11px] uppercase text-slate-400 mb-1">First name</label><input name="first_name" data-testid="client-first" value="<?= $v('first_name') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
             <div class="sm:col-span-1"><label class="block text-[11px] uppercase text-slate-400 mb-1">Last name</label><input name="last_name" value="<?= $v('last_name') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
         </div>
         <div class="grid sm:grid-cols-3 gap-3">
-            <div class="sm:col-span-2"><label class="block text-[11px] uppercase text-slate-400 mb-1">Email</label><input type="email" name="email" value="<?= $v('email') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+            <div class="sm:col-span-2"><label class="block text-[11px] uppercase text-slate-400 mb-1">Email</label><input type="email" name="email" data-testid="client-email" value="<?= $v('email') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
             <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Phone</label><input name="phone" value="<?= $v('phone') ?>" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
         </div>
         <div class="grid sm:grid-cols-4 gap-3">
@@ -58,7 +58,7 @@ $isEdit = !empty($client);
         <?php endif; ?>
 
         <div class="flex gap-3">
-            <button class="px-5 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700"><?= $isEdit ? 'Save changes' : 'Add client' ?></button>
+            <button data-testid="client-save-submit" class="px-5 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700"><?= $isEdit ? 'Save changes' : 'Add client' ?></button>
             <a href="<?= root ?>agent/clients" class="px-5 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">Cancel</a>
         </div>
     </form>

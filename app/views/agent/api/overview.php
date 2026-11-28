@@ -71,9 +71,9 @@ $flash = $_SESSION['message'] ?? null; unset($_SESSION['message']);
             <span class="text-lg font-bold text-slate-800"><?= $__fee > 0 ? ($__ccy.' '.number_format($__fee,2)) : 'No charge' ?></span>
           </div>
           <?php if (!empty($ctx['is_owner'])): ?>
-          <form method="post" action="<?=root?>agent/api/pay" onsubmit="return confirm('Pay the API access fee from your wallet?');">
+          <form method="post" action="<?=root?>agent/api/pay" data-testid="api-pay-form" onsubmit="return confirm('Pay the API access fee from your wallet?');">
             <?= CSRF::tokenField() ?>
-            <button class="btn"><?= $__fee > 0 ? 'Pay from wallet' : 'Activate sandbox' ?></button>
+            <button data-testid="api-pay-submit" class="btn"><?= $__fee > 0 ? 'Pay from wallet' : 'Activate sandbox' ?></button>
           </form>
           <?php else: ?>
           <span class="text-[12px] text-slate-400">Ask the agency owner to pay the access fee.</span>

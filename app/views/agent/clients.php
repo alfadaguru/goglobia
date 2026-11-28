@@ -10,7 +10,7 @@ $name = fn($c) => trim(((string)($c['title']??'')).' '.((string)($c['first_name'
         <div><h1 class="text-xl font-bold text-slate-800">Clients</h1>
              <p class="text-sm text-slate-500">Your agency's own client book — reuse details when booking.</p></div>
         <?php if (!empty($canEdit) && agent_can($db,'clients','add')): ?>
-        <a href="<?= root ?>agent/clients/new" class="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Add client</a>
+        <a href="<?= root ?>agent/clients/new" data-testid="clients-add" class="px-4 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Add client</a>
         <?php endif; ?>
     </div>
 
@@ -34,7 +34,7 @@ $name = fn($c) => trim(((string)($c['title']??'')).' '.((string)($c['first_name'
                 <tbody>
                 <?php foreach ($clients as $c): ?>
                     <tr class="border-t border-slate-50">
-                        <td class="px-5 py-2"><a href="<?= root ?>agent/clients/<?= (int)$c['id'] ?>" class="text-violet-700 hover:underline font-medium"><?= htmlspecialchars($name($c)) ?></a></td>
+                        <td class="px-5 py-2"><a href="<?= root ?>agent/clients/<?= (int)$c['id'] ?>" data-testid="client-row-link" data-client-id="<?= (int)$c['id'] ?>" class="text-violet-700 hover:underline font-medium"><?= htmlspecialchars($name($c)) ?></a></td>
                         <td class="px-5 py-2 text-slate-500"><?= htmlspecialchars((string)($c['email']??'')) ?></td>
                         <td class="px-5 py-2 text-slate-500"><?= htmlspecialchars((string)($c['phone']??'')) ?></td>
                         <td class="px-5 py-2"><?php foreach (array_filter(array_map('trim', explode(',', (string)($c['tags']??'')))) as $t): ?><span class="inline-block px-2 py-0.5 rounded bg-violet-50 text-violet-700 text-[11px] mr-1"><?= htmlspecialchars($t) ?></span><?php endforeach; ?></td>

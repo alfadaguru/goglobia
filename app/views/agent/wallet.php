@@ -96,9 +96,9 @@ $ccy  = htmlspecialchars((string)($defaultCurrency ?? 'NGN'));
             <p class="text-sm text-slate-500">You don't have permission to set up funding. Ask an agency owner or manager.</p>
         <?php else: ?>
             <p class="text-sm text-slate-500 mb-3">Create a dedicated Naira account (NUBAN) for your agency. Transfers to it top up your wallet instantly. Available on NGN only.</p>
-            <form method="post" action="<?= root ?>agent/wallet/dva/activate">
+            <form method="post" action="<?= root ?>agent/wallet/dva/activate" data-testid="wallet-dva-form">
                 <?= CSRF::tokenField() ?>
-                <button type="submit" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">
+                <button type="submit" data-testid="wallet-dva-activate" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">
                     <span class="material-symbols-outlined text-[18px]">add_card</span> Create my virtual account
                 </button>
             </form>
@@ -114,13 +114,13 @@ $ccy  = htmlspecialchars((string)($defaultCurrency ?? 'NGN'));
             <span class="material-symbols-outlined text-violet-600">credit_card</span> Fund by card
         </h2>
         <p class="text-sm text-slate-500 mb-3">Top up instantly by card in <strong><?= htmlspecialchars((string)$displayCur) ?></strong>. Charged now; your agency wallet is credited on success.</p>
-        <form method="post" action="<?= root ?>wallet/topup" class="flex flex-wrap items-end gap-3">
+        <form method="post" action="<?= root ?>wallet/topup" data-testid="wallet-card-form" class="flex flex-wrap items-end gap-3">
             <?= CSRF::tokenField() ?>
             <div>
                 <label class="block text-[11px] uppercase text-slate-400 mb-1">Amount (<?= htmlspecialchars((string)$displayCur) ?>)</label>
-                <input type="number" name="amount" min="1" step="0.01" required placeholder="0.00" class="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                <input type="number" name="amount" data-testid="wallet-card-amount" min="1" step="0.01" required placeholder="0.00" class="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm">
             </div>
-            <button type="submit" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900">
+            <button type="submit" data-testid="wallet-card-submit" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900">
                 <span class="material-symbols-outlined text-[18px]">payments</span> Top up by card
             </button>
         </form>

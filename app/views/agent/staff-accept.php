@@ -25,17 +25,17 @@ $token = $_GET['token'] ?? '';
         <?php if (!empty($_SESSION['message'])): $m=$_SESSION['message']; unset($_SESSION['message']); ?>
         <div class="mb-4 px-4 py-3 rounded-lg text-sm <?= ($m['type']??'')==='success'?'bg-emerald-50 text-emerald-800':'bg-red-50 text-red-800' ?>"><?= htmlspecialchars((string)($m['text']??'')) ?></div>
         <?php endif; ?>
-        <form method="post" action="<?= root ?>agent/staff/accept" class="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+        <form method="post" action="<?= root ?>agent/staff/accept" data-testid="staff-accept-form" class="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <?= CSRF::tokenField() ?>
             <input type="hidden" name="token" value="<?= htmlspecialchars((string)$token) ?>">
             <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-[11px] uppercase text-slate-400 mb-1">First name</label><input name="first_name" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
-                <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Last name</label><input name="last_name" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+                <div><label class="block text-[11px] uppercase text-slate-400 mb-1">First name</label><input name="first_name" data-testid="staff-accept-first" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+                <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Last name</label><input name="last_name" data-testid="staff-accept-last" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
             </div>
             <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Email</label><input value="<?= htmlspecialchars((string)$invite['invited_email']) ?>" disabled class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500"></div>
-            <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Password</label><input type="password" name="password" required minlength="6" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
-            <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Confirm password</label><input type="password" name="confirm_password" required minlength="6" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
-            <button class="w-full px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Accept & create account</button>
+            <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Password</label><input type="password" name="password" data-testid="staff-accept-password" required minlength="6" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+            <div><label class="block text-[11px] uppercase text-slate-400 mb-1">Confirm password</label><input type="password" name="confirm_password" data-testid="staff-accept-confirm" required minlength="6" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+            <button data-testid="staff-accept-submit" class="w-full px-4 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Accept & create account</button>
         </form>
     <?php endif; ?>
 </div>

@@ -52,11 +52,11 @@ $gatedIn = (agent_api_can_mint($db, $owner) !== '');
         <?php if ($canManage): ?>
         <div class="mt-4 pt-3 border-t border-slate-100">
           <?php if ($life === 'none' || $life === 'rejected'): ?>
-            <form method="POST" action="<?=root?>agent/api/service/request" class="space-y-2">
+            <form method="POST" action="<?=root?>agent/api/service/request" data-testid="api-service-request-form" data-service="<?= htmlspecialchars($svc) ?>" class="space-y-2">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
               <input type="hidden" name="service" value="<?= htmlspecialchars($svc) ?>">
               <input class="input input-sm w-full" name="use_case" placeholder="How will you use <?= htmlspecialchars($label) ?>? (optional)" maxlength="2000">
-              <button class="btn btn-sm" <?= $gatedIn?'':'disabled' ?>>Request <?= htmlspecialchars($label) ?></button>
+              <button data-testid="api-service-request-submit" class="btn btn-sm" <?= $gatedIn?'':'disabled' ?>>Request <?= htmlspecialchars($label) ?></button>
             </form>
           <?php elseif ($life === 'requested'): ?>
             <p class="text-sm text-slate-500">Requested — awaiting sandbox access from your account manager.</p>
@@ -71,10 +71,10 @@ $gatedIn = (agent_api_can_mint($db, $owner) !== '');
               </li>
               <?php endforeach; ?>
             </ul>
-            <form method="POST" action="<?=root?>agent/api/service/certify-run">
+            <form method="POST" action="<?=root?>agent/api/service/certify-run" data-testid="api-certify-form" data-service="<?= htmlspecialchars($svc) ?>">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
               <input type="hidden" name="service" value="<?= htmlspecialchars($svc) ?>">
-              <button class="btn btn-sm" <?= !empty($cd['passed'])?'':'disabled' ?>><?= !empty($cd['passed'])?'Run certification':'Complete the checks above' ?></button>
+              <button data-testid="api-certify-submit" class="btn btn-sm" <?= !empty($cd['passed'])?'':'disabled' ?>><?= !empty($cd['passed'])?'Run certification':'Complete the checks above' ?></button>
             </form>
             <?php endif; ?>
           <?php elseif ($life === 'certifying'): ?>
