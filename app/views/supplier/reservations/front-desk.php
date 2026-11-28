@@ -85,7 +85,12 @@
       <p class="text-sm text-gray-600">Run the day — arrivals, departures, in-house, room status.</p>
     </div>
     <div class="flex items-end gap-2">
+      <?php /* Bulk customer DIRECTORY is org-wide — only show the link to staff who can open
+               it (a 'selected'-scope clerk can't, and would get a 403 dead link). The per-row
+               "customer profile →" links still work for them (single-profile is per-staffer). */ ?>
+      <?php if (!function_exists('supplier_can_orgwide') || supplier_can_orgwide($db, 'customers', 'view')): ?>
       <a href="<?= root ?>supplier/customers" class="btn secondary text-sm inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-base">groups</span> Customers</a>
+      <?php endif; ?>
       <?php if ($canEdit && $stayFilter > 0): ?>
         <a href="<?= root ?>supplier/stays/<?= $stayFilter ?>/reservations/new" class="btn primary text-sm inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-base">add</span> Walk-in</a>
         <a href="<?= root ?>supplier/groups?stay_id=<?= $stayFilter ?>" class="btn secondary text-sm inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-base">groups_3</span> Group</a>

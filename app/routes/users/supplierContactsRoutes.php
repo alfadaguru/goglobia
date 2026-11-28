@@ -216,7 +216,13 @@ $router->get('/supplier/customers/([0-9]+)', function ($id) use ($SECURE, $db) {
     SUPPLIER_OR_STAFF_AUTH($db);
     $ctx = _contacts_ctx($db);
     if ($ctx === null) { _supplier_stays_deny('Customers is not available for this account.'); }
-    if (!supplier_can_orgwide($db, 'customers', 'view')) { _supplier_stays_deny('Not authorised.'); }
+    // SINGLE-RECORD PROFILE: viewing ONE customer (the "customer profile →" link the
+    // front-desk board + reservations list show every clerk) is a legitimate per-staffer
+    // read — not bulk directory access. supplier_can_orgwide() HARD-DENIES 'selected'-scope
+    // staff, so a property-scoped clerk 403'd on a link they were shown (Report 11.25
+    // follow-up). Gate on customers:view (scope-agnostic; still org-filtered by contacts_get).
+    // The bulk DIRECTORY (/supplier/customers) keeps supplier_can_orgwide.
+    if (!supplier_can($db, 'customers', 'view')) { _supplier_stays_deny('Not authorised.'); }
     $orgId = (int) $ctx['org'];
     $contact = contacts_get($db, $orgId, (int) $id);
     if (!$contact) {

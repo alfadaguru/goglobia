@@ -79,7 +79,10 @@ $router->get('/supplier/guests/g/([0-9]+)', function ($id) use ($SECURE, $db) {
     SUPPLIER_OR_STAFF_AUTH($db);
     $c = _guests_ctx($db);
     if ($c === null) { header('Location: ' . root . 'login'); exit; }
-    if (!supplier_can_orgwide($db, 'guests', 'view')) { _supplier_stays_deny('Not authorised.'); }
+    // SINGLE guest profile (a clerk viewing one guest they're serving) — gate on guests:view,
+    // not supplier_can_orgwide which hard-denies 'selected'-scope front-desk staff (Report
+    // 11.25 follow-up). Org-scoping is still enforced below. The bulk list keeps orgwide.
+    if (!supplier_can($db, 'guests', 'view')) { _supplier_stays_deny('Not authorised.'); }
     $gid = (int) $id;
     $guest = ($c['org'] > 0) ? $db->get('stays_guests',
         ['id', 'display_name', 'phone', 'email', 'id_doc', 'nationality', 'contact_id', 'created_at'],
@@ -244,7 +247,9 @@ $router->get('/supplier/guests/([A-Za-z0-9_-]+)', function ($token) use ($SECURE
     SUPPLIER_OR_STAFF_AUTH($db);
     $c = _guests_ctx($db);
     if ($c === null) { header('Location: ' . root . 'login'); exit; }
-    if (!supplier_can_orgwide($db, 'guests', 'view')) { _supplier_stays_deny('Not authorised.'); }
+    // SINGLE guest profile — gate on guests:view (not supplier_can_orgwide, which hard-denies
+    // 'selected'-scope front-desk staff). Org-scoped below. Bulk list keeps orgwide. (11.25 fu)
+    if (!supplier_can($db, 'guests', 'view')) { _supplier_stays_deny('Not authorised.'); }
 
     $email = function_exists('guest_token_decode') ? guest_email_key(guest_token_decode($token)) : '';
     if ($email === '') { _supplier_stays_deny('Unknown guest.'); }
