@@ -94,11 +94,11 @@ $fmt = fn($n) => number_format((float)$n, 2);
         // the client never pays here (free-text lines have no live checkout).
         $st = (string)($trip['status'] ?? '');
         if (!empty($canRespond) && !empty($items)): ?>
-        <form method="post" action="<?= root ?>trip/<?= htmlspecialchars((string)$trip['ref']) ?>/respond" class="actions">
+        <form method="post" action="<?= root ?>trip/<?= htmlspecialchars((string)$trip['ref']) ?>/respond" data-testid="proposal-respond-form" class="actions">
             <?= CSRF::tokenField() ?>
             <input type="hidden" name="token" value="<?= htmlspecialchars((string)($_GET['token'] ?? '')) ?>">
-            <button type="submit" name="choice" value="accept" class="btn btn-accept">Accept proposal</button>
-            <button type="submit" name="choice" value="decline" class="btn btn-decline" onclick="return confirm('Decline this proposal?');">Decline</button>
+            <button type="submit" name="choice" value="accept" data-testid="proposal-accept" class="btn btn-accept">Accept proposal</button>
+            <button type="submit" name="choice" value="decline" data-testid="proposal-decline" class="btn btn-decline" onclick="return confirm('Decline this proposal?');">Decline</button>
         </form>
         <p class="status-note" style="padding-top:8px;color:#6b7280;font-size:12px">Accepting lets your agent finalise the booking and arrange payment.</p>
         <?php elseif ($st === 'accepted'): ?>
