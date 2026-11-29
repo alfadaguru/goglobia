@@ -197,6 +197,56 @@ if (!function_exists('supplier_activity_actor_names')) {
     }
 }
 
+if (!function_exists('supplier_activity_actor_details')) {
+    /**
+     * Full actor details for the Staff Activity log — name, email, whether they are the
+     * OWNER or STAFF, and (for staff) their assigned ROLE NAME (e.g. "Front Desk") +
+     * property scope. Returns [user_id => ['name','email','is_owner','role_name','scope']].
+     * Used by the detailed table + CSV export so every row carries who + their role.
+     */
+    function supplier_activity_actor_details($db, array $userIds, string $owner = ''): array
+    {
+        $userIds = array_values(array_unique(array_filter(array_map('strval', $userIds))));
+        if (empty($userIds)) { return []; }
+        $out = [];
+        try {
+            $users = $db->select('users', ['user_id', 'first_name', 'last_name', 'email', 'role'],
+                ['user_id' => $userIds]) ?: [];
+            // Resolve each staffer's active role_id → role name + scope in one pass.
+            $staffRows = $db->select('supplier_staff', ['staff_user_id', 'role_id'],
+                ['staff_user_id' => $userIds, 'status' => 'active']) ?: [];
+            $roleByUser = [];
+            $roleIds = [];
+            foreach ($staffRows as $s) { $roleByUser[(string) $s['staff_user_id']] = (int) $s['role_id']; if ((int) $s['role_id'] > 0) { $roleIds[] = (int) $s['role_id']; } }
+            $roleMeta = [];
+            if (!empty($roleIds)) {
+                foreach ($db->select('supplier_roles', ['id', 'name', 'scope_type'], ['id' => array_values(array_unique($roleIds))]) ?: [] as $rr) {
+                    $roleMeta[(int) $rr['id']] = ['name' => (string) $rr['name'], 'scope' => (string) ($rr['scope_type'] ?? 'all')];
+                }
+            }
+            foreach ($users as $u) {
+                $uid = (string) $u['user_id'];
+                $name = trim((string) ($u['first_name'] ?? '') . ' ' . (string) ($u['last_name'] ?? ''));
+                if ($name === '') { $name = (string) ($u['email'] ?? $uid); }
+                $isOwner = (($u['role'] ?? '') === 'supplier') || ($owner !== '' && $uid === $owner);
+                $roleName = ''; $scope = '';
+                if (!$isOwner) {
+                    $rid = $roleByUser[$uid] ?? 0;
+                    if ($rid > 0 && isset($roleMeta[$rid])) { $roleName = $roleMeta[$rid]['name']; $scope = $roleMeta[$rid]['scope']; }
+                }
+                $out[$uid] = [
+                    'name'      => $name,
+                    'email'     => (string) ($u['email'] ?? ''),
+                    'is_owner'  => $isOwner,
+                    'role_name' => $isOwner ? 'Owner' : ($roleName ?: 'No role'),
+                    'scope'     => $scope,
+                ];
+            }
+        } catch (\Throwable $e) { error_log('supplier_activity_actor_details: ' . $e->getMessage()); }
+        return $out;
+    }
+}
+
 if (!function_exists('supplier_activity_query')) {
     /**
      * Fetch staff-activity rows for an org with optional filters, for the viewer.

@@ -246,17 +246,19 @@ $router->get('/supplier/staff-activity', function () use ($SECURE, $db) {
     $events = ($orgId > 0 && function_exists('supplier_activity_query'))
         ? supplier_activity_query($db, $orgId, $filters, 500) : [];
 
-    // Actor names for display + the staff filter dropdown (this org's staff + owner).
+    // Full actor DETAILS (name + email + role name + owner/staff) for every actor in the
+    // results — so each row shows WHO + their ROLE. Includes all active staff + owner so
+    // the filter dropdown lists everyone, even a staffer with no rows yet.
     $actorIds = array_map(static fn($e) => (string) ($e['actor_user_id'] ?? ''), $events);
-    $actorNames = function_exists('supplier_activity_actor_names') ? supplier_activity_actor_names($db, $actorIds) : [];
-    // Full staff list for the dropdown (so you can filter even on a staffer with 0 rows yet).
-    $staffList = [];
+    $staffIds = [];
     try {
-        $rows = $db->select('supplier_staff', ['staff_user_id'], ['owner_user_id' => $owner, 'status' => 'active']) ?: [];
-        $ids = array_map(static fn($r) => (string) $r['staff_user_id'], $rows);
-        $ids[] = $owner;
-        $staffList = function_exists('supplier_activity_actor_names') ? supplier_activity_actor_names($db, $ids) : [];
+        foreach ($db->select('supplier_staff', ['staff_user_id'], ['owner_user_id' => $owner, 'status' => 'active']) ?: [] as $r) { $staffIds[] = (string) $r['staff_user_id']; }
     } catch (\Throwable $e) {}
+    $allIds = array_values(array_unique(array_merge($actorIds, $staffIds, [$owner])));
+    $actorDetails = function_exists('supplier_activity_actor_details') ? supplier_activity_actor_details($db, $allIds, $owner) : [];
+    // Dropdown list: user_id => "Name — Role".
+    $staffList = [];
+    foreach ($actorDetails as $uid => $d) { $staffList[$uid] = $d['name'] . ' — ' . $d['role_name']; }
     $eventLabels = function_exists('supplier_activity_event_labels') ? supplier_activity_event_labels() : [];
     // Properties for the property filter.
     $propList = [];
@@ -268,6 +270,72 @@ $router->get('/supplier/staff-activity', function () use ($SECURE, $db) {
     require_once views . "includes/header.php";
     require_once views . "supplier/staff-activity.php";
     require_once views . "includes/footer.php";
+});
+
+// GET /supplier/staff-activity/export.csv — CSV download of the staff activity log.
+// Same owner/rbac gate + same filters as the viewer, so you export EXACTLY what the
+// current filter view shows (just a higher row cap). One row per action:
+// Date/time, Staff member, Role, Action, Subject type, Subject id, Property, IP.
+$router->get('/supplier/staff-activity/export.csv', function () use ($SECURE, $db) {
+    SUPPLIER_OR_STAFF_AUTH($db);
+    $ctx = supplier_acting_context($db);
+    if ($ctx === null || !empty($ctx['is_admin'])) { header('Location: ' . root . 'login'); exit; }
+    if (!function_exists('supplier_can') || !supplier_can($db, 'rbac', 'view')) {
+        if (function_exists('_supplier_stays_deny')) { _supplier_stays_deny('You are not authorised to export the staff activity log.'); }
+        header('Location: ' . root . 'supplier/dashboard'); exit;
+    }
+    $owner = (string) $ctx['owner'];
+    $orgId = function_exists('supplier_org_for_owner') ? (int) supplier_org_for_owner($db, $owner) : 0;
+
+    $filters = [
+        'actor'   => trim((string) ($_GET['actor'] ?? '')),
+        'event'   => trim((string) ($_GET['event'] ?? '')),
+        'from'    => trim((string) ($_GET['from'] ?? '')),
+        'to'      => trim((string) ($_GET['to'] ?? '')),
+        'stay_id' => (int) ($_GET['stay_id'] ?? 0),
+        'q'       => trim((string) ($_GET['q'] ?? '')),
+    ];
+    // Export a larger slice than the on-screen 500 (cap is 2000 in the query helper).
+    $events = ($orgId > 0 && function_exists('supplier_activity_query'))
+        ? supplier_activity_query($db, $orgId, $filters, 2000) : [];
+
+    // Full actor details (name + email + ROLE NAME + owner/staff) + property names.
+    $actorDetails = function_exists('supplier_activity_actor_details')
+        ? supplier_activity_actor_details($db, array_map(static fn($e) => (string) ($e['actor_user_id'] ?? ''), $events), $owner) : [];
+    $eventLabels = function_exists('supplier_activity_event_labels') ? supplier_activity_event_labels() : [];
+    $propMap = [];
+    try { foreach ($db->select('stays', ['id', 'name'], ['user_id' => $owner]) ?: [] as $p) { $propMap[(int) $p['id']] = (string) $p['name']; } } catch (\Throwable $e) {}
+
+    // Stream the CSV. Filename carries the date so multiple exports don't collide.
+    $fname = 'staff-activity-' . date('Y-m-d') . '.csv';
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $fname . '"');
+    header('Cache-Control: no-store');
+    $out = fopen('php://output', 'w');
+    // UTF-8 BOM so Excel opens accented names correctly.
+    fwrite($out, "\xEF\xBB\xBF");
+    fputcsv($out, ['Date/time', 'Staff member', 'Email', 'Role', 'Type', 'Action', 'Subject', 'Subject ID', 'Property', 'IP']);
+    foreach ($events as $e) {
+        $meta = json_decode((string) ($e['meta'] ?? ''), true); if (!is_array($meta)) { $meta = []; }
+        $actor = (string) ($e['actor_user_id'] ?? '');
+        $d = $actorDetails[$actor] ?? ['name' => $actor, 'email' => '', 'role_name' => '', 'is_owner' => false];
+        $ev   = (string) ($e['event'] ?? '');
+        $stay = (int) ($meta['stay_id'] ?? 0);
+        fputcsv($out, [
+            (string) ($e['created_at'] ?? ''),
+            (string) $d['name'],
+            (string) $d['email'],
+            (string) $d['role_name'],
+            !empty($d['is_owner']) ? 'Owner' : 'Staff',
+            (string) ($meta['label'] ?? ($eventLabels[$ev] ?? $ev)),
+            (string) ($e['subject_type'] ?? ''),
+            (string) ($e['subject_id'] ?? ''),
+            $stay > 0 ? ($propMap[$stay] ?? ('#' . $stay)) : '',
+            (string) ($e['ip'] ?? ''),
+        ]);
+    }
+    fclose($out);
+    exit;
 });
 
 // GET /supplier/integrations — read-only integrations & API info (PMS #59). Honest
