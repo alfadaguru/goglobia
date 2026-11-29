@@ -57,16 +57,23 @@ if ($visaInfo && !empty($visaInfo['prices'])) {
     $prices = json_decode($visaInfo['prices'], true);
     if (is_array($prices)) {
         foreach ($prices as $variantKey => $variant) {
-            // Find specific matching variant
-            if ($variant['visa_type'] === $visaType && $variant['processing_speed'] === $processingSpeed) {
+            if (!is_array($variant)) { continue; }
+            // Find specific matching variant (guard the match keys too — a malformed
+            // variant missing visa_type/processing_speed must not fatal the page).
+            if (($variant['visa_type'] ?? null) === $visaType && ($variant['processing_speed'] ?? null) === $processingSpeed) {
                 $selectedVariantKey = (string) $variantKey;
                 // Update visaInfo with variant data for consistent access
-                $visaInfo['total_price'] = $variant['total_price'];
-                $visaInfo['currency'] = $variant['currency'];
-                $visaInfo['govt_fee'] = $variant['govt_fee'];
-                $visaInfo['service_fee'] = $variant['service_fee'];
-                $visaInfo['entry_type'] = $variant['entry_type'];
-                $visaInfo['duration_days'] = $variant['duration_days'];
+                // Null-coalesce every optional variant field: an admin can save a price
+                // variant without entry_type / duration_days (they are not enforced at
+                // save time), and reading them unchecked here fatals the WHOLE booking
+                // page ("Undefined array key") — turning a priced visa into a 500. Guard
+                // all of them so a partially-filled variant still renders.
+                $visaInfo['total_price'] = $variant['total_price'] ?? 0;
+                $visaInfo['currency'] = $variant['currency'] ?? 'USD';
+                $visaInfo['govt_fee'] = $variant['govt_fee'] ?? 0;
+                $visaInfo['service_fee'] = $variant['service_fee'] ?? 0;
+                $visaInfo['entry_type'] = $variant['entry_type'] ?? '';
+                $visaInfo['duration_days'] = $variant['duration_days'] ?? '';
                 
                 $pricePerPerson = (float)$variant['total_price'];
                 $currency = $variant['currency'] ?: 'USD';
