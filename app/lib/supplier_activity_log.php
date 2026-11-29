@@ -464,11 +464,20 @@ if (!function_exists('supplier_activity_label')) {
             $t = translateTo($key, $lang);
             if (is_string($t) && $t !== '' && $t !== $key) { return $t; }
         }
-        // 2) Stored English label from our own logger.
-        if (!empty($meta['label'])) { return (string) $meta['label']; }
-        // 3) Friendly map of a raw event key (from other code).
+        // 2) Raw event keys from OTHER code (no meta.label_key): try a derived translation
+        // key first (e.g. 'checkout.completed' → 'activity_checkout_completed'), so even
+        // those older rows translate; else the English friendly map; else the stored label.
         $raw = supplier_activity_raw_event_labels();
-        if (isset($raw[$event])) { return $raw[$event]; }
+        if (isset($raw[$event]) && empty($meta['label_key'])) {
+            $derived = 'activity_' . preg_replace('/[^a-z0-9]+/', '_', strtolower($event));
+            if (function_exists('translateTo')) {
+                $t = translateTo($derived, $lang);
+                if (is_string($t) && $t !== '' && $t !== $derived) { return $t; }
+            }
+            return $raw[$event];
+        }
+        // 3) Stored English label from our own logger.
+        if (!empty($meta['label'])) { return (string) $meta['label']; }
         // 4) Tidy fallback: 'gl.cost_center.created' → 'Gl cost center created'.
         $pretty = ucfirst(str_replace(['.', '_'], ' ', $event));
         return $pretty !== '' ? $pretty : 'Action';

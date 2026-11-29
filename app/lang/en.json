@@ -4105,5 +4105,17 @@
   "activity_view_roles": "Viewed roles & permissions",
   "activity_view_staff": "Viewed staff",
   "activity_view_activity": "Viewed the activity feed",
-  "activity_view_page": "Viewed a page"
+  "activity_view_page": "Viewed a page",
+  "activity_checkout_completed": "Completed a checkout",
+  "activity_department_created": "Created a department",
+  "activity_trust_bank_recorded": "Recorded a trust bank account",
+  "activity_gl_cost_center_created": "Created a GL cost centre",
+  "activity_task_created": "Created a task",
+  "activity_property_submitted": "Submitted a property for review",
+  "activity_session_rotated": "Rotated their session",
+  "activity_night_audit_closed": "Closed a night audit",
+  "activity_reauth_failed": "Failed a re-authentication",
+  "activity_privacy_export": "Exported guest data (privacy)",
+  "activity_privacy_erase": "Erased guest data (privacy)",
+  "activity_config_changed": "Changed a configuration"
 }
