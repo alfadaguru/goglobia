@@ -889,7 +889,7 @@ $router->post(admin.'/visa-bookings/update-status', function () use ($SECURE,$db
     }
 
     // Load the real visa booking from the generic bookings table.
-    $existing = $db->get('bookings', ['id', 'booking_data'], ['AND' => ['id' => $id, 'module' => 'visa']]);
+    $existing = $db->get('bookings', ['id', 'booking_data', 'invoice_id', 'email', 'first_name', 'last_name', 'phone', 'phone_country_code'], ['AND' => ['id' => $id, 'module' => 'visa']]);
     if (!$existing) {
         $_SESSION['message'] = ['type' => 'error', 'text' => T::booking_not_found ?? 'Booking not found'];
         redirect($_SERVER['HTTP_REFERER'] ?? root . admin . '/visa-bookings');
@@ -944,8 +944,39 @@ $router->post(admin.'/visa-bookings/update-status', function () use ($SECURE,$db
                 'type' => 'success',
                 'text' => T::booking_updated_successfully ?? 'Booking status updated successfully'
             ];
-            
-            // TODO: Send email notification to customer about status change
+
+            // NOTIFY THE CUSTOMER of the visa status change (2026-11-29 — replaces the
+            // old unimplemented TODO). Best-effort: a mail failure must NEVER block the
+            // status update. Per-status honest content; rejection includes the reason.
+            $__custEmail = trim((string) ($existing['email'] ?? ''));
+            if ($__custEmail !== '' && filter_var($__custEmail, FILTER_VALIDATE_EMAIL) && function_exists('SENDEMAIL')) {
+                try {
+                    $__custName = trim(((string) ($existing['first_name'] ?? '')) . ' ' . ((string) ($existing['last_name'] ?? '')));
+                    $__inv      = (string) ($existing['invoice_id'] ?? '');
+                    $__appName  = (string) ($GLOBALS['app']['name'] ?? 'GoGlobia');
+                    $__invUrl   = rtrim((string) root, '/') . '/invoice/visa/' . $__inv;
+                    // Subject + body copy per granular visa status. Honest, no false promises.
+                    $__map = [
+                        'processing' => ['Your visa application is being processed', 'Good news — our visa specialists have started processing your application. We will update you as it progresses.'],
+                        'approved'   => ['Your visa application has been approved', 'Congratulations! Your visa application has been approved. Our team will share the next steps and your visa document shortly.'],
+                        'completed'  => ['Your visa is ready', 'Your visa has been issued and your application is complete. Please check your invoice page for details and any attached documents.'],
+                        'rejected'   => ['Update on your visa application', 'We’re sorry — your visa application was not successful at this stage.' . (!empty($bd['rejection_reason']) ? (' Reason: ' . htmlspecialchars((string) $bd['rejection_reason'], ENT_QUOTES, 'UTF-8') . '.') : '') . ' Our team will reach out to discuss your options.'],
+                        'cancelled'  => ['Your visa application was cancelled', 'Your visa application has been cancelled. If this was unexpected, please contact our team.'],
+                        'pending'    => ['Your visa application is under review', 'Your visa application is under review by our specialists. We will notify you as soon as there is an update.'],
+                    ];
+                    [$__subj, $__msg] = $__map[$booking_status] ?? $__map['pending'];
+                    $__safeName = htmlspecialchars($__custName !== '' ? $__custName : 'Traveller', ENT_QUOTES, 'UTF-8');
+                    $__html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.6">'
+                        . '<p>Dear ' . $__safeName . ',</p>'
+                        . '<p>' . $__msg . '</p>'
+                        . ($__inv !== '' ? ('<p>Reference: <strong>' . htmlspecialchars($__inv, ENT_QUOTES, 'UTF-8') . '</strong><br>'
+                            . 'View your application: <a href="' . htmlspecialchars($__invUrl, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($__invUrl, ENT_QUOTES, 'UTF-8') . '</a></p>') : '')
+                        . '<p>Warm regards,<br>' . htmlspecialchars($__appName, ENT_QUOTES, 'UTF-8') . ' Visa Team</p></div>';
+                    SENDEMAIL($__custEmail, ($__custName !== '' ? $__custName : 'Traveller'), $__subj, $__html);
+                } catch (\Throwable $__e) {
+                    error_log('VISA status-change email failed (invoice ' . ($existing['invoice_id'] ?? '?') . '): ' . $__e->getMessage());
+                }
+            }
         } else {
             $_SESSION['message'] = [
                 'type' => 'error',
