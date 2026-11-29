@@ -51,6 +51,21 @@ $router->get(admin.'/reports/booking-logs(.*)', function () use ($SECURE, $db) {
     require_once views."includes/footer.php";
 });
 
+// Notification Logs — the delivery log for email/WhatsApp/SMS sends (logs_notification,
+// written by notify_log()). Surfaces failures such as "recipient is not a WhatsApp
+// user" so silent non-deliveries are visible. Same gate as the other report/log pages.
+$router->get(admin.'/reports/notification-logs(.*)', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    admin_require($db, 'reports', 'view');
+
+    $title = 'Notification Logs - ' . $GLOBALS['app']['home_title'];
+    $description = 'Email / WhatsApp / SMS delivery log';
+
+    require_once views."includes/header.php";
+    require_once views."admin/reports/notification-logs.php";
+    require_once views."includes/footer.php";
+});
+
 // Search Logs
 $router->get(admin.'/reports/search-logs(.*)', function () use ($SECURE, $db) {
     // R-01 (admin-reports audit): use the SAME gate as the computed reports
