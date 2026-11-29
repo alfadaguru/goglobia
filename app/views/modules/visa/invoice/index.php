@@ -296,12 +296,26 @@ $getVisaDocumentItems = function ($traveler) {
                     </div>
                     <?php endif; ?>
 
+                    <?php
+                    // ONLINE PAYMENT (2026-11-29): a PRICED visa (price_markup > 0) that is
+                    // NOT yet paid gets the shared payment UI (gateway select + pay button +
+                    // Paystack), exactly like every other service. An INQUIRY visa
+                    // (price_markup <= 0) keeps the "Under Review / we'll call you" flow —
+                    // nothing to pay. An already-PAID visa shows the status card only.
+                    $__visaPayable = ((float) ($booking['price_markup'] ?? 0) > 0)
+                        && strtolower((string) ($booking['payment_status'] ?? 'unpaid')) !== 'paid';
+                    if ($__visaPayable):
+                        $moduleType = 'visa';
+                        include __DIR__ . '/../../../includes/invoice/summary.php';
+                    endif;
+                    ?>
+
                     <!-- STATUS CARD -->
                     <div class="card p-0 overflow-hidden">
                         <div class="card-header">
                             <div>
                                 <span class="card-header-icon">info</span>
-                                <h3>Inquiry Status</h3>
+                                <h3><?php echo $__visaPayable ? 'Application Status' : 'Inquiry Status'; ?></h3>
                             </div>
                         </div>
                         <div class="card-body">
@@ -394,6 +408,33 @@ $getVisaDocumentItems = function ($traveler) {
 <script>
 function downloadInvoice() {
     window.location.href = '<?= root ?>api/visa/booking/download-invoice/<?= $invoiceId ?>';
+}
+
+// processPayment(): called by the shared summary.php pay button for a PRICED visa.
+// Mirrors every other service's invoice — POST invoice_id + gateway_id to the central
+// /payment/process (with the page CSRF token, since form.submit() bypasses the global
+// interceptor). Paystack then confirms the visa (pg_confirms_on_payment_module('visa')).
+function processPayment() {
+    const gateway = document.getElementById('payment_gateway') ? document.getElementById('payment_gateway').value : '';
+    if (!gateway) {
+        alert('<?= T::select_payment_method ?? 'Please select a payment method' ?>');
+        return;
+    }
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '<?= root ?>payment/process';
+    const __csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    if (__csrfMeta && __csrfMeta.content) {
+        const csrfInput = document.createElement('input');
+        csrfInput.type = 'hidden'; csrfInput.name = 'csrf_token'; csrfInput.value = __csrfMeta.content;
+        form.appendChild(csrfInput);
+    }
+    const invoiceInput = document.createElement('input');
+    invoiceInput.type = 'hidden'; invoiceInput.name = 'invoice_id'; invoiceInput.value = '<?= $invoiceId ?>';
+    const gatewayInput = document.createElement('input');
+    gatewayInput.type = 'hidden'; gatewayInput.name = 'gateway_id'; gatewayInput.value = gateway;
+    form.appendChild(invoiceInput); form.appendChild(gatewayInput);
+    document.body.appendChild(form); form.submit();
 }
 
 function openResendModal() {
