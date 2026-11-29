@@ -195,11 +195,11 @@ function visaSearchData() {
                 }' x-init="initPanel(); $watch(&quot;open&quot;, value => fromOpen = value)">
                     <input type="hidden" name="from_country" x-bind:value="selected">
 
-                    <div id="vfc_t" @click="togglePanel()" class="flex items-center w-full h-full">
+                    <div id="vfc_t" @click="togglePanel()" data-testid="visa-from-trigger" class="flex items-center w-full h-full">
                         <span class="field-box-icon material-symbols-outlined">flag</span>
                         <div class="field-box-content">
                             <div class="field-box-label"><?= T::from ?> <?= T::country ?></div>
-                            <div class="field-box-input truncate" x-text="getSelectedName()"><?= T::select ?? 'Select' ?></div>
+                            <div class="field-box-input truncate" x-text="getSelectedName()" data-testid="visa-from-value"><?= T::select ?? 'Select' ?></div>
                         </div>
                     </div>
 
@@ -215,12 +215,12 @@ function visaSearchData() {
                         <div class="px-3 pt-3 pb-2 bg-white flex-shrink-0 lg:sticky lg:top-0 lg:z-10">
                             <div class="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200 focus-within:border-[#1570ef] transition-colors">
                                 <span class="material-symbols-outlined text-slate-400 flex-shrink-0" style="font-size:16px">search</span>
-                                <input type="text" id="vfc_q" x-model="searchQuery" @click.stop placeholder="<?= T::search ?? 'Search' ?>..." autocomplete="off" class="bg-transparent text-sm text-slate-700 placeholder:text-slate-400 outline-none w-full">
+                                <input type="text" id="vfc_q" x-model="searchQuery" @click.stop data-testid="visa-from-search" placeholder="<?= T::search ?? 'Search' ?>..." autocomplete="off" class="bg-transparent text-sm text-slate-700 placeholder:text-slate-400 outline-none w-full">
                             </div>
                         </div>
                         <div class="flex-1 overflow-y-auto lg:flex-none lg:overflow-visible pb-1">
                             <template x-for="country in filteredCountries" :key="country.iso">
-                                <div class="flex items-center gap-2 px-3 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors" :class="selected===country.iso?'text-primary':'text-slate-700'" @click="selectCountry(country)">
+                                <div class="flex items-center gap-2 px-3 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors" :class="selected===country.iso?'text-primary':'text-slate-700'" @click="selectCountry(country)" data-testid="visa-from-option" :data-iso="country.iso">
                                     <span class="material-symbols-outlined text-[18px]" :class="selected===country.iso?'text-primary':'text-slate-400'">flag</span>
                                     <span class="text-sm" x-text="country.nicename"></span>
                                     <span x-show="selected===country.iso" class="material-symbols-outlined text-[18px] text-primary ml-auto">check_circle</span>
@@ -255,11 +255,11 @@ function visaSearchData() {
                 }' x-init="initPanel(); $watch(&quot;open&quot;, value => toOpen = value)">
                     <input type="hidden" name="to_country" x-bind:value="selected">
 
-                    <div id="vtc_t" @click="togglePanel()" class="flex items-center w-full h-full">
+                    <div id="vtc_t" @click="togglePanel()" data-testid="visa-to-trigger" class="flex items-center w-full h-full">
                         <span class="field-box-icon material-symbols-outlined">public</span>
                         <div class="field-box-content">
                             <div class="field-box-label"><?= T::to ?> <?= T::country ?></div>
-                            <div class="field-box-input truncate" x-text="getSelectedName()"><?= T::select ?? 'Select' ?></div>
+                            <div class="field-box-input truncate" x-text="getSelectedName()" data-testid="visa-to-value"><?= T::select ?? 'Select' ?></div>
                         </div>
                     </div>
 
@@ -275,12 +275,12 @@ function visaSearchData() {
                         <div class="px-3 pt-3 pb-2 bg-white flex-shrink-0 lg:sticky lg:top-0 lg:z-10">
                             <div class="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200 focus-within:border-[#1570ef] transition-colors">
                                 <span class="material-symbols-outlined text-slate-400 flex-shrink-0" style="font-size:16px">search</span>
-                                <input type="text" id="vtc_q" x-model="searchQuery" @click.stop placeholder="<?= T::search ?? 'Search' ?>..." autocomplete="off" class="bg-transparent text-sm text-slate-700 placeholder:text-slate-400 outline-none w-full">
+                                <input type="text" id="vtc_q" x-model="searchQuery" @click.stop data-testid="visa-to-search" placeholder="<?= T::search ?? 'Search' ?>..." autocomplete="off" class="bg-transparent text-sm text-slate-700 placeholder:text-slate-400 outline-none w-full">
                             </div>
                         </div>
                         <div class="flex-1 overflow-y-auto lg:flex-none lg:overflow-visible pb-1">
                             <template x-for="country in filteredCountries" :key="country.iso">
-                                <div class="flex items-center gap-2 px-3 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors" :class="selected===country.iso?'text-primary':'text-slate-700'" @click="selectCountry(country)">
+                                <div class="flex items-center gap-2 px-3 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors" :class="selected===country.iso?'text-primary':'text-slate-700'" @click="selectCountry(country)" data-testid="visa-to-option" :data-iso="country.iso">
                                     <span class="material-symbols-outlined text-[18px]" :class="selected===country.iso?'text-primary':'text-slate-400'">public</span>
                                     <span class="text-sm" x-text="country.nicename"></span>
                                     <span x-show="selected===country.iso" class="material-symbols-outlined text-[18px] text-primary ml-auto">check_circle</span>
@@ -458,7 +458,7 @@ function visaSearchData() {
 
         <!-- Search Button -->
         <div class="col-span-1 md:col-span-2 lg:col-span-1">
-        <button type="submit" class="btn w-full h-[58px] rounded-lg flex items-center justify-center p-0" :disabled="isSearching" title="<?= T::check_visa ?? 'Check Visa' ?>" aria-label="<?= T::check_visa ?? 'Check Visa' ?>">
+        <button type="submit" data-testid="visa-search-submit" class="btn w-full h-[58px] rounded-lg flex items-center justify-center p-0" :disabled="isSearching" title="<?= T::check_visa ?? 'Check Visa' ?>" aria-label="<?= T::check_visa ?? 'Check Visa' ?>">
                 <svg x-show="!isSearching" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M15.4838 15.5099L18.3073 18.3334M17.4925 10.616C17.4925 14.454 14.3916 17.5654 10.5666 17.5654C6.74147 17.5654 3.64062 14.454 3.64062 10.616C3.64062 6.77801 6.74147 3.66669 10.5666 3.66669C14.3916 3.66669 17.4925 6.77801 17.4925 10.616Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
                 <svg x-show="isSearching" style="display: none;" class="animate-spin" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.5"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>
             </button>

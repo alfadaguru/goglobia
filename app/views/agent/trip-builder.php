@@ -28,32 +28,32 @@ $itemsJson = htmlspecialchars(json_encode($items ?: []), ENT_QUOTES);
     <?php endif; ?>
 
     <!-- Line editor -->
-    <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/lines" class="rounded-xl border border-slate-200 bg-white p-5 mb-5">
+    <form method="post" action="<?= root ?>agent/trips/<?= $ref ?>/lines" data-testid="trip-lines-form" class="rounded-xl border border-slate-200 bg-white p-5 mb-5">
         <?= CSRF::tokenField() ?>
         <div class="flex items-center justify-between mb-3">
             <h2 class="font-semibold text-slate-800">Itinerary items</h2>
-            <?php if (!empty($canEdit)): ?><button type="button" @click="add()" class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">+ Add item</button><?php endif; ?>
+            <?php if (!empty($canEdit)): ?><button type="button" @click="add()" data-testid="trip-add-line" class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">+ Add item</button><?php endif; ?>
         </div>
-        <div class="space-y-2">
+        <div class="space-y-2" data-testid="trip-lines-container">
             <template x-for="(l,i) in lines" :key="i">
-                <div class="grid grid-cols-12 gap-2 items-center">
-                    <select :name="'line_service['+i+']'" x-model="l.service" class="col-span-3 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'disabled':'' ?>>
+                <div class="grid grid-cols-12 gap-2 items-center" :data-testid="'trip-line-row-'+i">
+                    <select :name="'line_service['+i+']'" x-model="l.service" :data-testid="'trip-line-service-'+i" class="col-span-3 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'disabled':'' ?>>
                         <option value="">Service…</option>
                         <template x-for="s in services" :key="s"><option :value="s" x-text="s"></option></template>
                     </select>
-                    <input :name="'line_title['+i+']'" x-model="l.title" placeholder="Description" class="col-span-5 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
-                    <input :name="'line_qty['+i+']'" type="number" min="1" x-model="l.qty" class="col-span-1 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
-                    <input :name="'line_price['+i+']'" type="number" min="0" step="0.01" x-model="l.price" placeholder="Price" class="col-span-2 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
-                    <?php if (!empty($canEdit)): ?><button type="button" @click="rm(i)" class="col-span-1 text-red-500 hover:text-red-700"><span class="material-symbols-outlined text-[18px]">delete</span></button><?php endif; ?>
+                    <input :name="'line_title['+i+']'" x-model="l.title" :data-testid="'trip-line-title-'+i" placeholder="Description" class="col-span-5 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
+                    <input :name="'line_qty['+i+']'" type="number" min="1" x-model="l.qty" :data-testid="'trip-line-qty-'+i" class="col-span-1 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
+                    <input :name="'line_price['+i+']'" type="number" min="0" step="0.01" x-model="l.price" :data-testid="'trip-line-price-'+i" placeholder="Price" class="col-span-2 rounded-lg border border-slate-300 px-2 py-2 text-sm" <?= empty($canEdit)?'readonly':'' ?>>
+                    <?php if (!empty($canEdit)): ?><button type="button" @click="rm(i)" :data-testid="'trip-line-remove-'+i" class="col-span-1 text-red-500 hover:text-red-700"><span class="material-symbols-outlined text-[18px]">delete</span></button><?php endif; ?>
                 </div>
             </template>
             <p x-show="lines.length===0" class="text-sm text-slate-400">No items yet. Add flights, hotels, tours, etc.</p>
         </div>
         <div class="flex items-center justify-between mt-4 pt-3 border-t border-slate-100">
             <span class="text-sm text-slate-500">Total</span>
-            <span class="text-lg font-bold text-slate-800"><?= $ccy ?> <span x-text="total.toLocaleString()"></span></span>
+            <span class="text-lg font-bold text-slate-800"><?= $ccy ?> <span x-text="total.toLocaleString()" data-testid="trip-lines-total"></span></span>
         </div>
-        <?php if (!empty($canEdit)): ?><button class="mt-3 px-5 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Save itinerary</button><?php endif; ?>
+        <?php if (!empty($canEdit)): ?><button data-testid="trip-lines-save" class="mt-3 px-5 py-2.5 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:bg-violet-700">Save itinerary</button><?php endif; ?>
     </form>
 
     <!-- GAP-1: Client decision + convert-to-booking. Surfaces the next action once

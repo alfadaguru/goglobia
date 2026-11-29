@@ -775,7 +775,7 @@ function flightSearchData() {
         <div class="relative">
 
             <!-- TRIGGER — BORDER BECOMES ROUNDED-T WHEN OPEN SO PANEL CONNECTS FLUSH -->
-            <div id="fl_from_trigger" @click="openFrom()" class="relative flex items-center h-[58px] pl-11 pr-4 cursor-pointer bg-white border transition-colors duration-200"
+            <div id="fl_from_trigger" @click="openFrom()" data-testid="flight-from-trigger" class="relative flex items-center h-[58px] pl-11 pr-4 cursor-pointer bg-white border transition-colors duration-200"
                 :class="fromOpen
                     ? 'border-[#1570ef] border-b-0 rounded-t-lg'
                     : 'border-[#d8dce3] rounded-lg hover:bg-[#f2f4f7] hover:border-[#98a2b3]'">
@@ -811,7 +811,7 @@ function flightSearchData() {
                 <div class="px-3 pt-3 pb-2 bg-white flex-shrink-0 lg:sticky lg:top-0 lg:z-10">
                     <div class="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200 focus-within:border-[#1570ef] transition-colors">
                         <span class="material-symbols-outlined text-slate-400 flex-shrink-0" style="font-size:16px">search</span>
-                        <input type="text" id="fl_from_q" x-model="fromQuery" @click.stop
+                        <input type="text" id="fl_from_q" x-model="fromQuery" @click.stop data-testid="flight-from-search"
                             @input.debounce.300ms="handleFromInput()"
                             placeholder="<?=T::departure_city_airport?>"
                             autocomplete="off"
@@ -860,7 +860,7 @@ function flightSearchData() {
                     <!-- RESULTS LIST -->
                     <div class="pb-1" x-show="fromQuery.trim().length >= 3">
                         <template x-for="a in fromResults" :key="a.id">
-                            <div @click="selectFrom(a)" class="flex items-center gap-3 px-3 py-3 cursor-pointer hover:bg-slate-50 transition-colors">
+                            <div @click="selectFrom(a)" data-testid="flight-from-option" :data-iata="a.id" class="flex items-center gap-3 px-3 py-3 cursor-pointer hover:bg-slate-50 transition-colors">
                                 <!-- CITY IMAGE (FALLS BACK TO ICON ON ERROR) -->
                                 <div class="w-9 h-9 rounded-lg flex-shrink-0 overflow-hidden bg-blue-50">
                                     <template x-if="a.destination_images?.image_jpeg">
@@ -901,7 +901,7 @@ function flightSearchData() {
         <div class="relative">
 
             <!-- TRIGGER — BORDER BECOMES ROUNDED-T WHEN OPEN SO PANEL CONNECTS FLUSH -->
-            <div id="fl_to_trigger" @click="openTo()" class="relative flex items-center h-[58px] pl-11 pr-4 cursor-pointer bg-white border transition-colors duration-200"
+            <div id="fl_to_trigger" @click="openTo()" data-testid="flight-to-trigger" class="relative flex items-center h-[58px] pl-11 pr-4 cursor-pointer bg-white border transition-colors duration-200"
                 :class="toOpen
                     ? 'border-[#1570ef] border-b-0 rounded-t-lg'
                     : 'border-[#d8dce3] rounded-lg hover:bg-[#f2f4f7] hover:border-[#98a2b3]'">
@@ -937,7 +937,7 @@ function flightSearchData() {
                 <div class="px-3 pt-3 pb-2 bg-white flex-shrink-0 lg:sticky lg:top-0 lg:z-10">
                     <div class="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200 focus-within:border-[#1570ef] transition-colors">
                         <span class="material-symbols-outlined text-slate-400 flex-shrink-0" style="font-size:16px">search</span>
-                        <input type="text" id="fl_to_q" x-model="toQuery" @click.stop
+                        <input type="text" id="fl_to_q" x-model="toQuery" @click.stop data-testid="flight-to-search"
                             @input.debounce.300ms="handleToInput()"
                             placeholder="<?=T::arrival_city_airport?>"
                             autocomplete="off"
@@ -984,7 +984,7 @@ function flightSearchData() {
                     <!-- RESULTS LIST -->
                     <div class="pb-1" x-show="toQuery.trim().length >= 3">
                         <template x-for="a in toResults" :key="a.id">
-                            <div @click="selectTo(a)" class="flex items-center gap-3 px-3 py-3 cursor-pointer hover:bg-slate-50 transition-colors">
+                            <div @click="selectTo(a)" data-testid="flight-to-option" :data-iata="a.id" class="flex items-center gap-3 px-3 py-3 cursor-pointer hover:bg-slate-50 transition-colors">
                                 <!-- CITY IMAGE (FALLS BACK TO ICON ON ERROR) -->
                                 <div class="w-9 h-9 rounded-lg flex-shrink-0 overflow-hidden bg-blue-50">
                                     <template x-if="a.destination_images?.image_jpeg">
@@ -1258,7 +1258,7 @@ function flightSearchData() {
 
         <!-- Search Button -->
         <div class="col-span-1 md:col-span-2 lg:col-span-1 ">
-        <button type="submit" class="btn w-full h-[58px] rounded-lg flex items-center justify-center gap-2 px-4" :disabled="isSearching" title="<?=T::search_flights?>" aria-label="<?=T::search_flights?>">
+        <button type="submit" data-testid="flight-search-submit" class="btn w-full h-[58px] rounded-lg flex items-center justify-center gap-2 px-4" :disabled="isSearching" title="<?=T::search_flights?>" aria-label="<?=T::search_flights?>">
                 <svg x-show="!isSearching" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M15.4838 15.5099L18.3073 18.3334M17.4925 10.616C17.4925 14.454 14.3916 17.5654 10.5666 17.5654C6.74147 17.5654 3.64062 14.454 3.64062 10.616C3.64062 6.77801 6.74147 3.66669 10.5666 3.66669C14.3916 3.66669 17.4925 6.77801 17.4925 10.616Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
                 <svg x-show="isSearching" class="animate-spin" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.5"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>
                 <!-- Visible label on mobile so it reads as the search action (lg hides it where
