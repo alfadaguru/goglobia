@@ -110,7 +110,26 @@ class GreenapiProvider {
             // Clean phone number
             $phone = $this->cleanPhoneNumber($to);
             $chatId = $phone . '@c.us';
-            
+
+            // Pre-flight: WhatsApp SILENTLY DROPS messages to numbers that aren't
+            // registered WhatsApp accounts — Green API still returns an idMessage, so
+            // the send looks "successful" while nothing is delivered (verified live:
+            // a placeholder number like 2348023456789 returns existsWhatsapp=false but
+            // sendMessage returns success). That is the classic "email arrives, WhatsApp
+            // silent" symptom. Fail CLOSED with a distinct, loggable reason so a bad/
+            // mistyped number surfaces in logs_notification instead of a false success.
+            // Opt-out via config['skip_whatsapp_check']=true (saves one API call) if an
+            // operator only ever sends to pre-validated numbers.
+            if (empty($this->config['skip_whatsapp_check'])) {
+                $exists = $this->checkWhatsapp($phone);
+                if ($exists === false) {
+                    $this->lastError = 'recipient is not a WhatsApp user (' . $phone . ')';
+                    error_log('Green API send skipped: ' . $this->lastError);
+                    return false;
+                }
+                // $exists === null => check itself failed (network/etc); don't block the
+                // send on an inconclusive check — fall through and attempt delivery.
+            }
 
             // Prepare message data
             $messageData = [
@@ -132,6 +151,58 @@ class GreenapiProvider {
             error_log("Green API Error: " . $e->getMessage());
             return false;
         }
+    }
+
+    /**
+     * Check whether a phone number is a registered WhatsApp account, via Green API's
+     * checkWhatsapp endpoint:
+     *   POST {apiHost}/waInstance{id}/checkWhatsapp/{token}  body: {"phoneNumber": <int>}
+     *   -> {"existsWhatsapp": true|false}
+     * (https://green-api.com/en/docs/api/service/CheckWhatsapp/)
+     *
+     * Returns:
+     *   true  -> number IS on WhatsApp (safe to send)
+     *   false -> number is NOT on WhatsApp (a send would be silently dropped)
+     *   null  -> the check itself was inconclusive (network/HTTP/parse error) — the
+     *            caller should NOT treat this as "not on WhatsApp".
+     *
+     * @param string $phone digits-only international number (already cleaned)
+     * @return bool|null
+     */
+    public function checkWhatsapp($phone) {
+        $digits = preg_replace('/[^\d]/', '', (string) $phone);
+        if ($digits === '' || empty($this->config['instance_id']) || empty($this->config['token'])) {
+            return null;
+        }
+        // Token is a URL path segment (Green API design) — NEVER log this URL.
+        $url = $this->baseUrl . '/waInstance' . $this->config['instance_id']
+             . '/checkWhatsapp/' . $this->config['token'];
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode(['phoneNumber' => (int) $digits]),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($curlError || $httpCode !== 200) {
+            error_log('Green API checkWhatsapp inconclusive (HTTP ' . $httpCode . ')');
+            return null; // inconclusive — do not block the send
+        }
+        $data = json_decode((string) $response, true);
+        if (!is_array($data) || !array_key_exists('existsWhatsapp', $data)) {
+            return null;
+        }
+        return (bool) $data['existsWhatsapp'];
     }
 
     /**

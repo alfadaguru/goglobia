@@ -195,6 +195,38 @@ class NOTIFY {
                 $sent = SENDEMAIL($recipient['email'], $recipient['name'], $recipient['subject'], $emailBody);
             }
 
+            // ---- WhatsApp to the depositing USER (best-effort) ----
+            // Deposits were historically EMAIL-ONLY. Mirror the booking path: also send
+            // a short WhatsApp to the user who made the deposit. We resolve the phone
+            // from the DB (callers pass a thin $userData that often omits phone), format
+            // it with the shared helpers, and rely on SENDWHATSAPP's provider (Green API
+            // now pre-checks the number, so a non-WhatsApp number fails cleanly rather
+            // than silently). Admins stay email-only (no reliable phone fan-out intent).
+            if (!empty($userEmail) && function_exists('SENDWHATSAPP')) {
+                try {
+                    $urow = $db->get('users', ['phone', 'phone_country_code'], ['email' => $userEmail]) ?: [];
+                    $rawPhone = trim((string) ($userData['phone'] ?? $urow['phone'] ?? ''));
+                    $cc = trim((string) ($userData['phone_country_code'] ?? $userData['country_code'] ?? $urow['phone_country_code'] ?? ''));
+                    if ($rawPhone !== '') {
+                        $numericCode = self::getPhoneCode($cc, $db);
+                        $full = self::formatPhoneNumber($rawPhone, $numericCode);
+                        if ($full !== '') {
+                            $verb = $actionType === 'approved' ? 'approved'
+                                  : ($actionType === 'rejected' ? 'rejected' : 'received');
+                            $waMsg = "Hi " . trim($userName) . ",\n"
+                                   . "Your deposit *" . $depositId . "* (" . $currency . " " . $amount . ") has been " . $verb . ".";
+                            $waOk = (bool) SENDWHATSAPP($full, $userName, $waMsg);
+                            if (function_exists('notify_log')) {
+                                notify_log($depositId, 'whatsapp', 'deposit_' . $actionType, $full, $waOk,
+                                    $waOk ? null : 'deposit WhatsApp send failed');
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    error_log("NOTIFY_DEPOSIT_WHATSAPP: " . $e->getMessage());
+                }
+            }
+
         } catch (\Throwable $e) {
             error_log("NOTIFY_DEPOSIT_EXCEPTION: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
         }
