@@ -179,6 +179,8 @@ if (!function_exists('gia_channel_send_whatsapp')) {
             if (!class_exists('GreenapiProvider') && is_file($provFile)) { require_once $provFile; }
             if (!class_exists('GreenapiProvider')) { return false; }
             $prov = new \GreenapiProvider($gc);
+            // GreenapiProvider::send() runs the checkWhatsapp pre-flight, so this plain
+            // text path is already guarded against the silent-drop-to-non-WhatsApp bug.
             return (bool) $prov->send($toPhone, '', $out);
         } catch (\Throwable $e) {
             error_log('[gia] whatsapp(greenapi) send: ' . $e->getMessage());
@@ -223,6 +225,16 @@ if (!function_exists('gia_channel_send_greenapi_buttons')) {
             if (!class_exists('GreenapiProvider') && is_file($provFile)) { require_once $provFile; }
             if (!class_exists('GreenapiProvider') || !method_exists('GreenapiProvider', 'sendInteractiveButtons')) { return false; }
             $prov = new \GreenapiProvider($gc);
+            // Same guard as GreenapiProvider::send(): Green API silently drops to
+            // non-WhatsApp numbers while reporting success. Skip only on a DEFINITIVE
+            // "not on WhatsApp" (false); null (inconclusive check) or true => proceed,
+            // so a flaky check never blocks a reply to a genuine chat user.
+            if (empty($gc['skip_whatsapp_check']) && method_exists('GreenapiProvider', 'checkWhatsapp')) {
+                if ($prov->checkWhatsapp($toPhone) === false) {
+                    error_log('[gia] whatsapp(greenapi) buttons: recipient not a WhatsApp user — skipped');
+                    return false;
+                }
+            }
             return (bool) $prov->sendInteractiveButtons($toPhone, $body, $buttons);
         } catch (\Throwable $e) {
             error_log('[gia] whatsapp(greenapi) buttons: ' . $e->getMessage());
