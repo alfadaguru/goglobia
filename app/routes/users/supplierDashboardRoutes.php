@@ -327,7 +327,9 @@ $router->get('/supplier/staff-activity/export.csv', function () use ($SECURE, $d
             (string) $d['email'],
             (string) $d['role_name'],
             !empty($d['is_owner']) ? 'Owner' : 'Staff',
-            (string) ($meta['label'] ?? ($eventLabels[$ev] ?? $ev)),
+            function_exists('supplier_activity_label')
+                ? supplier_activity_label($e, (string) ($_SESSION['app_language'] ?? 'en'))
+                : (string) ($meta['label'] ?? ($eventLabels[$ev] ?? $ev)),
             (string) ($e['subject_type'] ?? ''),
             (string) ($e['subject_id'] ?? ''),
             $stay > 0 ? ($propMap[$stay] ?? ('#' . $stay)) : '',

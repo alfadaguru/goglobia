@@ -29,7 +29,7 @@
   <div class="flex items-start justify-between gap-3 flex-wrap">
     <div>
       <h1 class="text-2xl font-bold text-gray-900">Staff activity</h1>
-      <p class="text-sm text-gray-600">A detailed record of everything your staff do — who did what, their role, to what, when, and from which IP. Write actions only.</p>
+      <p class="text-sm text-gray-600">A detailed record of everything your staff do — logins, the pages they open, and every action they take — with who, their role, what, when, and from which IP.</p>
     </div>
     <div class="flex items-center gap-3">
       <?php
@@ -121,7 +121,10 @@
           <?php else: foreach ($events as $e):
             $ev   = (string) ($e['event'] ?? '');
             $meta = json_decode((string) ($e['meta'] ?? ''), true); if (!is_array($meta)) { $meta = []; }
-            $label = (string) ($meta['label'] ?? ($eventLabels[$ev] ?? $ev));
+            // TRANSLATABLE friendly label (English fallback); never shows a raw key.
+            $label = function_exists('supplier_activity_label')
+                ? supplier_activity_label($e, (string) ($_SESSION['app_language'] ?? 'en'))
+                : (string) ($meta['label'] ?? ($eventLabels[$ev] ?? $ev));
             $actor = (string) ($e['actor_user_id'] ?? '');
             $det   = $actorDetails[$actor] ?? ['name' => $actor, 'email' => '', 'role_name' => '', 'is_owner' => (($meta['actor_role'] ?? '') === 'owner')];
             $actorNm = (string) $det['name'];
@@ -163,5 +166,5 @@
     </div>
   </div>
 
-  <p class="text-xs text-gray-400">Only write actions (creating, editing, deleting) are recorded — searches and page views are not. The log is append-only; staff cannot edit or delete it.</p>
+  <p class="text-xs text-gray-400">Logins, logouts, page visits and every write action (creating, editing, deleting) are recorded — background polling and search typeahead are excluded as noise. The log is append-only; staff cannot edit or delete it.</p>
 </div>

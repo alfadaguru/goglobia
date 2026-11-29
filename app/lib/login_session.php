@@ -141,6 +141,14 @@ if (!function_exists('establish_login_session')) {
         // via session_destroy.)
         $_SESSION['user_logged_in'] = true;
 
+        // STAFF ACTIVITY (owner oversight): record a successful LOGIN for a supplier
+        // owner/staff into the audit log, so the owner sees when each staffer started a
+        // session (who · when · IP · method). Only for the supplier area — a plain
+        // customer login is not staff activity. Fail-safe.
+        if (function_exists('supplier_activity_log_auth')) {
+            supplier_activity_log_auth($db, (string) $user['user_id'], (string) ($user['role'] ?? ''), 'login', $method);
+        }
+
         // D2 gap fix: durably attach any guest bookings made in this session to the
         // user now logging in (re-parents bookings.user_id, not just owned_invoices).
         if (function_exists('claimGuestBookingsForUser')) {

@@ -24,6 +24,52 @@
 // corrupt a response (it runs at shutdown, after output).
 // ============================================================================
 
+if (!function_exists('supplier_activity_log_auth')) {
+    /**
+     * Record a LOGIN or LOGOUT for a supplier owner/staff into the activity log, so the
+     * owner sees when each staffer started/ended a session. Called from the login
+     * finaliser + the logout route. Only logs supplier owners/staff (a plain customer
+     * login is not staff activity). Fail-safe — never throws.
+     *
+     * @param string $action 'login' | 'logout'
+     * @param string $method 'password' | 'otp' | 'session' | …
+     * @param int    $durationSec optional session length (for logout)
+     */
+    function supplier_activity_log_auth($db, string $userId, string $userRole, string $action, string $method = '', int $durationSec = 0): void
+    {
+        try {
+            if ($userId === '') { return; }
+            // Resolve the owning supplier org. Owner → themselves; staff → their active
+            // parent owner (via supplier_staff). If neither, this isn't supplier activity.
+            $owner = ''; $isOwner = false;
+            if ($userRole === 'supplier') { $owner = $userId; $isOwner = true; }
+            else {
+                $st = $db->get('supplier_staff', ['owner_user_id'], ['staff_user_id' => $userId, 'status' => 'active']);
+                if ($st && !empty($st['owner_user_id'])) { $owner = (string) $st['owner_user_id']; }
+            }
+            if ($owner === '') { return; } // not a supplier owner/staff → skip
+            $orgId = function_exists('supplier_org_for_owner') ? (int) supplier_org_for_owner($db, $owner) : 0;
+
+            $event   = $action === 'logout' ? 'auth.logout' : 'auth.login';
+            $labelKey= $action === 'logout' ? 'activity_logged_out' : 'activity_logged_in';
+            $friendly= $action === 'logout' ? 'Logged out' : 'Logged in';
+            $meta = [
+                'label'      => $friendly,
+                'label_key'  => $labelKey,
+                'actor_role' => $isOwner ? 'owner' : 'staff',
+                'method'     => $method,
+            ];
+            if ($action === 'logout' && $durationSec > 0) { $meta['session_seconds'] = $durationSec; }
+
+            if (function_exists('audit_log')) {
+                audit_log($db, $event, 'session', null, $meta, $orgId ?: null, $userId);
+            }
+        } catch (\Throwable $e) {
+            error_log('supplier_activity_log_auth: ' . $e->getMessage());
+        }
+    }
+}
+
 if (!function_exists('supplier_activity_action_map')) {
     /**
      * Map a supplier POST path to a [event, subject_type, friendly] triple.
@@ -86,6 +132,52 @@ if (!function_exists('supplier_activity_action_map')) {
     }
 }
 
+if (!function_exists('supplier_activity_page_label')) {
+    /**
+     * Map a GET /supplier/* page path to a ['Viewed X' label, translatable key] pair for
+     * the navigation ("movements") log. First match wins; falls back to a tidied path.
+     */
+    function supplier_activity_page_label(string $path): array
+    {
+        $map = [
+            ['#^/supplier/dashboard#',          'Opened the dashboard',          'activity_view_dashboard'],
+            ['#^/supplier/front-desk#',         'Opened the front desk',         'activity_view_frontdesk'],
+            ['#^/supplier/reservations/[^/]+#', 'Viewed a reservation',          'activity_view_reservation'],
+            ['#^/supplier/reservations#',       'Viewed reservations',           'activity_view_reservations'],
+            ['#^/supplier/stays/\d+/reservations/new#', 'Opened the new-reservation form', 'activity_view_newresv'],
+            ['#^/supplier/stays/\d+/tape-chart#','Viewed the room rack',         'activity_view_taperack'],
+            ['#^/supplier/stays/\d+/rooms#',    'Viewed rooms & rates',          'activity_view_rooms'],
+            ['#^/supplier/stays/\d+#',          'Opened a property',             'activity_view_property'],
+            ['#^/supplier/stays#',              'Viewed properties',             'activity_view_properties'],
+            ['#^/supplier/guests/[^/]+#',       'Viewed a guest profile',        'activity_view_guest'],
+            ['#^/supplier/guests#',             'Viewed guests',                 'activity_view_guests'],
+            ['#^/supplier/customers/[^/]+#',    'Viewed a customer profile',     'activity_view_customer'],
+            ['#^/supplier/customers#',          'Viewed customers',              'activity_view_customers'],
+            ['#^/supplier/cashier#',            'Opened the cashier',            'activity_view_cashier'],
+            ['#^/supplier/housekeeping#',       'Viewed housekeeping',           'activity_view_housekeeping'],
+            ['#^/supplier/lost-found#',         'Viewed lost & found',           'activity_view_lostfound'],
+            ['#^/supplier/laundry#',            'Viewed laundry',                'activity_view_laundry'],
+            ['#^/supplier/minibar#',            'Viewed minibar',                'activity_view_minibar'],
+            ['#^/supplier/apartment#',          'Viewed apartments',             'activity_view_apartments'],
+            ['#^/supplier/groups#',             'Viewed groups & blocks',        'activity_view_groups'],
+            ['#^/supplier/service-tickets#',    'Viewed service tickets',        'activity_view_servicetickets'],
+            ['#^/supplier/guest-messages#',     'Viewed guest messages',         'activity_view_guestmsg'],
+            ['#^/supplier/tax#',                'Opened tax & fiscal',           'activity_view_tax'],
+            ['#^/supplier/finance#',            'Viewed finance',                'activity_view_finance'],
+            ['#^/supplier/roles#',              'Viewed roles & permissions',    'activity_view_roles'],
+            ['#^/supplier/staff#',              'Viewed staff',                  'activity_view_staff'],
+            ['#^/supplier/activity#',           'Viewed the activity feed',      'activity_view_activity'],
+        ];
+        foreach ($map as [$rx, $label, $key]) {
+            if (preg_match($rx, $path)) { return [$label, $key]; }
+        }
+        // Fallback: 'Viewed <last path segment>'.
+        $seg = trim(preg_replace('#^/supplier/#', '', $path), '/');
+        $seg = ucfirst(str_replace(['-', '/'], [' ', ' › '], $seg));
+        return ['Viewed ' . ($seg !== '' ? $seg : 'a page'), 'activity_view_page'];
+    }
+}
+
 if (!function_exists('supplier_activity_autolog_register')) {
     /**
      * Wire the shutdown auto-logger ONCE per request. Call early in the supplier
@@ -112,13 +204,22 @@ if (!function_exists('supplier_activity_autolog_register')) {
         }
         $path = substr($path, $sp); // '/supplier/...'
 
-        // Only log state-changing writes (POST/PUT/DELETE), never reads.
-        if (!in_array($method, ['POST', 'PUT', 'DELETE'], true)) { return; }
+        // Log WRITES (POST/PUT/DELETE) always, and GET page-VIEWS too (owner wants "all
+        // movements"). Exclude GETs that are noise, not navigation: the activity log
+        // itself, exports, JSON/typeahead/search/poll endpoints, and static-ish fetches.
+        $isWrite = in_array($method, ['POST', 'PUT', 'DELETE'], true);
+        if (!$isWrite && $method === 'GET') {
+            $noise = '#(/staff-activity|/export\.csv|/search|/suggest|/typeahead|/autocomplete'
+                   . '|/poll|/stream|/airalo-|/packages|\.json$|\.css$|\.js$|\.png$|\.jpg$|\.svg$|\.ico$)#i';
+            if (preg_match($noise, $path)) { return; }
+        } elseif (!$isWrite) {
+            return; // HEAD/OPTIONS/etc — ignore
+        }
 
-        register_shutdown_function(function () use ($db, $method, $path) {
+        register_shutdown_function(function () use ($db, $method, $path, $isWrite) {
             try {
                 // Don't log requests that errored out or were denied (4xx/5xx) — a
-                // denied action is not something the staffer actually DID.
+                // denied action/view is not something the staffer actually reached.
                 $code = function_exists('http_response_code') ? (int) http_response_code() : 200;
                 if ($code >= 400) { return; }
 
@@ -134,33 +235,43 @@ if (!function_exists('supplier_activity_autolog_register')) {
                 $orgId = ($owner !== '' && function_exists('supplier_org_for_owner'))
                     ? (int) supplier_org_for_owner($db, $owner) : 0;
 
-                // Map the path to an action; unmapped supplier POSTs log a generic row
-                // (so nothing is silently missed) with the raw path as the subject.
-                $event = 'supplier.action'; $subjectType = 'action'; $friendly = 'Performed an action';
                 $matchedId = null;
-                foreach (supplier_activity_action_map() as [$rx, $ev, $st, $fr]) {
-                    if (preg_match($rx, $path, $m)) {
-                        $event = $ev; $subjectType = $st; $friendly = $fr;
-                        if (isset($m[1])) { $matchedId = $m[1]; }
-                        break;
+                if ($isWrite) {
+                    // WRITE: map the path to an action; unmapped supplier POSTs log a
+                    // generic row (so nothing is silently missed).
+                    $event = 'supplier.action'; $subjectType = 'action'; $friendly = 'Performed an action';
+                    foreach (supplier_activity_action_map() as $row) {
+                        [$rx, $ev, $st, $fr] = $row;
+                        if (preg_match($rx, $path, $m)) {
+                            $event = $ev; $subjectType = $st; $friendly = $fr;
+                            if (isset($m[1])) { $matchedId = $m[1]; }
+                            break;
+                        }
                     }
+                    // Translatable key derived from the event: 'guest.create' → 'activity_guest_create'.
+                    $labelKey = 'activity_' . preg_replace('/[^a-z0-9]+/', '_', strtolower($event));
+                } else {
+                    // VIEW (GET): a page navigation. Map to a "Viewed X" label.
+                    [$pageLabel, $pageKey] = supplier_activity_page_label($path);
+                    $event = 'page.view'; $subjectType = 'page'; $friendly = $pageLabel; $labelKey = $pageKey;
                 }
 
                 // Subject id: prefer a captured path id, else a posted invoice_id / id /
-                // stay_id (best-effort, read-only from $_POST).
+                // stay_id (best-effort, read-only from $_POST for writes).
                 $subjectId = $matchedId
-                    ?? ($_POST['invoice_id'] ?? $_POST['id'] ?? $_POST['stay_id'] ?? $_POST['guest_id'] ?? null);
+                    ?? ($isWrite ? ($_POST['invoice_id'] ?? $_POST['id'] ?? $_POST['stay_id'] ?? $_POST['guest_id'] ?? null) : null);
 
-                // Meta: the friendly label + the raw path + actor role + the posted
-                // stay_id (property) for per-property filtering. NEVER store secrets
-                // (passwords / tokens / card data) — we only keep a safe allow-list.
+                // Meta: friendly label + a translatable label_key + path + method + role +
+                // the posted/queried stay_id (property) for filtering. NEVER store secrets.
                 $meta = [
                     'label'     => $friendly,
+                    'label_key' => $labelKey,
                     'path'      => $path,
                     'method'    => $method,
+                    'kind'      => $isWrite ? 'write' : 'view',
                     'actor_role'=> $isOwner ? 'owner' : 'staff',
                 ];
-                $pStay = (int) ($_POST['stay_id'] ?? 0);
+                $pStay = (int) ($_POST['stay_id'] ?? ($_GET['stay_id'] ?? 0));
                 if ($pStay > 0) { $meta['stay_id'] = $pStay; }
 
                 if (function_exists('audit_log')) {
@@ -299,6 +410,67 @@ if (!function_exists('supplier_activity_event_labels')) {
         foreach (supplier_activity_action_map() as [$rx, $ev, $st, $fr]) {
             if (!isset($labels[$ev])) { $labels[$ev] = $fr; }
         }
-        return $labels;
+        // Auth + navigation + the raw keys emitted by OTHER code's audit_log() calls, so
+        // the dropdown + table never show an unfriendly key.
+        return $labels + supplier_activity_raw_event_labels();
+    }
+}
+
+if (!function_exists('supplier_activity_raw_event_labels')) {
+    /**
+     * Friendly English labels for event keys NOT produced by our action map — login/logout,
+     * page views, and the keys other parts of the app already write to audit_events
+     * (checkout.completed, department.created, …). Fixes "raw key" rows (owner report).
+     */
+    function supplier_activity_raw_event_labels(): array
+    {
+        return [
+            'auth.login'            => 'Logged in',
+            'auth.logout'           => 'Logged out',
+            'page.view'             => 'Viewed a page',
+            'checkout.completed'    => 'Completed a checkout',
+            'department.created'    => 'Created a department',
+            'trust.bank.recorded'   => 'Recorded a trust bank account',
+            'gl.cost_center.created'=> 'Created a GL cost centre',
+            'task.created'          => 'Created a task',
+            'property.submitted'    => 'Submitted a property for review',
+            'session.rotated'       => 'Rotated their session',
+            'night_audit.closed'    => 'Closed a night audit',
+            'reauth.failed'         => 'Failed a re-authentication',
+            'privacy.export'        => 'Exported guest data (privacy)',
+            'privacy.erase'         => 'Erased guest data (privacy)',
+            'config.changed'        => 'Changed a configuration',
+        ];
+    }
+}
+
+if (!function_exists('supplier_activity_label')) {
+    /**
+     * Resolve the display label for an audit row — TRANSLATABLE with English fallback.
+     * Order: (1) a translation of the row's meta.label_key in the given $lang (if the
+     * key exists in the lang file); (2) the row's stored meta.label (English, from our
+     * logger); (3) a friendly map of the raw event key; (4) a tidied version of the key.
+     * Never shows a raw dotted key.
+     */
+    function supplier_activity_label(array $row, string $lang = 'en'): string
+    {
+        $meta = json_decode((string) ($row['meta'] ?? ''), true);
+        if (!is_array($meta)) { $meta = []; }
+        $event = (string) ($row['event'] ?? '');
+
+        // 1) Translated label by key (translateTo falls back to '' when the key is absent).
+        $key = (string) ($meta['label_key'] ?? '');
+        if ($key !== '' && function_exists('translateTo')) {
+            $t = translateTo($key, $lang);
+            if (is_string($t) && $t !== '' && $t !== $key) { return $t; }
+        }
+        // 2) Stored English label from our own logger.
+        if (!empty($meta['label'])) { return (string) $meta['label']; }
+        // 3) Friendly map of a raw event key (from other code).
+        $raw = supplier_activity_raw_event_labels();
+        if (isset($raw[$event])) { return $raw[$event]; }
+        // 4) Tidy fallback: 'gl.cost_center.created' → 'Gl cost center created'.
+        $pretty = ucfirst(str_replace(['.', '_'], ' ', $event));
+        return $pretty !== '' ? $pretty : 'Action';
     }
 }

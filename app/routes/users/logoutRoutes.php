@@ -99,6 +99,12 @@ $router->get('/logout', function () use ($SECURE,$db) {
             'created_at' => date('Y-m-d H:i:s')
         ]);
 
+        // STAFF ACTIVITY (owner oversight): record LOGOUT for a supplier owner/staff —
+        // run while the session is still valid (before session_destroy). Fail-safe.
+        if (function_exists('supplier_activity_log_auth') && !empty($_SESSION['user_id'])) {
+            supplier_activity_log_auth($db, (string) $_SESSION['user_id'], (string) ($_SESSION['user_role'] ?? ''), 'logout', 'session', (int) $sessionDuration);
+        }
+
         // Destroy all session data
         session_destroy();
 
