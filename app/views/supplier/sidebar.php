@@ -150,6 +150,8 @@ if ($activeStay > 0) {
         ['name' => 'Portfolio', 'icon' => 'domain',     'url' => 'supplier/chain', 'show' => $isOwner],
         ['name' => 'Marketplace','icon' => 'storefront', 'url' => 'supplier/marketplace', 'show' => $canOrg('marketplace', 'view')],
         ['name' => 'Activity',  'icon' => 'notifications', 'url' => 'supplier/activity', 'show' => true],
+        // Staff activity log — owner oversight; only the owner or an rbac-granted staffer.
+        ['name' => 'Staff activity', 'icon' => 'manage_history', 'url' => 'supplier/staff-activity', 'show' => $isOwner || $can('rbac', 'view')],
     ]];
 
     // Service entry points — only GRANTED services. Stays → the hotels list (drill-in).

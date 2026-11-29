@@ -9,6 +9,14 @@
 
 @$SECURE or die('Access Denied!');
 
+// STAFF ACTIVITY AUTO-LOGGER (owner oversight): register the shutdown hook that records
+// every supplier staff WRITE (POST/PUT/DELETE to /supplier/*) to audit_events. Gated to
+// real /supplier/ requests so it adds no overhead elsewhere. Fail-safe + idempotent.
+if (function_exists('supplier_activity_autolog_register')
+    && strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), '/supplier/') !== false) {
+    supplier_activity_autolog_register($db);
+}
+
 $router->get('/supplier/dashboard', function () use ($SECURE, $db) {
     // Gate: a supplier OWNER or an active STAFF member (or admin). The acting
     // context resolves staff → their parent owner, so the dashboard always shows
@@ -206,6 +214,59 @@ $router->get('/supplier/activity', function () use ($SECURE, $db) {
     $title = 'Activity'; $description = ''; $header = true; $footer = true;
     require_once views . "includes/header.php";
     require_once views . "supplier/activity.php";
+    require_once views . "includes/footer.php";
+});
+
+// GET /supplier/staff-activity — STAFF ACTIVITY LOG (owner oversight, 2026-11-29).
+// A detailed, filterable audit of everything the owner's staff have DONE (writes),
+// recorded by the central auto-logger (supplier_activity_log.php). OWNER/admin-level
+// only: gated on rbac:view (owners pass; a staffer needs the Access-control grant) —
+// so regular front-desk staff cannot see who-did-what. Filters: staff, action, date,
+// property + free-text. Read-only.
+$router->get('/supplier/staff-activity', function () use ($SECURE, $db) {
+    SUPPLIER_OR_STAFF_AUTH($db);
+    $ctx = supplier_acting_context($db);
+    if ($ctx === null || !empty($ctx['is_admin'])) { header('Location: ' . root . 'login'); exit; }
+    // Oversight data — owner, or a staffer explicitly granted Access control (rbac:view).
+    if (!function_exists('supplier_can') || !supplier_can($db, 'rbac', 'view')) {
+        if (function_exists('_supplier_stays_deny')) { _supplier_stays_deny('You are not authorised to view the staff activity log.'); }
+        header('Location: ' . root . 'supplier/dashboard'); exit;
+    }
+    $owner = (string) $ctx['owner'];
+    $orgId = function_exists('supplier_org_for_owner') ? (int) supplier_org_for_owner($db, $owner) : 0;
+
+    $filters = [
+        'actor'   => trim((string) ($_GET['actor'] ?? '')),
+        'event'   => trim((string) ($_GET['event'] ?? '')),
+        'from'    => trim((string) ($_GET['from'] ?? '')),
+        'to'      => trim((string) ($_GET['to'] ?? '')),
+        'stay_id' => (int) ($_GET['stay_id'] ?? 0),
+        'q'       => trim((string) ($_GET['q'] ?? '')),
+    ];
+    $events = ($orgId > 0 && function_exists('supplier_activity_query'))
+        ? supplier_activity_query($db, $orgId, $filters, 500) : [];
+
+    // Actor names for display + the staff filter dropdown (this org's staff + owner).
+    $actorIds = array_map(static fn($e) => (string) ($e['actor_user_id'] ?? ''), $events);
+    $actorNames = function_exists('supplier_activity_actor_names') ? supplier_activity_actor_names($db, $actorIds) : [];
+    // Full staff list for the dropdown (so you can filter even on a staffer with 0 rows yet).
+    $staffList = [];
+    try {
+        $rows = $db->select('supplier_staff', ['staff_user_id'], ['owner_user_id' => $owner, 'status' => 'active']) ?: [];
+        $ids = array_map(static fn($r) => (string) $r['staff_user_id'], $rows);
+        $ids[] = $owner;
+        $staffList = function_exists('supplier_activity_actor_names') ? supplier_activity_actor_names($db, $ids) : [];
+    } catch (\Throwable $e) {}
+    $eventLabels = function_exists('supplier_activity_event_labels') ? supplier_activity_event_labels() : [];
+    // Properties for the property filter.
+    $propList = [];
+    try {
+        foreach ($db->select('stays', ['id', 'name'], ['user_id' => $owner]) ?: [] as $p) { $propList[(int) $p['id']] = (string) $p['name']; }
+    } catch (\Throwable $e) {}
+
+    $title = 'Staff Activity'; $description = ''; $header = true; $footer = true;
+    require_once views . "includes/header.php";
+    require_once views . "supplier/staff-activity.php";
     require_once views . "includes/footer.php";
 });
 

@@ -98,6 +98,7 @@ require_once 'app/lib/stays_rate_plans.php';
 require_once 'app/lib/supplier_hierarchy.php';
 require_once 'app/lib/supplier_parties.php';
 require_once 'app/lib/supplier_events.php';
+require_once 'app/lib/supplier_activity_log.php'; // staff-action auto-logger (owner oversight)
 require_once 'app/lib/supplier_earnings.php';
 require_once 'app/lib/supplier_payouts.php';
 require_once 'app/lib/supplier_ledger.php';
