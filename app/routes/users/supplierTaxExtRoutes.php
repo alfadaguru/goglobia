@@ -50,6 +50,9 @@ $router->get('/supplier/tax', function () use ($SECURE, $db) {
                   : ['from' => $from, 'to' => $to, 'output_tax' => 0, 'remitted' => 0, 'net_payable' => 0, 'payable_now' => 0, 'profiles' => []];
     $einvoice   = function_exists('tax_ext_einvoice_status') ? tax_ext_einvoice_status($db, $orgId) : ['connected' => false, 'message' => ''];
     $kinds      = function_exists('tax_ext_kinds') ? tax_ext_kinds() : [];
+    // Owner's properties for the per-property tax target dropdown.
+    $properties = [];
+    try { foreach ($db->select('stays', ['id', 'name'], ['user_id' => $oo['owner']]) ?: [] as $p) { $properties[(int) $p['id']] = (string) $p['name']; } } catch (\Throwable $e) {}
 
     $title = 'Tax & fiscal'; $description = ''; $header = true; $footer = true;
     require_once views . "includes/header.php";
@@ -64,6 +67,15 @@ $router->post('/supplier/tax/profile/save', function () use ($SECURE, $db) {
     if (!supplier_can_orgwide($db, 'tax', 'edit')) { _supplier_stays_deny('Not authorised to manage tax.'); }
     $oo = _tax_ext_owner_org($db, 'edit');
     $back = root . 'supplier/tax';
+    // Per-property target (optional). A positive stay_id must belong to THIS owner (IDOR
+    // guard) — else it is dropped to 0 (org-wide), never applied to a foreign property.
+    $__stayId = (int) ($_POST['stay_id'] ?? 0);
+    if ($__stayId > 0) {
+        try {
+            $ownsStay = $db->has('stays', ['id' => $__stayId, 'user_id' => $oo['owner']]);
+            if (!$ownsStay) { $__stayId = 0; }
+        } catch (\Throwable $e) { $__stayId = 0; }
+    }
     $res = ($oo['org'] > 0 && function_exists('tax_ext_profile_save'))
         ? tax_ext_profile_save($db, $oo['org'], [
             'name'       => (string) ($_POST['name'] ?? ''),
@@ -71,6 +83,7 @@ $router->post('/supplier/tax/profile/save', function () use ($SECURE, $db) {
             'rate_pct'   => (float) ($_POST['rate_pct'] ?? 0),
             'mode'       => (string) ($_POST['mode'] ?? 'exclusive'),
             'applies_to' => (string) ($_POST['applies_to'] ?? 'all'),
+            'stay_id'    => $__stayId,
             'is_default' => !empty($_POST['is_default']),
             'active'     => !empty($_POST['active']),
             'start_date' => (string) ($_POST['start_date'] ?? ''),
@@ -138,5 +151,52 @@ $router->post('/supplier/tax/exemption/toggle', function () use ($SECURE, $db) {
     $ok = ($oo['org'] > 0 && function_exists('tax_ext_exemption_set_active'))
         && tax_ext_exemption_set_active($db, $oo['org'], (int) ($_POST['exempt_id'] ?? 0), !empty($_POST['active']));
     $_SESSION['message'] = ['type' => $ok ? 'success' : 'error', 'text' => $ok ? 'Exemption updated.' : 'Could not update exemption.'];
+    header('Location: ' . $back); exit;
+});
+
+// POST /supplier/tax/profile/delete — hard-delete a tax profile (complete CRUD)
+$router->post('/supplier/tax/profile/delete', function () use ($SECURE, $db) {
+    SUPPLIER_OR_STAFF_AUTH($db);
+    CSRF::guard();
+    if (!supplier_can_orgwide($db, 'tax', 'edit')) { _supplier_stays_deny('Not authorised to manage tax.'); }
+    $oo = _tax_ext_owner_org($db, 'edit');
+    $back = root . 'supplier/tax';
+    $ok = ($oo['org'] > 0 && function_exists('tax_ext_profile_delete'))
+        && tax_ext_profile_delete($db, $oo['org'], (int) ($_POST['profile_id'] ?? 0));
+    $_SESSION['message'] = ['type' => $ok ? 'success' : 'error', 'text' => $ok ? 'Tax profile deleted.' : 'Could not delete profile.'];
+    header('Location: ' . $back); exit;
+});
+
+// POST /supplier/tax/exemption/update — edit an existing exemption (label/reason/scope/dates)
+$router->post('/supplier/tax/exemption/update', function () use ($SECURE, $db) {
+    SUPPLIER_OR_STAFF_AUTH($db);
+    CSRF::guard();
+    if (!supplier_can_orgwide($db, 'tax', 'edit')) { _supplier_stays_deny('Not authorised to manage tax.'); }
+    $oo = _tax_ext_owner_org($db, 'edit');
+    $back = root . 'supplier/tax';
+    $res = ($oo['org'] > 0 && function_exists('tax_ext_exemption_update'))
+        ? tax_ext_exemption_update($db, $oo['org'], (int) ($_POST['exempt_id'] ?? 0), [
+            'ref'        => (string) ($_POST['ref'] ?? ''),
+            'label'      => (string) ($_POST['label'] ?? ''),
+            'reason'     => (string) ($_POST['reason'] ?? ''),
+            'profile_id' => (int) ($_POST['profile_id'] ?? 0),
+            'start_date' => (string) ($_POST['start_date'] ?? ''),
+            'end_date'   => (string) ($_POST['end_date'] ?? ''),
+        ])
+        : ['ok' => false, 'message' => 'No organisation on file yet.'];
+    $_SESSION['message'] = ['type' => !empty($res['ok']) ? 'success' : 'error', 'text' => !empty($res['ok']) ? 'Exemption updated.' : ($res['message'] ?? 'Could not update exemption.')];
+    header('Location: ' . $back); exit;
+});
+
+// POST /supplier/tax/exemption/delete — hard-delete an exemption (complete CRUD)
+$router->post('/supplier/tax/exemption/delete', function () use ($SECURE, $db) {
+    SUPPLIER_OR_STAFF_AUTH($db);
+    CSRF::guard();
+    if (!supplier_can_orgwide($db, 'tax', 'edit')) { _supplier_stays_deny('Not authorised to manage tax.'); }
+    $oo = _tax_ext_owner_org($db, 'edit');
+    $back = root . 'supplier/tax';
+    $ok = ($oo['org'] > 0 && function_exists('tax_ext_exemption_delete'))
+        && tax_ext_exemption_delete($db, $oo['org'], (int) ($_POST['exempt_id'] ?? 0));
+    $_SESSION['message'] = ['type' => $ok ? 'success' : 'error', 'text' => $ok ? 'Exemption deleted.' : 'Could not delete exemption.'];
     header('Location: ' . $back); exit;
 });

@@ -52,30 +52,42 @@ $kindLabel = fn($k) => htmlspecialchars((string) ($kinds[$k] ?? ucfirst((string)
     <p class="text-xs text-gray-400">Derived from the general ledger (credits/debits on Tax Payable, GL 2100) over the selected period. This is the figure to file; mark remittances by posting a debit to 2100 in Finance.</p>
   </div>
 
-  <!-- Tax profiles (#38: rates/types, inclusive/exclusive) -->
+  <?php $properties = (isset($properties) && is_array($properties)) ? $properties : []; ?>
+  <!-- Self-managed tax banner -->
+  <div class="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+    <span class="font-medium">You manage your own tax.</span> The rates below apply to YOUR
+    own-inventory bookings (front desk, website, groups). Set an <span class="font-medium">org-wide default</span>,
+    or target a <span class="font-medium">specific property</span> (a property rate overrides the org default).
+    <span class="font-medium">No active profile ⇒ 0% tax is charged</span> until you add one.
+  </div>
+
+  <!-- Tax profiles (#38: rates/types, inclusive/exclusive, per-property) -->
   <div class="card p-4 space-y-3">
     <h2 class="text-sm font-semibold text-gray-900">Tax profiles</h2>
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
         <thead><tr class="text-left text-gray-500 border-b border-gray-100">
           <th class="px-3 py-2 font-medium">Name</th>
+          <th class="px-3 py-2 font-medium">Applies</th>
           <th class="px-3 py-2 font-medium">Type</th>
           <th class="px-3 py-2 font-medium text-right">Rate</th>
           <th class="px-3 py-2 font-medium">Pricing</th>
-          <th class="px-3 py-2 font-medium">Applies to</th>
           <th class="px-3 py-2 font-medium">Status</th>
           <th class="px-3 py-2 font-medium text-right">Action</th>
         </tr></thead>
         <tbody class="divide-y divide-gray-50">
           <?php if (empty($profiles)): ?>
-            <tr><td colspan="7" class="px-3 py-4 text-center text-gray-400 text-xs">No tax profiles yet. Add one below.</td></tr>
-          <?php else: foreach ($profiles as $p): ?>
+            <tr><td colspan="7" class="px-3 py-4 text-center text-gray-400 text-xs">No tax profiles yet — currently 0% tax is charged. Add one below.</td></tr>
+          <?php else: foreach ($profiles as $p): $__sid = (int) ($p['stay_id'] ?? 0); ?>
             <tr>
               <td class="px-3 py-1.5 text-gray-900"><?= htmlspecialchars((string) ($p['name'] ?? '')) ?><?php if (!empty($p['is_default'])): ?> <span class="text-xs text-emerald-600">(default)</span><?php endif; ?></td>
+              <td class="px-3 py-1.5 text-gray-600">
+                <?php if ($__sid > 0): ?><span class="text-violet-700"><?= htmlspecialchars($properties[$__sid] ?? ('Property #' . $__sid)) ?></span>
+                <?php else: ?><span class="text-gray-500">All properties</span><?php endif; ?>
+              </td>
               <td class="px-3 py-1.5 text-gray-600"><?= $kindLabel($p['kind'] ?? '') ?></td>
               <td class="px-3 py-1.5 text-right tabular-nums"><?= number_format((float) ($p['rate_pct'] ?? 0), 2) ?>%</td>
               <td class="px-3 py-1.5 text-gray-600"><?= ((string) ($p['mode'] ?? '') === 'inclusive') ? 'Inclusive' : 'Exclusive' ?></td>
-              <td class="px-3 py-1.5 text-gray-600"><?= htmlspecialchars((string) ($p['applies_to'] ?? 'all')) ?></td>
               <td class="px-3 py-1.5">
                 <?php if ((int) ($p['active'] ?? 0) === 1): ?>
                   <span class="badge-emerald">Active</span>
@@ -83,12 +95,17 @@ $kindLabel = fn($k) => htmlspecialchars((string) ($kinds[$k] ?? ucfirst((string)
                   <span class="badge-gray">Inactive</span>
                 <?php endif; ?>
               </td>
-              <td class="px-3 py-1.5 text-right">
+              <td class="px-3 py-1.5 text-right whitespace-nowrap">
                 <form action="<?= $base ?>/profile/toggle" method="POST" class="inline">
                   <?= CSRF::tokenField() ?>
                   <input type="hidden" name="profile_id" value="<?= (int) ($p['id'] ?? 0) ?>">
                   <input type="hidden" name="active" value="<?= (int) ($p['active'] ?? 0) === 1 ? '0' : '1' ?>">
                   <button type="submit" class="text-xs text-gray-600 hover:underline"><?= (int) ($p['active'] ?? 0) === 1 ? 'Deactivate' : 'Activate' ?></button>
+                </form>
+                <form action="<?= $base ?>/profile/delete" method="POST" class="inline ml-2" onsubmit="return confirm('Delete this tax profile? This cannot be undone.');">
+                  <?= CSRF::tokenField() ?>
+                  <input type="hidden" name="profile_id" value="<?= (int) ($p['id'] ?? 0) ?>">
+                  <button type="submit" class="text-xs text-rose-600 hover:underline">Delete</button>
                 </form>
               </td>
             </tr>
@@ -112,7 +129,12 @@ $kindLabel = fn($k) => htmlspecialchars((string) ($kinds[$k] ?? ucfirst((string)
           <option value="inclusive">Inclusive (within price)</option>
         </select>
       </div>
-      <div class="form-control"><label class="block text-xs text-gray-600 mb-1">Applies to</label><input type="text" name="applies_to" value="all" class="input text-sm" placeholder="all"></div>
+      <div class="form-control"><label class="block text-xs text-gray-600 mb-1">Property</label>
+        <select name="stay_id" class="input text-sm">
+          <option value="0">All properties (org-wide)</option>
+          <?php foreach ($properties as $pid => $pn): ?><option value="<?= (int) $pid ?>"><?= htmlspecialchars((string) $pn) ?></option><?php endforeach; ?>
+        </select>
+      </div>
       <div class="form-control"><label class="block text-xs text-gray-600 mb-1">From</label><input type="date" name="start_date" class="input text-sm"></div>
       <div class="form-control"><label class="block text-xs text-gray-600 mb-1">To</label><input type="date" name="end_date" class="input text-sm"></div>
       <label class="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" name="active" value="1" checked> Active</label>
@@ -153,12 +175,39 @@ $kindLabel = fn($k) => htmlspecialchars((string) ($kinds[$k] ?? ucfirst((string)
               <td class="px-3 py-1.5">
                 <?php if ((int) ($x['active'] ?? 0) === 1): ?><span class="badge-emerald">Active</span><?php else: ?><span class="badge-gray">Inactive</span><?php endif; ?>
               </td>
-              <td class="px-3 py-1.5 text-right">
-                <form action="<?= $base ?>/exemption/toggle" method="POST" class="inline">
+              <td class="px-3 py-1.5 text-right whitespace-nowrap">
+                <button type="button" class="text-xs text-indigo-600 hover:underline" onclick="var r=document.getElementById('exEdit<?= (int) ($x['id'] ?? 0) ?>'); if(r){ r.classList.toggle('hidden'); }">Edit</button>
+                <form action="<?= $base ?>/exemption/toggle" method="POST" class="inline ml-2">
                   <?= CSRF::tokenField() ?>
                   <input type="hidden" name="exempt_id" value="<?= (int) ($x['id'] ?? 0) ?>">
                   <input type="hidden" name="active" value="<?= (int) ($x['active'] ?? 0) === 1 ? '0' : '1' ?>">
                   <button type="submit" class="text-xs text-gray-600 hover:underline"><?= (int) ($x['active'] ?? 0) === 1 ? 'Deactivate' : 'Activate' ?></button>
+                </form>
+                <form action="<?= $base ?>/exemption/delete" method="POST" class="inline ml-2" onsubmit="return confirm('Delete this exemption?');">
+                  <?= CSRF::tokenField() ?>
+                  <input type="hidden" name="exempt_id" value="<?= (int) ($x['id'] ?? 0) ?>">
+                  <button type="submit" class="text-xs text-rose-600 hover:underline">Delete</button>
+                </form>
+              </td>
+            </tr>
+            <!-- Inline EDIT row (complete CRUD — edit label/scope/reason/dates of an exemption) -->
+            <tr id="exEdit<?= (int) ($x['id'] ?? 0) ?>" class="hidden bg-gray-50/60">
+              <td colspan="6" class="px-3 py-3">
+                <form action="<?= $base ?>/exemption/update" method="POST" class="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+                  <?= CSRF::tokenField() ?>
+                  <input type="hidden" name="exempt_id" value="<?= (int) ($x['id'] ?? 0) ?>">
+                  <input type="hidden" name="ref" value="<?= htmlspecialchars((string) ($x['ref'] ?? '')) ?>">
+                  <div class="form-control sm:col-span-2"><label class="block text-xs text-gray-600 mb-1">Label</label><input type="text" name="label" value="<?= htmlspecialchars((string) ($x['label'] ?? '')) ?>" class="input text-sm"></div>
+                  <div class="form-control"><label class="block text-xs text-gray-600 mb-1">Scope</label>
+                    <select name="profile_id" class="input text-sm">
+                      <option value="0"<?= $pid === 0 ? ' selected' : '' ?>>All taxes</option>
+                      <?php foreach ($profiles as $pp2): ?><option value="<?= (int) ($pp2['id'] ?? 0) ?>"<?= $pid === (int) ($pp2['id'] ?? 0) ? ' selected' : '' ?>><?= htmlspecialchars((string) ($pp2['name'] ?? '')) ?></option><?php endforeach; ?>
+                    </select>
+                  </div>
+                  <div class="form-control"><label class="block text-xs text-gray-600 mb-1">Reason</label><input type="text" name="reason" value="<?= htmlspecialchars((string) ($x['reason'] ?? '')) ?>" class="input text-sm"></div>
+                  <div class="form-control"><label class="block text-xs text-gray-600 mb-1">From</label><input type="date" name="start_date" value="<?= htmlspecialchars((string) ($x['start_date'] ?? '')) ?>" class="input text-sm"></div>
+                  <div class="form-control"><label class="block text-xs text-gray-600 mb-1">To</label><input type="date" name="end_date" value="<?= htmlspecialchars((string) ($x['end_date'] ?? '')) ?>" class="input text-sm"></div>
+                  <div class="sm:col-span-2"><button type="submit" class="btn emerald text-sm">Save changes</button></div>
                 </form>
               </td>
             </tr>

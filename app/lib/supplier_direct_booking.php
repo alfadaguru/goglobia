@@ -42,20 +42,29 @@ if (!function_exists('direct_booking_quote')) {
         if ($unit <= 0) { $out['message'] = 'Rate has no price'; return $out; }
         $roomTotal = round($unit * $n, 2);
 
-        // Tax via the platform engine if available; otherwise 0 (property-inclusive).
-        // calculateTax() returns ['tax_amount'=>, 'total_with_tax'=>, …] (functions.php:4410).
-        $tax = 0.0;
-        if (function_exists('calculateTax')) {
+        // SELF-MANAGED TAX (own-inventory): the supplier's own tax profile drives the rate
+        // + inclusive|exclusive (per-property → org default → none=0%). Falls back to the
+        // platform engine only if the resolver is unavailable.
+        $tax = 0.0; $taxInclusive = false;
+        $__dbOrg = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
+        if (function_exists('supplier_tax_resolve') && $__dbOrg > 0) {
+            $tr = supplier_tax_resolve($db, $__dbOrg, (int) $stayId, $roomTotal, 0, '');
+            $tax = round((float) $tr['tax'], 2);
+            $taxInclusive = ((string) $tr['mode'] === 'inclusive');
+        } elseif (function_exists('calculateTax')) {
             try {
                 $t = calculateTax($roomTotal, 'stays', $db);
                 if (is_array($t)) { $tax = round((float) ($t['tax_amount'] ?? 0), 2); }
                 elseif (is_numeric($t)) { $tax = round((float) $t, 2); }
             } catch (\Throwable $e) { $tax = 0.0; }
         }
+        // INCLUSIVE: roomTotal already contains the tax → total = roomTotal (tax is the
+        // extracted portion); EXCLUSIVE: total = roomTotal + tax.
+        $__total = $taxInclusive ? round($roomTotal, 2) : round($roomTotal + $tax, 2);
 
         return [
             'ok' => true, 'nights' => $n, 'currency' => strtoupper((string) ($stay['currency'] ?? 'USD')),
-            'room_total' => $roomTotal, 'tax' => $tax, 'total' => round($roomTotal + $tax, 2),
+            'room_total' => $roomTotal, 'tax' => $tax, 'total' => $__total,
             'option' => $option, 'owner' => (string) ($stay['user_id'] ?? ''),
         ];
     }

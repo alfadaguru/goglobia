@@ -463,8 +463,18 @@ if (!function_exists('group_member_book')) {
                 $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
                 if (!empty($mk['price']) && (float) $mk['price'] > 0) { $markup = round((float) $mk['price'], 2); }
             }
-            $taxAmount = function_exists('calculateTax') ? round((float) (calculateTax($markup, 'hotels', $db)['tax_amount'] ?? 0), 2) : 0.0;
-            $finalTotal = round($markup + $taxAmount, 2);
+            // SELF-MANAGED TAX (own-inventory group block): supplier's profile drives the
+            // rate + inclusive|exclusive (per-property → org default → none=0%).
+            $taxAmount = 0.0; $finalTotal = round($markup, 2);
+            $__grpOrg = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
+            if (function_exists('supplier_tax_resolve') && $__grpOrg > 0) {
+                $tr = supplier_tax_resolve($db, $__grpOrg, (int) $stayId, $markup, 0, '');
+                $taxAmount = round((float) $tr['tax'], 2);
+                $finalTotal = ((string) $tr['mode'] === 'inclusive') ? round($markup, 2) : round($markup + $taxAmount, 2);
+            } elseif (function_exists('calculateTax')) {
+                $taxAmount = round((float) (calculateTax($markup, 'hotels', $db)['tax_amount'] ?? 0), 2);
+                $finalTotal = round($markup + $taxAmount, 2);
+            }
 
             $invoiceId = function_exists('resv_generate_invoice_id') ? resv_generate_invoice_id() : ('GRPB-' . bin2hex(random_bytes(6)));
             $now = date('Y-m-d H:i:s');

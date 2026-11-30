@@ -69,7 +69,7 @@ if (!function_exists('tax_ext_profiles')) {
             if ($activeOnly) { $where['active'] = 1; }
             $where['ORDER'] = ['id' => 'DESC'];
             return $db->select('tax_profiles',
-                ['id', 'org_id', 'name', 'kind', 'rate_pct', 'mode', 'is_default',
+                ['id', 'org_id', 'stay_id', 'name', 'kind', 'rate_pct', 'mode', 'is_default',
                  'active', 'applies_to', 'start_date', 'end_date', 'created_at'],
                 $where) ?: [];
         } catch (\Throwable $e) {
@@ -121,9 +121,15 @@ if (!function_exists('tax_ext_profile_save')) {
         $end   = (string) ($data['end_date'] ?? '');
         $start = preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) ? $start : null;
         $end   = preg_match('/^\d{4}-\d{2}-\d{2}$/', $end) ? $end : null;
+        // Per-property target: a positive stay_id scopes this profile to one property
+        // (override); 0/empty = an org-wide profile. The caller must have verified the
+        // stay belongs to this org (the route does). Stored NULL for org-wide.
+        tax_ext_ensure_schema($db);
+        $stayId = (int) ($data['stay_id'] ?? 0);
 
         $fields = [
             'org_id'     => $orgId,
+            'stay_id'    => $stayId > 0 ? $stayId : null,
             'name'       => substr($name, 0, 120),
             'kind'       => $kind,
             'rate_pct'   => $rate,
@@ -137,11 +143,14 @@ if (!function_exists('tax_ext_profile_save')) {
 
         try {
             $result = ['ok' => false, 'message' => 'Save failed'];
-            $db->action(function ($db) use ($orgId, $kind, $isDefault, $profileId, $fields, &$result) {
-                // One default per kind per org: demote the others first.
+            $db->action(function ($db) use ($orgId, $kind, $isDefault, $profileId, $stayId, $fields, &$result) {
+                // One default per kind per SCOPE (org-wide vs a given property): demote the
+                // others in the SAME scope so a property override and the org default coexist.
                 if ($isDefault) {
-                    $db->update('tax_profiles', ['is_default' => 0],
-                        ['org_id' => $orgId, 'kind' => $kind, 'is_default' => 1]);
+                    $scopeWhere = ['org_id' => $orgId, 'kind' => $kind, 'is_default' => 1];
+                    if ($stayId > 0) { $scopeWhere['stay_id'] = $stayId; }
+                    else { $scopeWhere['OR'] = ['stay_id' => null, 'stay_id[=]' => 0]; }
+                    $db->update('tax_profiles', ['is_default' => 0], $scopeWhere);
                 }
                 if ($profileId > 0) {
                     // Scope the update to this org — a staffer cannot touch another org's row.
@@ -181,6 +190,66 @@ if (!function_exists('tax_ext_profile_set_active')) {
         } catch (\Throwable $e) {
             error_log('tax_ext_profile_set_active: ' . $e->getMessage());
             return false;
+        }
+    }
+}
+
+if (!function_exists('tax_ext_profile_delete')) {
+    /** Hard-delete an org-scoped tax profile (complete CRUD). Ownership-safe. */
+    function tax_ext_profile_delete($db, int $orgId, int $profileId): bool
+    {
+        if ($orgId <= 0 || $profileId <= 0) { return false; }
+        try {
+            $db->delete('tax_profiles', ['id' => $profileId, 'org_id' => $orgId]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('tax_ext_profile_delete: ' . $e->getMessage());
+            return false;
+        }
+    }
+}
+
+if (!function_exists('tax_ext_exemption_delete')) {
+    /** Hard-delete an org-scoped exemption (complete CRUD). Ownership-safe. */
+    function tax_ext_exemption_delete($db, int $orgId, int $exemptId): bool
+    {
+        if ($orgId <= 0 || $exemptId <= 0) { return false; }
+        try {
+            $db->delete('tax_exemptions', ['id' => $exemptId, 'org_id' => $orgId]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('tax_ext_exemption_delete: ' . $e->getMessage());
+            return false;
+        }
+    }
+}
+
+if (!function_exists('tax_ext_exemption_update')) {
+    /**
+     * Update an existing org-scoped exemption (label / reason / scope / dates). The ref
+     * itself (the match key) can be changed too. Ownership-safe. Returns ['ok','message'].
+     */
+    function tax_ext_exemption_update($db, int $orgId, int $exemptId, array $data): array
+    {
+        if ($orgId <= 0 || $exemptId <= 0) { return ['ok' => false, 'message' => 'Bad exemption']; }
+        $fields = [];
+        if (array_key_exists('ref', $data))   { $fields['ref']   = substr(strtolower(trim((string) $data['ref'])), 0, 120); }
+        if (array_key_exists('label', $data)) { $fields['label'] = substr((string) $data['label'], 0, 160); }
+        if (array_key_exists('reason', $data)){ $fields['reason']= substr((string) $data['reason'], 0, 255); }
+        if (array_key_exists('profile_id', $data)) { $fields['profile_id'] = (int) $data['profile_id']; }
+        foreach (['start_date', 'end_date'] as $d) {
+            if (array_key_exists($d, $data)) {
+                $v = (string) $data[$d];
+                $fields[$d] = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
+            }
+        }
+        if (empty($fields)) { return ['ok' => false, 'message' => 'Nothing to update']; }
+        try {
+            $db->update('tax_exemptions', $fields, ['id' => $exemptId, 'org_id' => $orgId]);
+            return ['ok' => true];
+        } catch (\Throwable $e) {
+            error_log('tax_ext_exemption_update: ' . $e->getMessage());
+            return ['ok' => false, 'message' => 'Update error'];
         }
     }
 }
@@ -492,5 +561,135 @@ if (!function_exists('tax_ext_einvoice_status')) {
                          . 'Tax is recorded internally and can be filed manually from the report; '
                          . 'automated clearance is a per-country integration and is not enabled.',
         ];
+    }
+}
+
+// ===========================================================================
+// SELF-MANAGED SUPPLIER TAX — the resolver that makes a supplier's OWN tax
+// profiles the real source of tax on their OWN-INVENTORY bookings (2026-11-30).
+//
+// Previously tax_profiles were orphaned: bookings taxed from a single admin
+// modules.tax rate (exclusive-only, no decimals), which the supplier could not
+// manage. Now, for a supplier's own stays, tax comes from THEIR profile:
+//   • per-PROPERTY default profile (tax_profiles.stay_id = this stay) wins;
+//   • else the org-wide default profile (stay_id NULL/0, is_default=1);
+//   • else NO profile → 0% tax (owner decision: fully self-managed — nothing is
+//     charged until the supplier configures a profile).
+// Honours inclusive|exclusive (tax_ext_compute) and the customer exemption.
+// ===========================================================================
+
+if (!function_exists('tax_ext_ensure_schema')) {
+    /** Idempotently add the per-property column to tax_profiles (owner-managed per-property tax). */
+    function tax_ext_ensure_schema($db): void
+    {
+        static $done = false;
+        if ($done) { return; }
+        $done = true;
+        try {
+            $cols = $db->query("SHOW COLUMNS FROM `tax_profiles` LIKE 'stay_id'")->fetchAll();
+            if (!$cols) {
+                $db->query("ALTER TABLE `tax_profiles` ADD COLUMN `stay_id` INT UNSIGNED NULL DEFAULT NULL AFTER `org_id`");
+                $db->query("ALTER TABLE `tax_profiles` ADD INDEX `idx_tax_stay` (`stay_id`)");
+            }
+        } catch (\Throwable $e) {
+            error_log('tax_ext_ensure_schema: ' . $e->getMessage());
+        }
+    }
+}
+
+if (!function_exists('tax_ext_default_profile')) {
+    /**
+     * The profile that applies to a booking at $stayId (or org-wide when $stayId=0):
+     *   1) an ACTIVE, in-date profile whose stay_id = $stayId (per-property override);
+     *   2) else the ACTIVE, in-date org default (stay_id NULL/0, is_default=1);
+     *   3) else the newest ACTIVE org-wide profile (stay_id NULL/0);
+     *   4) else null (→ caller charges 0% tax).
+     * "in-date" = today within [start_date,end_date] when those are set.
+     */
+    function tax_ext_default_profile($db, int $orgId, int $stayId = 0): ?array
+    {
+        if ($orgId <= 0) { return null; }
+        tax_ext_ensure_schema($db);
+        $today = date('Y-m-d');
+        $indate = static function ($p) use ($today) {
+            $s = (string) ($p['start_date'] ?? ''); $e = (string) ($p['end_date'] ?? '');
+            if ($s !== '' && $s !== '0000-00-00' && $today < $s) { return false; }
+            if ($e !== '' && $e !== '0000-00-00' && $today > $e) { return false; }
+            return true;
+        };
+        try {
+            // 1) per-property override
+            if ($stayId > 0) {
+                $rows = $db->select('tax_profiles', '*',
+                    ['org_id' => $orgId, 'stay_id' => $stayId, 'active' => 1, 'ORDER' => ['is_default' => 'DESC', 'id' => 'DESC']]) ?: [];
+                foreach ($rows as $p) { if ($indate($p)) { return $p; } }
+            }
+            // 2+3) org-wide (stay_id null or 0): prefer default, then newest
+            $rows = $db->select('tax_profiles', '*',
+                ['org_id' => $orgId, 'active' => 1, 'OR' => ['stay_id' => null, 'stay_id[=]' => 0],
+                 'ORDER' => ['is_default' => 'DESC', 'id' => 'DESC']]) ?: [];
+            foreach ($rows as $p) { if ($indate($p)) { return $p; } }
+        } catch (\Throwable $e) {
+            error_log('tax_ext_default_profile: ' . $e->getMessage());
+        }
+        return null;
+    }
+}
+
+if (!function_exists('supplier_tax_resolve')) {
+    /**
+     * THE self-managed tax entry point for a supplier's own-inventory booking.
+     * Picks the applicable profile (per-property → org default → none), computes the
+     * tax from the gross/net $amount honouring inclusive|exclusive, and applies a
+     * customer exemption when $custId is given.
+     *
+     * $amount is the MARKED-UP sell price (what the guest is charged before tax for
+     * EXCLUSIVE, or the tax-included price for INCLUSIVE).
+     *
+     * Returns:
+     *   ['tax'=>float, 'net'=>float, 'gross'=>float, 'rate_pct'=>float, 'mode'=>str,
+     *    'profile_id'=>int, 'exempt'=>bool, 'exempt_reason'=>?str, 'has_profile'=>bool]
+     * No profile → tax 0, has_profile=false (caller shows "set up your tax").
+     */
+    function supplier_tax_resolve($db, int $orgId, int $stayId, float $amount, int $custId = 0, string $ref = ''): array
+    {
+        $amount = round($amount, 2);
+        $none = ['tax' => 0.0, 'net' => $amount, 'gross' => $amount, 'rate_pct' => 0.0,
+                 'mode' => 'exclusive', 'profile_id' => 0, 'exempt' => false,
+                 'exempt_reason' => null, 'has_profile' => false];
+        if ($orgId <= 0) { return $none; }
+
+        $profile = tax_ext_default_profile($db, $orgId, $stayId);
+        if (!$profile) { return $none; } // no profile → 0% (self-managed default)
+
+        $rate = (float) ($profile['rate_pct'] ?? 0);
+        $mode = ((string) ($profile['mode'] ?? 'exclusive')) === 'inclusive' ? 'inclusive' : 'exclusive';
+        $profileId = (int) ($profile['id'] ?? 0);
+
+        // Customer exemption (flag or registry) zeroes the tax but keeps the line auditable.
+        $exempt = false; $reason = null;
+        if ($custId > 0 && function_exists('tax_ext_customer_exemption')) {
+            $ex = tax_ext_customer_exemption($db, $orgId, $custId, $profileId);
+            if (!empty($ex['exempt'])) { $exempt = true; $reason = (string) ($ex['reason'] ?? 'Exempt'); }
+        }
+        // A free-text ref exemption (guest/company/booking) also applies.
+        if (!$exempt && $ref !== '' && function_exists('tax_ext_exemption_match')) {
+            $m = tax_ext_exemption_match($db, $orgId, $profileId, $ref);
+            if ($m) { $exempt = true; $reason = (string) ($m['reason'] ?? 'Exempt'); }
+        }
+
+        $c = function_exists('tax_ext_compute')
+            ? tax_ext_compute($amount, $rate, $mode)
+            : ['net' => $amount, 'tax' => 0.0, 'gross' => $amount, 'rate_pct' => $rate, 'mode' => $mode];
+
+        if ($exempt) {
+            // Exempt: no tax. For inclusive, the whole amount is net; for exclusive, net=amount.
+            return ['tax' => 0.0, 'net' => $amount, 'gross' => $amount, 'rate_pct' => $rate,
+                    'mode' => $mode, 'profile_id' => $profileId, 'exempt' => true,
+                    'exempt_reason' => $reason, 'has_profile' => true];
+        }
+        return ['tax' => (float) $c['tax'], 'net' => (float) $c['net'], 'gross' => (float) $c['gross'],
+                'rate_pct' => (float) $c['rate_pct'], 'mode' => $mode, 'profile_id' => $profileId,
+                'exempt' => false, 'exempt_reason' => null, 'has_profile' => true];
     }
 }

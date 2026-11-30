@@ -692,8 +692,27 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
 
         // CALCULATE TAX DETAILS
         $supplier = $bookingData['supplier'] ?? 'hotels';
-        $taxInfo = calculateTax($subtotal, $supplier, $db);
-        $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+        // SELF-MANAGED TAX for OWN-INVENTORY stays: use the SUPPLIER's own tax profile
+        // (per-property → org default → none=0%), honouring inclusive|exclusive — not the
+        // single admin modules.tax. Third-party/integration stays keep calculateTax().
+        $taxIsInclusive = false;
+        $__ownStay = in_array(strtolower(trim((string) $supplier)), ['stays', 'hotels'], true);
+        $__taxHotelId = (int) ($bookingData['hotel_id'] ?? ($input['hotel_id'] ?? 0));
+        if ($__ownStay && $__taxHotelId > 0 && function_exists('supplier_tax_resolve')
+            && function_exists('supplier_property_org')) {
+            $__taxOrg = (int) supplier_property_org($db, $__taxHotelId);
+            if ($__taxOrg > 0) {
+                $tr = supplier_tax_resolve($db, $__taxOrg, $__taxHotelId, (float) $subtotal, 0, '');
+                $calculatedTaxAmount = round((float) $tr['tax'], 2);
+                $taxIsInclusive = ((string) $tr['mode'] === 'inclusive');
+            } else {
+                $taxInfo = calculateTax($subtotal, $supplier, $db);
+                $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+            }
+        } else {
+            $taxInfo = calculateTax($subtotal, $supplier, $db);
+            $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+        }
 
         // PRICE INTEGRITY: tax is ALWAYS the server-computed amount on the server
         // subtotal — never the client-supplied tax_amount. Previously a nonzero client
@@ -705,8 +724,13 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
         // CALCULATE COMMISSION (MARKUP MINUS ACTUAL PRICE)
         $commission = round($markupPrice - $actualPrice, 2);
 
-        // CALCULATE FINAL TOTAL WITH TAX (MARKUP PRICE + TAX)
-        $finalTotalWithTax = round($markupPrice + $taxAmount, 2);
+        // CALCULATE FINAL TOTAL WITH TAX (MARKUP PRICE + TAX).
+        // INCLUSIVE tax: the markup price ALREADY contains the tax, so the total is the
+        // markup itself (the tax is just the extracted portion shown on the line), not
+        // markup+tax — adding it would double-charge. EXCLUSIVE: markup + tax as before.
+        $finalTotalWithTax = !empty($taxIsInclusive)
+            ? round($markupPrice, 2)
+            : round($markupPrice + $taxAmount, 2);
 
         // ============================================================================
         // PRICES ARE ALREADY IN BASE CURRENCY (FROM FRONTEND/DRAFT)

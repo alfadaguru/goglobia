@@ -642,6 +642,10 @@ try {
     if (function_exists('ensureAirlineNameOverrides')) {
         ensureAirlineNameOverrides($db);
     }
+    // Self-managed supplier tax: add tax_profiles.stay_id (per-property tax) idempotently.
+    if (function_exists('tax_ext_ensure_schema')) {
+        tax_ext_ensure_schema($db);
+    }
     // Brand/legal content self-heal — replaces shipped PHPTRAVELS boilerplate in
     // the CMS legal pages with GoGlobia content (only while still tainted; never
     // clobbers admin edits). Idempotent.

@@ -230,12 +230,27 @@ if (!function_exists('resv_create_walkin')) {
             $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
             if (!empty($mk['price']) && (float) $mk['price'] > 0) { $markup = round((float) $mk['price'], 2); }
         }
-        $taxAmount = 0.0;
-        if (function_exists('calculateTax')) {
+        // TAX — self-managed from the SUPPLIER's own tax profile (per-property → org
+        // default → none=0%), honouring inclusive|exclusive. This is OWN-INVENTORY stays,
+        // so the supplier's profile is the source (not the single admin modules.tax rate).
+        // The customer exemption is applied just below (once the payer is resolved).
+        // Fallback: if the resolver is unavailable, keep the legacy admin module tax.
+        $taxAmount = 0.0; $taxMode = 'exclusive'; $taxProfileId = 0; $taxRatePct = 0.0;
+        $orgForTax = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
+        if ($orgForTax <= 0 && function_exists('supplier_property_org_ensure')) { $orgForTax = (int) supplier_property_org_ensure($db, $stayId); }
+        if (function_exists('supplier_tax_resolve') && $orgForTax > 0) {
+            $tr = supplier_tax_resolve($db, $orgForTax, (int) $stayId, $markup, 0, '');
+            $taxAmount = round((float) $tr['tax'], 2);
+            $taxMode = (string) $tr['mode']; $taxProfileId = (int) $tr['profile_id']; $taxRatePct = (float) $tr['rate_pct'];
+            // INCLUSIVE: the markup already contains the tax — don't add it on top.
+            $finalTotal = $taxMode === 'inclusive' ? round($markup, 2) : round($markup + $taxAmount, 2);
+        } elseif (function_exists('calculateTax')) {
             $ti = calculateTax($markup, 'hotels', $db);
             $taxAmount = round((float) ($ti['tax_amount'] ?? 0), 2);
+            $finalTotal = round($markup + $taxAmount, 2);
+        } else {
+            $finalTotal = round($markup, 2);
         }
-        $finalTotal = round($markup + $taxAmount, 2);
 
         $invoiceId = resv_generate_invoice_id();
         $source = (string) ($in['source'] ?? 'walk_in');

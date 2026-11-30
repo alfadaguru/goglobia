@@ -179,34 +179,55 @@ if (function_exists('staysConvertCurrencyAmountsInText') && !empty($selectedRoom
 $totalAmountDisplay = $totalAmount * $conversionRate;
 $totalAmountBase = $totalAmount; // Always store/charge in base currency
 
-// Calculate tax using the actual supplier (e.g., 'hotelbeds', 'agoda', or 'hotels')
-$moduleData = $db->get('modules', ['tax', 'tax_type'], ['name' => $supplier, 'status' => '1']);
-$taxType = $moduleData['tax_type'] ?? 'percentage';
-
-// 1. Calculate in BASE Currency (for database/submission)
-if ($taxType === 'fixed') {
-    $taxCalculationBase = calculateTax($totalAmountBase, $supplier, $db, $baseCurrencyCode, $baseCurrencyCode);
+// SELF-MANAGED TAX for OWN-INVENTORY stays: display the tax from the SUPPLIER's own tax
+// profile (per-property → org default → none=0%), inclusive|exclusive — matching exactly
+// what /stays/booking persists. Third-party/integration stays keep the platform engine.
+$__paySupplierLc = strtolower(trim((string) $supplier));
+$__payOwnStay = in_array($__paySupplierLc, ['stays', 'hotels'], true);
+$__payOrg = ($__payOwnStay && (int) $hotelId > 0 && function_exists('supplier_property_org'))
+    ? (int) supplier_property_org($db, (int) $hotelId) : 0;
+$taxInclusiveDisplay = false;
+if ($__payOwnStay && $__payOrg > 0 && function_exists('supplier_tax_resolve')) {
+    // Base currency
+    $trB = supplier_tax_resolve($db, $__payOrg, (int) $hotelId, (float) $totalAmountBase, 0, '');
+    $taxAmountBase = round((float) $trB['tax'], 2);
+    $taxInclusiveDisplay = ((string) $trB['mode'] === 'inclusive');
+    $totalWithTaxBase = $taxInclusiveDisplay ? round((float) $totalAmountBase, 2) : round((float) $totalAmountBase + $taxAmountBase, 2);
+    // Display currency
+    $trD = supplier_tax_resolve($db, $__payOrg, (int) $hotelId, (float) $totalAmountDisplay, 0, '');
+    $taxAmount = round((float) $trD['tax'], 2);
 } else {
-    $taxCalculationBase = calculateTax($totalAmountBase, $supplier, $db);
+    // Calculate tax using the actual supplier (e.g., 'hotelbeds', 'agoda') — platform engine.
+    $moduleData = $db->get('modules', ['tax', 'tax_type'], ['name' => $supplier, 'status' => '1']);
+    $taxType = $moduleData['tax_type'] ?? 'percentage';
+    // 1. BASE Currency (for database/submission)
+    if ($taxType === 'fixed') {
+        $taxCalculationBase = calculateTax($totalAmountBase, $supplier, $db, $baseCurrencyCode, $baseCurrencyCode);
+    } else {
+        $taxCalculationBase = calculateTax($totalAmountBase, $supplier, $db);
+    }
+    $taxAmountBase = $taxCalculationBase['tax_amount'];
+    $totalWithTaxBase = $taxCalculationBase['total_with_tax'];
+    // 2. DISPLAY Currency (for UI)
+    if ($taxType === 'fixed') {
+        $taxCalculationDisplay = calculateTax($totalAmountBase, $supplier, $db, $baseCurrencyCode, $displayCurrencyCode);
+        $taxAmount = $taxCalculationDisplay['tax_amount'];
+    } else {
+        $taxCalculationDisplay = calculateTax($totalAmountDisplay, $supplier, $db);
+        $taxAmount = $taxCalculationDisplay['tax_amount'];
+    }
 }
-$taxAmountBase = $taxCalculationBase['tax_amount'];
-$totalWithTaxBase = $taxCalculationBase['total_with_tax'];
 
-// 2. Calculate in DISPLAY Currency (for UI)
-if ($taxType === 'fixed') {
-    // Fixed tax: Calculate on Base Amount, but Convert to Display Amount
-    $taxCalculationDisplay = calculateTax($totalAmountBase, $supplier, $db, $baseCurrencyCode, $displayCurrencyCode);
-    $taxAmount = $taxCalculationDisplay['tax_amount'];
-} else {
-    // Percentage tax: Calculate directly on Display Amount
-    $taxCalculationDisplay = calculateTax($totalAmountDisplay, $supplier, $db);
-    $taxAmount = $taxCalculationDisplay['tax_amount'];
-}
-
-$totalWithTax = $totalAmountDisplay + $taxAmount; // Add Display Tax to Display Total
+// INCLUSIVE tax: the display amount ALREADY contains the tax, so the grand total is the
+// display amount itself (don't add the tax again); the tax line is informational.
+// EXCLUSIVE (and all non-own-inventory): display amount + tax, as before.
+$totalWithTax = !empty($taxInclusiveDisplay)
+    ? round((float) $totalAmountDisplay, 2)
+    : round((float) $totalAmountDisplay + (float) $taxAmount, 2);
 
 $taxAmountDisplay = $taxAmount; // For UI
 $totalWithTaxDisplay = $totalWithTax; // For UI
+$taxInclusive = !empty($taxInclusiveDisplay); // exposed to JS for recompute
 $hasTax = $taxAmountBase > 0;
 
 // Additional validation
@@ -1192,6 +1213,7 @@ $wlPayHome = function_exists('wl_home_url') ? wl_home_url((string) (function_exi
             taxAmount: <?= $taxAmountBase ?>,
             taxAmountDisplay: <?= $taxAmountDisplay ?>,
             hasTax: <?= $hasTax ? 'true' : 'false' ?>,
+            taxInclusive: <?= !empty($taxInclusive) ? 'true' : 'false' ?>, // inclusive => total already contains tax
             totalWithTax: <?= $totalWithTaxBase ?>,
             totalWithTaxDisplay: <?= $totalWithTaxDisplay ?>,
             nights: <?= $nights ?>,
@@ -1984,8 +2006,14 @@ $wlPayHome = function_exists('wl_home_url') ? wl_home_url((string) (function_exi
                     this.taxAmountDisplay = Math.round((this.taxAmountDisplay * ratio) * 100) / 100;
                 }
 
-                this.totalWithTax = Math.round((this.totalAmount + this.taxAmount) * 100) / 100;
-                this.totalWithTaxDisplay = Math.round((this.totalAmountDisplay + this.taxAmountDisplay) * 100) / 100;
+                // INCLUSIVE: the amount already contains the tax → total = amount (tax is the
+                // extracted portion). EXCLUSIVE: total = amount + tax.
+                this.totalWithTax = this.taxInclusive
+                    ? Math.round(this.totalAmount * 100) / 100
+                    : Math.round((this.totalAmount + this.taxAmount) * 100) / 100;
+                this.totalWithTaxDisplay = this.taxInclusive
+                    ? Math.round(this.totalAmountDisplay * 100) / 100
+                    : Math.round((this.totalAmountDisplay + this.taxAmountDisplay) * 100) / 100;
             },
 
             getHotelbedsActualAmountBase() {
