@@ -203,10 +203,16 @@ if (!function_exists('cron_dispatch')) {
      * self-tick and the /cron/run endpoint.
      *
      * @param object $db
-     * @param array  $opts  only_key  => run just this one job, ignore its interval/enabled
-     *                      force     => ignore per-job interval (still records last_run)
-     *                      secret_ok => true if the caller presented a valid CRON_SECRET
-     *                                   (secret-gated jobs are SKIPPED unless this is true)
+     * @param array  $opts  only_key    => run just this one job, ignore its interval/enabled
+     *                      force       => ignore per-job interval (still records last_run)
+     *                      secret_ok   => true if the caller presented a valid CRON_SECRET
+     *                                     (secret-gated jobs are SKIPPED unless this is true)
+     *                      max_seconds => stop STARTING new jobs once this much wall-clock
+     *                                     has elapsed this tick (the in-flight job finishes;
+     *                                     remaining jobs stay "due" and run next tick). 0 =
+     *                                     no budget. Default 50s. Caps the damage of one slow
+     *                                     job (hung SMTP / slow supplier API) so it can't
+     *                                     starve the rest or wedge /cron/run forever.
      * @return array<string,array> per-job summary: ['ran'=>bool,'skipped'=>?string,'ms'=>int,'result'=>mixed]
      */
     function cron_dispatch($db, array $opts = []): array
@@ -217,6 +223,10 @@ if (!function_exists('cron_dispatch')) {
         $onlyKey  = (string) ($opts['only_key'] ?? '');
         $force    = !empty($opts['force']) || $onlyKey !== '';
         $secretOk = !empty($opts['secret_ok']);
+        // Per-tick wall-clock budget. A single run_now (only_key) is never budget-capped.
+        $maxSeconds = array_key_exists('max_seconds', $opts) ? (float) $opts['max_seconds'] : 50.0;
+        if ($onlyKey !== '') { $maxSeconds = 0.0; }
+        $startedAt = microtime(true);
         $summary  = [];
 
         foreach (cron_registry() as $job) {
@@ -231,6 +241,14 @@ if (!function_exists('cron_dispatch')) {
             }
             if (!empty($job['secret']) && !$secretOk) {
                 $summary[$key] = ['ran' => false, 'skipped' => 'secret_required'];
+                continue;
+            }
+
+            // Budget guard: if we've already spent the tick's wall-clock, stop STARTING
+            // new jobs. We check BEFORE claiming the interval, so a deferred job stays
+            // "due" and is picked up on the next tick (no lost work, no double-claim).
+            if ($maxSeconds > 0 && (microtime(true) - $startedAt) >= $maxSeconds) {
+                $summary[$key] = ['ran' => false, 'skipped' => 'time_budget'];
                 continue;
             }
 

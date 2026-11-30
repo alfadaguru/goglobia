@@ -11,6 +11,11 @@
 
 $router->get('/cron/run', function () use ($SECURE, $db) {
     header('Content-Type: application/json');
+    // Hard ceiling so a wedged job (hung SMTP / slow supplier API) can't block this
+    // request forever. cron_dispatch also self-limits (max_seconds, default 50s) by
+    // not STARTING new jobs past its budget; this is the backstop for a job already
+    // in flight. 120s > the 50s dispatch budget so the budget normally wins.
+    @set_time_limit(120);
     require_once 'app/lib/cron_registry.php';
 
     // Reuse the shared cron-secret gate (defined in creditsRemindersRoutes.php,

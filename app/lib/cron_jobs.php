@@ -159,7 +159,12 @@ if (!function_exists('refund_retry_sweep')) {
 if (!function_exists('bm_stranded_issue_sweep')) {
     function bm_stranded_issue_sweep($db): array
     {
-        @set_time_limit(0);
+        // Bounded (was set_time_limit(0) = unlimited when this was a dedicated endpoint).
+        // Under the shared dispatcher an unlimited job can wedge the whole tick; cap it
+        // high enough for the supplier re-issue calls it makes, but not forever. Only
+        // RAISE the limit, never lower an already-higher one.
+        $cur = (int) ini_get('max_execution_time');
+        if ($cur !== 0 && $cur < 110) { @set_time_limit(110); }
 
         require_once dirname(__DIR__, 2) . '/app/lib/booking_manager.php';
 
