@@ -28,7 +28,8 @@ $depLabel = $dep ? (($dep['origin_city'] ?? 'Kano') . ' · ' . date('d M', strto
         ]), ENT_QUOTES) ?>,
         <?= htmlspecialchars(json_encode($membersJs), ENT_QUOTES) ?>,
         <?= htmlspecialchars(json_encode($countryJs), ENT_QUOTES) ?>,
-        <?= (float) ($walletBalance ?? 0) ?>
+        <?= (float) ($walletBalance ?? 0) ?>,
+        <?= htmlspecialchars(json_encode($umrahVaultDocs ?? []), ENT_QUOTES) ?>
      )">
   <div class="container py-8 max-w-4xl">
 
@@ -93,6 +94,15 @@ $depLabel = $dep ? (($dep['origin_city'] ?? 'Kano') . ' · ' . date('d M', strto
                 <span x-text="m.uploading ? 'Reading…' : (m.passport ? 'Replace passport' : 'Upload passport *')"></span>
                 <input type="file" class="hidden" accept="image/jpeg,image/png,image/webp,application/pdf" @change="uploadPassport(idx, $event)">
               </label>
+              <!-- DOCUMENT VAULT: reuse a saved passport (group-owning agent) -->
+              <select class="select select-sm text-xs py-1 h-auto w-auto max-w-[200px]"
+                      x-show="vaultPassports.length" :disabled="!m.id || m.uploading"
+                      @change="attachVaultDoc(idx, $event.target.value); $event.target.value=''">
+                <option value="">Use a saved passport…</option>
+                <template x-for="d in vaultPassports" :key="d.id">
+                  <option :value="d.id" x-text="d.label"></option>
+                </template>
+              </select>
               <button class="text-xs text-rose-600 hover:underline" x-show="m.id || editable" @click="dropMember(idx)">Remove</button>
               <span class="badge" :class="m.passport ? 'badge-success' : 'badge-gray'" x-text="m.passport ? 'passport ✓' : 'passport required'"></span>
               <span class="text-xs" :class="m.msgOk?'text-green-600':'text-rose-600'" x-text="m.msg"></span>
@@ -180,13 +190,15 @@ $depLabel = $dep ? (($dep['origin_city'] ?? 'Kano') . ' · ' . date('d M', strto
 </div>
 
 <script>
-function umrahGroup(gid, g, members, countries, wallet) {
+function umrahGroup(gid, g, members, countries, wallet, vaultDocs) {
   return {
     gid: gid,
     group: g,
     members: (members||[]).map(m => ({ ...m, saving:false, uploading:false, passport: !!m.passport, msg:'', msgOk:false })),
     countries: countries || [],
     wallet: wallet || 0,
+    vaultDocs: vaultDocs || [],
+    get vaultPassports(){ return this.vaultDocs.filter(d => d.doc_type === 'passport'); },
     csrf: '<?= htmlspecialchars($umrahCsrf ?? '', ENT_QUOTES) ?>',
     api: '<?= root ?>api/v1/umrah/groups/' + gid,
     busy: false, msg: '', msgOk: false,
@@ -252,6 +264,17 @@ function umrahGroup(gid, g, members, countries, wallet) {
         } else { m.msg=j.message||'Upload failed'; m.msgOk=false; }
       } catch(e){ m.msg='Upload error'; m.msgOk=false; }
       m.uploading=false; ev.target.value='';
+    },
+    async attachVaultDoc(idx, docId){
+      const m = this.members[idx];
+      if (!docId || !m.id) { if(!m.id){ m.msg='Save the pilgrim first, then attach a saved passport'; m.msgOk=false; } return; }
+      m.uploading=true; m.msg='Attaching saved passport…'; m.msgOk=true;
+      try {
+        const j = await this.post(this.api + '/members/' + m.id + '/passport/from-vault', { vault_doc_id: Number(docId) });
+        if (j.success){ m.passport=true; m.msg='Saved passport attached. Please confirm the details below.'; m.msgOk=true; }
+        else { m.msg=j.message||'Could not attach document'; m.msgOk=false; }
+      } catch(e){ m.msg='Network error'; m.msgOk=false; }
+      m.uploading=false;
     },
     async saveMember(idx){
       const m = this.members[idx];

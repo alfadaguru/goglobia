@@ -420,6 +420,27 @@ $router->get('/umrah/groups/([0-9]+)', function ($gid) use ($SECURE, $db) {
     $dep = $db->get('umrah_departures', ['origin_city', 'departure_date', 'return_date'], ['id' => (int) $group['departure_id']]);
     $countries = $db->select('countries', ['iso', 'nicename'], ['ORDER' => ['nicename' => 'ASC']]) ?: [];
     $umrahCsrf = class_exists('CSRF') ? CSRF::getToken() : ($_SESSION['csrf_token'] ?? '');
+
+    // DOCUMENT VAULT (2026-11-30): the group-owning agent can reuse a saved passport for
+    // a member. Load the agent's own vault docs (owner-only; the group route is already
+    // agent-gated + ownership-checked above).
+    $umrahVaultDocs = [];
+    $__agentUid = (string) ($group['agent_user_id'] ?? '');
+    if ($__agentUid !== '') {
+        $__vaultLib = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+        if (!function_exists('vault_docs_list') && is_file($__vaultLib)) { require_once $__vaultLib; }
+        if (function_exists('vault_docs_list')) {
+            $__typeNames = ['passport' => 'Passport', 'photo' => 'Photo', 'national_id_front' => 'ID (front)', 'national_id_back' => 'ID (back)', 'other' => 'Document'];
+            foreach (vault_docs_list($db, $__agentUid) as $__d) {
+                $umrahVaultDocs[] = [
+                    'id' => (int) $__d['id'],
+                    'doc_type' => (string) $__d['doc_type'],
+                    'label' => ($__typeNames[$__d['doc_type']] ?? 'Document') . ($__d['original_name'] ? ' · ' . $__d['original_name'] : ''),
+                ];
+            }
+        }
+    }
+
     $title = 'Group ' . $group['group_ref'] . ' | ' . ($GLOBALS['app']['business_name'] ?? 'GoGlobia');
     $description = ''; $robots = 'noindex, nofollow';
     require_once views . 'includes/header.php';

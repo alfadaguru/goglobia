@@ -259,6 +259,85 @@ if (!function_exists('umrah_group_member_passport_upload')) {
     }
 }
 
+if (!function_exists('umrah_group_member_copy_from_vault')) {
+    /**
+     * Attach a reusable VAULT document (user_traveller_documents) to a group member by
+     * COPYING the file into the group's private dir and setting umrah_group_members.
+     * passport_doc — the agent-group parallel of umrah_group_member_passport_upload.
+     *
+     * Security: the group must be owned by the current actor (umrah_group_owned, which
+     * ties to the agent's user_id) AND the vault doc must belong to that same agent
+     * ($userId, via the user-scoped vault_doc_get). Copy-not-reference, so a later vault
+     * deletion never corrupts the group. Same draft/pending/queried status lock as upload.
+     *
+     * @return array ['ok'=>bool,'path'=>?,'message'=>?]
+     */
+    function umrah_group_member_copy_from_vault($db, int $groupId, int $memberId, string $userId, int $vaultDocId): array
+    {
+        if ($userId === '') { return ['ok' => false, 'message' => 'Login required']; }
+
+        $g = umrah_group_owned($db, $groupId);
+        if (!$g) { return ['ok' => false, 'message' => 'Group not found']; }
+        if (!in_array($g['status'], ['draft', 'pending', 'queried'], true)) {
+            return ['ok' => false, 'message' => 'This group is already submitted; document changes need staff.'];
+        }
+        // The vault is the ACTOR's; umrah_group_owned already confirmed the actor owns the
+        // group. Belt-and-braces: the group's agent_user_id must equal $userId (so an admin
+        // viewer can't pull their OWN vault doc onto someone else's agent group).
+        if ((string) ($g['agent_user_id'] ?? '') !== $userId) {
+            return ['ok' => false, 'message' => 'Saved documents are only available to the group owner.'];
+        }
+        $mem = $db->get('umrah_group_members', ['id', 'passport_doc'], ['id' => $memberId, 'group_id' => $groupId]);
+        if (!$mem) { return ['ok' => false, 'message' => 'Member not found in this group']; }
+
+        if (!function_exists('vault_doc_get')) {
+            $lib = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+            if (is_file($lib)) { require_once $lib; }
+        }
+        if (!function_exists('vault_doc_get')) { return ['ok' => false, 'message' => 'Vault unavailable']; }
+        $doc = vault_doc_get($db, $userId, $vaultDocId);
+        if (!$doc) { return ['ok' => false, 'message' => 'Saved document not found']; }
+
+        $uploadsBase = defined('uploads') ? rtrim(uploads, '/') : dirname(__DIR__, 3) . '/uploads';
+        $srcRel = str_replace('\\', '/', ltrim((string) ($doc['file_path'] ?? ''), '/'));
+        if (strpos($srcRel, 'uploads/vault/') !== 0 || strpos($srcRel, '..') !== false) {
+            return ['ok' => false, 'message' => 'Invalid document'];
+        }
+        $srcReal   = realpath($uploadsBase . '/' . substr($srcRel, strlen('uploads/')));
+        $vaultBase = realpath($uploadsBase . '/vault');
+        if ($srcReal === false || $vaultBase === false || strpos($srcReal, $vaultBase) !== 0 || !is_file($srcReal)) {
+            return ['ok' => false, 'message' => 'Document file missing'];
+        }
+        $ext = strtolower(pathinfo($srcReal, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
+            return ['ok' => false, 'message' => 'Unsupported file type'];
+        }
+
+        $dir = $uploadsBase . '/umrah/groups/' . $groupId;
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return ['ok' => false, 'message' => 'Storage unavailable'];
+        }
+        $ht = $uploadsBase . '/umrah/groups/.htaccess';
+        if (!file_exists($ht)) { @file_put_contents($ht, "Require all denied\nDeny from all\n"); }
+
+        // Remove the member's previous file if it lived in our folder.
+        $prev = (string) ($mem['passport_doc'] ?? '');
+        if ($prev !== '' && strpos($prev, 'uploads/umrah/groups/') === 0) {
+            $pp = $uploadsBase . '/umrah/groups/' . $groupId . '/' . basename($prev);
+            if (is_file($pp)) { @unlink($pp); }
+        }
+
+        $rand = bin2hex(random_bytes(6));
+        $fname = 'gm_' . $memberId . '_vault_' . $rand . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+        $dest = $dir . '/' . $fname;
+        if (!@copy($srcReal, $dest)) { return ['ok' => false, 'message' => 'Could not store the file']; }
+        @chmod($dest, 0644);
+        $rel = 'uploads/umrah/groups/' . $groupId . '/' . $fname;
+        $db->update('umrah_group_members', ['passport_doc' => $rel, 'updated_at' => date('Y-m-d H:i:s')], ['id' => $memberId]);
+        return ['ok' => true, 'path' => $rel];
+    }
+}
+
 if (!function_exists('umrah_group_drop_member')) {
     function umrah_group_drop_member($db, int $groupId, int $memberId): array
     {

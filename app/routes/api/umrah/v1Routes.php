@@ -684,6 +684,21 @@ $router->post('/api/v1/umrah/groups/([0-9]+)/members/([0-9]+)/passport', functio
     umrah_v1_json(['success' => true, 'stored' => true, 'fields' => $fields, 'confidence' => $confidence, 'warnings' => $warnings]);
 });
 
+// Attach a member's passport from the agent's reusable document vault (no upload).
+// Owner (group-owning agent) only; mirrors the upload route's CSRF guard. The copy fn
+// re-verifies group ownership + vault-doc ownership + the draft/pending/queried lock.
+$router->post('/api/v1/umrah/groups/([0-9]+)/members/([0-9]+)/passport/from-vault', function ($gid, $mid) use ($db) {
+    $in = umrah_v1_body();
+    umrah_v1_csrf_guard($in);
+    $uid = (string) (umrah_v1_user() ?? '');
+    if ($uid === '') { umrah_v1_json(['success' => false, 'message' => 'Sign in to use your saved documents'], 403); }
+    $vaultDocId = (int) ($in['vault_doc_id'] ?? 0);
+    if ($vaultDocId <= 0) { umrah_v1_json(['success' => false, 'message' => 'Missing document'], 422); }
+    if (!function_exists('umrah_group_member_copy_from_vault')) { umrah_v1_json(['success' => false, 'message' => 'Unavailable'], 500); }
+    $r = umrah_group_member_copy_from_vault($db, (int) $gid, (int) $mid, $uid, $vaultDocId);
+    umrah_v1_json($r['ok'] ? ['success' => true, 'path' => $r['path']] : ['success' => false, 'message' => $r['message'] ?? 'Could not attach document'], $r['ok'] ? 200 : 422);
+});
+
 // Drop a member.
 $router->post('/api/v1/umrah/groups/([0-9]+)/members/([0-9]+)/drop', function ($gid, $mid) use ($db) {
     $in = umrah_v1_body(); umrah_v1_csrf_guard($in);
