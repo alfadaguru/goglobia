@@ -15,7 +15,38 @@ Safe to call more often than needed.
 
 ---
 
-## Install (system crontab)
+## ✅ Recommended: ONE line (central dispatcher)
+
+As of the cron-centralization change, every job lives in a single registry
+(`app/lib/cron_registry.php`) driven by one endpoint. **The entire crontab is now a
+single line** — each job still runs only on its own interval (tracked per-key in the
+`cron_heartbeat` table), so hitting `/cron/run` every minute does NOT run everything
+every minute.
+
+```cron
+* * * * *   curl -s "https://goglobia.com/cron/run" > /dev/null 2>&1
+```
+
+- To add/change a job, edit `cron_registry()` — do **not** add crontab lines.
+- Secret-gated jobs (credits reminders) run via `/cron/run` only when a `CRON_SECRET`
+  is presented (`?key=` or `X-Cron-Secret`); set one in `.env`/`settings.cron_secret`
+  to lock them.
+- Opt-in PMS jobs (supplier webhooks / notify-tick / workflow-tick) are `enabled=false`
+  in the registry and will not run from `/cron/run` until enabled (or fired from the
+  admin **Cron Jobs** dashboard).
+- **Zero-crontab fallback:** the page-load self-tick (`notify_heartbeat`) also drives
+  the same registry, so on a site with traffic the jobs run even with no crontab. The
+  one line above is still recommended for reliable cadence.
+- **Observe + manually run:** admin → **Reports → Cron Jobs**
+  (`/admin/reports/cron`) lists every job, interval, last-run, due status, and a
+  per-job *Run now*.
+
+The per-endpoint block below still works (all legacy `/cron/*` URLs are retained for
+backward compatibility), but the single line above supersedes it.
+
+---
+
+## Install (system crontab) — legacy per-endpoint (still supported)
 
 Run `crontab -e` on the server and paste the block below. Replace `https://goglobia.com`
 if the public host differs. (`> /dev/null 2>&1` discards output; keep it so cron doesn't
