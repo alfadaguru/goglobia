@@ -103,7 +103,8 @@ foreach ($installments as $i) { if (in_array($i['status'], ['pending','overdue']
     ?>
     <div class="section" x-data="umrahPilgrims(
         <?= htmlspecialchars(json_encode($slots), ENT_QUOTES) ?>,
-        <?= htmlspecialchars(json_encode($countryJs), ENT_QUOTES) ?>
+        <?= htmlspecialchars(json_encode($countryJs), ENT_QUOTES) ?>,
+        <?= htmlspecialchars(json_encode($umrahVaultDocs ?? []), ENT_QUOTES) ?>
       )">
       <div class="section-header"><h2>Pilgrim details &amp; documents</h2></div>
       <p class="text-sm text-gray-600 mb-4">Complete each pilgrim's details and upload their passport. Gender, date of birth and passport are required for the Umrah visa.</p>
@@ -158,6 +159,17 @@ foreach ($installments as $i) { if (in_array($i['status'], ['pending','overdue']
               <input type="file" class="hidden" accept="image/jpeg,image/png,image/webp,application/pdf" @change="uploadDoc(idx, $event)">
             </label>
 
+            <!-- DOCUMENT VAULT: reuse a saved passport (owner, logged in) -->
+            <select class="select select-sm text-xs py-1 h-auto w-auto max-w-[220px]"
+                    x-show="vaultPassports.length"
+                    :disabled="!p.id || p.uploading"
+                    @change="attachVaultDoc(idx, $event.target.value); $event.target.value=''">
+              <option value="">Use a saved passport…</option>
+              <template x-for="d in vaultPassports" :key="d.id">
+                <option :value="d.id" x-text="d.label"></option>
+              </template>
+            </select>
+
             <span class="text-xs" :class="p.msgOk ? 'text-green-600' : 'text-rose-600'" x-text="p.msg"></span>
           </div>
 
@@ -188,13 +200,30 @@ foreach ($installments as $i) { if (in_array($i['status'], ['pending','overdue']
 </div>
 
 <script>
-function umrahPilgrims(slots, countries) {
+function umrahPilgrims(slots, countries, vaultDocs) {
   return {
     slots: (slots || []).map(s => ({ ...s, saving:false, uploading:false, msg:'', msgOk:false })),
     countries: countries || [],
+    vaultDocs: vaultDocs || [],
+    get vaultPassports() { return this.vaultDocs.filter(d => d.doc_type === 'passport'); },
     csrf: '<?= htmlspecialchars($umrahCsrf ?? '', ENT_QUOTES) ?>',
     bookingRef: '<?= htmlspecialchars($ub['booking_ref'], ENT_QUOTES) ?>',
     apiBase: '<?= root ?>api/v1/umrah',
+    async attachVaultDoc(idx, docId) {
+      const p = this.slots[idx];
+      if (!docId || !p.id) return;
+      p.uploading = true; p.msg = '';
+      try {
+        const r = await fetch(this.apiBase + '/travellers/' + p.id + '/documents/from-vault', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': this.csrf },
+          body: JSON.stringify({ csrf_token: this.csrf, vault_doc_id: Number(docId), doc_type: 'passport' })
+        });
+        const j = await r.json();
+        if (j.success) { (p.docs = p.docs || []).push({ id: j.document_id, doc_type: 'passport', verify_status: 'pending' }); p.msg = 'Saved passport attached'; p.msgOk = true; }
+        else { p.msg = j.message || 'Could not attach document'; p.msgOk = false; }
+      } catch (e) { p.msg = 'Network error'; p.msgOk = false; }
+      p.uploading = false;
+    },
     validate(p) {
       if (!p.first_name || !p.last_name) return 'First and last name are required';
       if (!p.gender) return 'Gender is required';

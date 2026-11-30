@@ -171,6 +171,103 @@ if (!function_exists('umrah_document_upload')) {
     }
 }
 
+if (!function_exists('umrah_document_copy_from_vault')) {
+    /**
+     * Attach a reusable VAULT document (user_traveller_documents) to a pilgrim, by
+     * COPYING the file into the booking's private umrah documents dir and inserting a
+     * fresh umrah_documents row (verify_status='pending'). The copy is independent, so a
+     * later vault deletion never corrupts the umrah booking (same safety rule as visa).
+     *
+     * Security: the caller MUST own BOTH the vault doc (vault_doc_get is user-scoped) AND
+     * the umrah booking the pilgrim belongs to ($userId === booking.user_id). Vault is a
+     * per-account feature, so $userId must be a real logged-in user.
+     *
+     * @return array ['ok'=>bool,'document_id'=>int,'message'=>?]
+     */
+    function umrah_document_copy_from_vault($db, string $userId, int $travellerId, int $vaultDocId, string $docType): array
+    {
+        if ($userId === '') { return ['ok' => false, 'message' => 'Login required']; }
+
+        // Pilgrim → its booking; the booking MUST belong to this user (IDOR guard).
+        $tr = $db->get('umrah_booking_travellers', ['id', 'umrah_booking_id'], ['id' => $travellerId]);
+        if (!$tr) { return ['ok' => false, 'message' => 'Traveller not found']; }
+        $ub = $db->get('umrah_bookings', ['id', 'user_id'], ['id' => (int) $tr['umrah_booking_id']]);
+        if (!$ub || (string) ($ub['user_id'] ?? '') !== $userId) {
+            return ['ok' => false, 'message' => 'Booking not found'];
+        }
+
+        // Vault doc (already user-scoped by vault_doc_get). Load the lib on demand.
+        if (!function_exists('vault_doc_get')) {
+            $lib = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+            if (is_file($lib)) { require_once $lib; }
+        }
+        if (!function_exists('vault_doc_get')) { return ['ok' => false, 'message' => 'Vault unavailable']; }
+        $doc = vault_doc_get($db, $userId, $vaultDocId);
+        if (!$doc) { return ['ok' => false, 'message' => 'Saved document not found']; }
+
+        // Resolve + realpath-contain the source under uploads/vault/.
+        $uploadsBase = defined('uploads') ? rtrim(uploads, '/') : dirname(__DIR__, 3) . '/uploads';
+        $srcRel = str_replace('\\', '/', ltrim((string) ($doc['file_path'] ?? ''), '/'));
+        if (strpos($srcRel, 'uploads/vault/') !== 0 || strpos($srcRel, '..') !== false) {
+            return ['ok' => false, 'message' => 'Invalid document'];
+        }
+        $srcFull  = $uploadsBase . '/' . substr($srcRel, strlen('uploads/'));
+        $srcReal  = realpath($srcFull);
+        $vaultBase = realpath($uploadsBase . '/vault');
+        if ($srcReal === false || $vaultBase === false || strpos($srcReal, $vaultBase) !== 0 || !is_file($srcReal)) {
+            return ['ok' => false, 'message' => 'Document file missing'];
+        }
+
+        $ext = strtolower(pathinfo($srcReal, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
+            return ['ok' => false, 'message' => 'Unsupported file type'];
+        }
+
+        // Destination: the booking's private documents dir (+ hardening .htaccess), the
+        // exact scheme umrah_document_upload uses.
+        $dir = $uploadsBase . '/umrah/documents/' . (int) $tr['umrah_booking_id'];
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return ['ok' => false, 'message' => 'Storage unavailable'];
+        }
+        $ht = $uploadsBase . '/umrah/documents/.htaccess';
+        if (!file_exists($ht)) { @file_put_contents($ht, "Require all denied\nDeny from all\n"); }
+
+        try { $rand = bin2hex(random_bytes(8)); } catch (\Throwable $e) { $rand = substr(md5(uniqid('', true)), 0, 16); }
+        $safeType = preg_replace('/[^a-z0-9_]/i', '', $docType) ?: 'doc';
+        $fname = $safeType . '_' . $travellerId . '_vault_' . $rand . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+        $dest  = $dir . '/' . $fname;
+        if (!@copy($srcReal, $dest)) { return ['ok' => false, 'message' => 'Failed to store file']; }
+        @chmod($dest, 0644);
+        $relPath = 'uploads/umrah/documents/' . (int) $tr['umrah_booking_id'] . '/' . $fname;
+
+        $db->insert('umrah_documents', [
+            'traveller_id'     => $travellerId,
+            'umrah_booking_id' => (int) $tr['umrah_booking_id'],
+            'doc_type'         => $safeType,
+            'file_path'        => $relPath,
+            'original_name'    => mb_substr((string) ($doc['original_name'] ?? ''), 0, 255),
+            'mime'             => mb_substr((string) ($doc['mime'] ?? ''), 0, 80),
+            'verify_status'    => 'pending',   // vault-sourced docs still go through ops review
+            'created_at'       => date('Y-m-d H:i:s'),
+        ]);
+        $docId = (int) $db->id();
+
+        // Bump the pilgrim's identity readiness exactly like the upload path.
+        if (function_exists('umrah_traveller_doc_status_value')) {
+            $trFull = $db->get('umrah_booking_travellers', '*', ['id' => $travellerId]);
+            if (is_array($trFull)) {
+                $db->update('umrah_booking_travellers',
+                    ['doc_status' => umrah_traveller_doc_status_value($trFull), 'updated_at' => date('Y-m-d H:i:s')],
+                    ['id' => $travellerId]);
+            }
+        }
+        if (function_exists('umrah_audit')) {
+            umrah_audit($db, 'umrah_document', (string) $docId, 'uploaded', null, ['traveller' => $travellerId, 'type' => $safeType, 'source' => 'vault']);
+        }
+        return ['ok' => true, 'document_id' => $docId];
+    }
+}
+
 if (!function_exists('umrah_document_verify')) {
     /** Admin: verify/reject a document; recompute the traveller doc_status. */
     function umrah_document_verify($db, int $documentId, string $decision, ?string $by = null, ?string $note = null): array

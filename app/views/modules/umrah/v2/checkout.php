@@ -28,7 +28,8 @@ for ($i = 0; $i < $infants; $i++)  { $slotsJs[] = ['pax_type' => 'infant']; }
       <?= htmlspecialchars(json_encode($countryJs), ENT_QUOTES) ?>,
       <?= htmlspecialchars(json_encode($plansJs), ENT_QUOTES) ?>,
       { unit: <?= $unit ?>, dtId: <?= (int) $dt['id'] ?>,
-        email: '<?= htmlspecialchars($leadEmail, ENT_QUOTES) ?>', phone: '<?= htmlspecialchars($leadPhone, ENT_QUOTES) ?>' }
+        email: '<?= htmlspecialchars($leadEmail, ENT_QUOTES) ?>', phone: '<?= htmlspecialchars($leadPhone, ENT_QUOTES) ?>',
+        vaultDocs: <?= htmlspecialchars(json_encode($umrahVaultDocs ?? []), ENT_QUOTES) ?> }
     )">
   <div class="container py-6">
 
@@ -104,6 +105,16 @@ for ($i = 0; $i < $infants; $i++)  { $slotsJs[] = ['pax_type' => 'infant']; }
                   <span x-text="p.scanning ? 'Reading…' : (p.passportName ? 'Replace' : 'Upload passport')"></span>
                   <input type="file" class="hidden" accept="image/jpeg,image/png,image/webp" @change="scanPassport(idx, $event)">
                 </label>
+              </div>
+              <!-- DOCUMENT VAULT: reuse a saved passport (logged-in customers) -->
+              <div class="flex items-center gap-2 mt-2" x-show="vaultPassports.length">
+                <span class="material-symbols-outlined text-slate-400 text-[18px]">folder_shared</span>
+                <select class="select select-sm text-xs py-1 h-auto w-auto max-w-[240px]" @change="chooseVaultPassport(idx, $event.target.value); $event.target.value=''">
+                  <option value="">Use a saved passport…</option>
+                  <template x-for="d in vaultPassports" :key="d.id">
+                    <option :value="d.id" x-text="d.label"></option>
+                  </template>
+                </select>
               </div>
               <p class="text-[11px] mt-1" :class="p.scanOk ? 'text-green-600' : 'text-rose-600'" x-text="p.scanMsg"></p>
             </div>
@@ -206,7 +217,8 @@ function umrahCheckout(initialSlots, countries, plans, opts) {
     dob: '', nationality: '', passport_number: '', passport_expiry: '',
     // passport-first state
     scanning: false, scanOk: false, scanMsg: '', scanned: false,
-    passportName: '', passportFile: null
+    passportName: '', passportFile: null,
+    vaultDocId: 0   // chosen saved-document id (reuse instead of upload)
   });
   return {
     unit: opts.unit || 0,
@@ -229,6 +241,17 @@ function umrahCheckout(initialSlots, countries, plans, opts) {
       { key: 'infants',  label: 'Infants',  hint: 'under 2' },
     ],
     contact: { email: opts.email || '', phone: opts.phone || '' },
+    vaultDocs: opts.vaultDocs || [],
+    get vaultPassports() { return this.vaultDocs.filter(d => d.doc_type === 'passport'); },
+    chooseVaultPassport(idx, docId) {
+      if (!docId) return;
+      const p = this.slots[idx];
+      const d = this.vaultDocs.find(x => String(x.id) === String(docId));
+      p.vaultDocId = Number(docId);
+      p.passportFile = null;                 // reusing the saved file; no fresh upload
+      p.passportName = (d && d.label) || 'Saved passport';
+      p.scanOk = true; p.scanMsg = 'Using a saved passport. Please confirm the details below.';
+    },
     busy: false, msg: '', msgOk: false,
     money(n) { return '₦' + Number(n||0).toLocaleString('en-NG'); },
     total() { return this.counts.adults + this.counts.children + this.counts.infants; },
@@ -290,8 +313,9 @@ function umrahCheckout(initialSlots, countries, plans, opts) {
       const req = ['first_name','last_name','gender','dob','nationality','passport_number','passport_expiry'];
       for (let i = 0; i < this.slots.length; i++) {
         const p = this.slots[i];
-        // Passport photo is REQUIRED for every pilgrim (needed for the visa).
-        if (!p.passportFile) return 'Pilgrim ' + (i+1) + ': please upload the passport photo';
+        // Passport is REQUIRED for every pilgrim (needed for the visa) — satisfied by
+        // a fresh upload OR a reused saved document.
+        if (!p.passportFile && !p.vaultDocId) return 'Pilgrim ' + (i+1) + ': please upload the passport photo';
         for (const f of req) {
           if (!String(p[f] || '').trim()) return 'Pilgrim ' + (i+1) + ': ' + f.replace(/_/g,' ') + ' is required';
         }
@@ -331,16 +355,27 @@ function umrahCheckout(initialSlots, countries, plans, opts) {
           const failed = [];
           await Promise.all(this.slots.map(async (p, i) => {
             const tid = ids[i];
-            if (!tid || !p.passportFile) { failed.push(i + 1); return; }
+            if (!tid || (!p.passportFile && !p.vaultDocId)) { failed.push(i + 1); return; }
             try {
-              const fd = new FormData();
-              fd.append('csrf_token', this.csrf);
-              fd.append('doc_type', 'passport');
-              fd.append('file', p.passportFile);
-              const rr = await fetch(this.apiBase + '/travellers/' + tid + '/documents', {
-                method: 'POST', headers: { 'X-CSRF-TOKEN': this.csrf }, body: fd
-              });
-              const jj = await rr.json();
+              let jj;
+              if (p.vaultDocId) {
+                // Reuse a saved document — copy it in (no file upload).
+                const rr = await fetch(this.apiBase + '/travellers/' + tid + '/documents/from-vault', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': this.csrf },
+                  body: JSON.stringify({ csrf_token: this.csrf, vault_doc_id: p.vaultDocId, doc_type: 'passport' })
+                });
+                jj = await rr.json();
+              } else {
+                const fd = new FormData();
+                fd.append('csrf_token', this.csrf);
+                fd.append('doc_type', 'passport');
+                fd.append('file', p.passportFile);
+                const rr = await fetch(this.apiBase + '/travellers/' + tid + '/documents', {
+                  method: 'POST', headers: { 'X-CSRF-TOKEN': this.csrf }, body: fd
+                });
+                jj = await rr.json();
+              }
               if (!jj || !jj.success) { failed.push(i + 1); }
             } catch (e) { failed.push(i + 1); }
           }));

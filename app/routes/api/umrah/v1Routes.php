@@ -758,6 +758,35 @@ $router->post('/api/v1/umrah/travellers/([0-9]+)/documents', function ($tid) use
     umrah_v1_json($r['ok'] ? ['success' => true, 'document_id' => $r['document_id']] : ['success' => false, 'message' => $r['message'] ?? 'Upload failed'], $r['ok'] ? 200 : 422);
 });
 
+// ---- POST /api/v1/umrah/travellers/{id}/documents/from-vault ------------
+// Attach a reusable VAULT document (the customer's saved passport/photo/ID) to this
+// pilgrim by COPYING it in — no re-upload. Logged-in owner only (the vault is a
+// per-account feature); mirrors the upload route's booking-ownership + CSRF guards.
+$router->post('/api/v1/umrah/travellers/([0-9]+)/documents/from-vault', function ($tid) use ($db) {
+    $tr = $db->get('umrah_booking_travellers', ['id', 'umrah_booking_id'], ['id' => (int) $tid]);
+    if (!$tr) { umrah_v1_json(['success' => false, 'message' => 'Traveller not found'], 404); }
+    $ub = $db->get('umrah_bookings', ['user_id', 'booking_ref'], ['id' => $tr['umrah_booking_id']]);
+    if (!$ub || !umrah_v1_can_manage_booking($ub)) { umrah_v1_json(['success' => false, 'message' => 'Unauthorized'], 403); }
+
+    $in = umrah_v1_body();
+    umrah_v1_csrf_guard($in);
+
+    // Vault is per-user: require a real logged-in user who owns this booking (a guest
+    // with only a session allow-list has no vault).
+    $uid = (string) (umrah_v1_user() ?? '');
+    if ($uid === '' || (string) ($ub['user_id'] ?? '') !== $uid) {
+        umrah_v1_json(['success' => false, 'message' => 'Sign in to use your saved documents'], 403);
+    }
+
+    $vaultDocId = (int) ($in['vault_doc_id'] ?? 0);
+    $docType    = (string) ($in['doc_type'] ?? 'passport');
+    if ($vaultDocId <= 0) { umrah_v1_json(['success' => false, 'message' => 'Missing document'], 422); }
+    if (!function_exists('umrah_document_copy_from_vault')) { umrah_v1_json(['success' => false, 'message' => 'Unavailable'], 500); }
+
+    $r = umrah_document_copy_from_vault($db, $uid, (int) $tid, $vaultDocId, $docType);
+    umrah_v1_json($r['ok'] ? ['success' => true, 'document_id' => $r['document_id']] : ['success' => false, 'message' => $r['message'] ?? 'Could not attach document'], $r['ok'] ? 200 : 422);
+});
+
 // ---- POST /api/v1/umrah/waitlist ----------------------------------------
 $router->post('/api/v1/umrah/waitlist', function () use ($db) {
     $in = umrah_v1_body();

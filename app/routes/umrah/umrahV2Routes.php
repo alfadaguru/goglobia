@@ -238,6 +238,25 @@ $router->get('/umrah/checkout', function () use ($SECURE, $db) {
         $leadPhone = (string) ($u['phone'] ?? '');
     }
 
+    // DOCUMENT VAULT (2026-11-30): for a logged-in customer, surface their saved
+    // documents so a pilgrim's passport can be reused instead of re-uploaded. Flat
+    // {id, doc_type, label}. Guests see the normal upload only.
+    $umrahVaultDocs = [];
+    if (!empty($_SESSION['user_id'])) {
+        $__vaultLib = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+        if (!function_exists('vault_docs_list') && is_file($__vaultLib)) { require_once $__vaultLib; }
+        if (function_exists('vault_docs_list')) {
+            $__typeNames = ['passport' => 'Passport', 'photo' => 'Photo', 'national_id_front' => 'ID (front)', 'national_id_back' => 'ID (back)', 'other' => 'Document'];
+            foreach (vault_docs_list($db, (string) $_SESSION['user_id']) as $__d) {
+                $umrahVaultDocs[] = [
+                    'id' => (int) $__d['id'],
+                    'doc_type' => (string) $__d['doc_type'],
+                    'label' => ($__typeNames[$__d['doc_type']] ?? 'Document') . ($__d['original_name'] ? ' · ' . $__d['original_name'] : ''),
+                ];
+            }
+        }
+    }
+
     $GLOBALS['__umrah_customer_max_pax'] = $maxPax;
     $title = 'Checkout — ' . ($tier['public_label'] ?: $tier['name']) . ' | ' . ($GLOBALS['app']['business_name'] ?? 'GoGlobia');
     $description = ''; $robots = 'noindex, nofollow';
@@ -345,6 +364,24 @@ $router->get('/umrah/booking/(GGU-[A-Z0-9]+)', function ($ref) use ($SECURE, $db
     }
     $countries = $db->select('countries', ['iso', 'nicename'], ['ORDER' => ['nicename' => 'ASC']]) ?: [];
     $umrahCsrf = class_exists('CSRF') ? CSRF::getToken() : ($_SESSION['csrf_token'] ?? '');
+
+    // DOCUMENT VAULT (2026-11-30): the owning logged-in customer can reuse a saved
+    // passport for a pilgrim here too (post-booking doc completion). Owner-only.
+    $umrahVaultDocs = [];
+    if ($owner !== '' && $sessUid !== '' && $owner === $sessUid) {
+        $__vaultLib = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+        if (!function_exists('vault_docs_list') && is_file($__vaultLib)) { require_once $__vaultLib; }
+        if (function_exists('vault_docs_list')) {
+            $__typeNames = ['passport' => 'Passport', 'photo' => 'Photo', 'national_id_front' => 'ID (front)', 'national_id_back' => 'ID (back)', 'other' => 'Document'];
+            foreach (vault_docs_list($db, $sessUid) as $__d) {
+                $umrahVaultDocs[] = [
+                    'id' => (int) $__d['id'],
+                    'doc_type' => (string) $__d['doc_type'],
+                    'label' => ($__typeNames[$__d['doc_type']] ?? 'Document') . ($__d['original_name'] ? ' · ' . $__d['original_name'] : ''),
+                ];
+            }
+        }
+    }
 
     $title = 'Booking ' . $ub['booking_ref'] . ' | ' . ($GLOBALS['app']['business_name'] ?? 'GoGlobia');
     $description = '';
