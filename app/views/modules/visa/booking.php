@@ -733,6 +733,33 @@ if ($isUserLoggedIn) {
                                 </div>
                                 <span class="font-semibold text-gray-900 dark:text-white"><?= htmlspecialchars($processingSpeedName) ?></span>
                             </div>
+
+                            <?php
+                            // SPEED-TIER SLA (2026-11-30): turn the chosen speed into a real
+                            // processing-time commitment + an estimated delivery date the
+                            // customer can hold us to (computed in business days from today).
+                            $__sla = function_exists('visaProcessingSla')
+                                ? visaProcessingSla((string) $processingSpeed, (string) ($processingSpeedData['description'] ?? ''))
+                                : null;
+                            if ($__sla):
+                            ?>
+                            <div class="flex items-center justify-between bg-white dark:bg-gray-700 rounded-md p-2">
+                                <div class="flex items-center gap-1.5 text-gray-700 dark:text-gray-300">
+                                    <span class="material-symbols-outlined text-blue-600 !text-sm">schedule</span>
+                                    <span><?= T::processing_time ?? 'Processing Time' ?>:</span>
+                                </div>
+                                <span class="font-semibold text-gray-900 dark:text-white"><?= htmlspecialchars($__sla['label']) ?></span>
+                            </div>
+                            <?php if (!empty($__sla['est_label'])): ?>
+                            <div class="flex items-center justify-between bg-green-50 dark:bg-green-900/20 rounded-md p-2 border border-green-200 dark:border-green-800">
+                                <div class="flex items-center gap-1.5 text-green-700 dark:text-green-400">
+                                    <span class="material-symbols-outlined !text-sm">event_available</span>
+                                    <span><?= defined('T::estimated_delivery') ? T::estimated_delivery : 'Estimated Delivery' ?>:</span>
+                                </div>
+                                <span class="font-semibold text-green-800 dark:text-green-300 text-right"><?= htmlspecialchars($__sla['est_label']) ?></span>
+                            </div>
+                            <?php endif; ?>
+                            <?php endif; ?>
                         </div>
                     </div>
 

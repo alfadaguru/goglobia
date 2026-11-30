@@ -17601,3 +17601,120 @@ if (!function_exists('reconcileModuleTolerancePct')) {
         return 0.0;
     }
 }
+
+/**
+ * Visa processing-speed SLA resolver (2026-11-30).
+ *
+ * Turns a visa processing-speed tier into a REAL service-level commitment: a
+ * processing-days range + a human SLA label + a computed estimated-delivery date
+ * range. This is what makes speed tiers an SLA the customer can hold us to, not a
+ * cosmetic label.
+ *
+ * Source of truth, in order:
+ *   1. An explicit {min,max} passed by the caller (e.g. stored on the booking).
+ *   2. A day range PARSED from the visa_settings.processing_speed.description text
+ *      (e.g. "7-10 business days" -> 7..10; "Same day processing" -> 0..0).
+ *   3. A fallback map keyed on the speed `value` (standard/express/rush/super_rush).
+ *
+ * @param string      $speedValue   processing_speed value (e.g. 'standard')
+ * @param string|null $description  the visa_settings description text, if available
+ * @param array|null  $explicit     optional ['min'=>int,'max'=>int] override
+ * @param string|null $fromDate     Y-m-d to count business days from (default: today)
+ * @return array {
+ *   min:int, max:int,          // processing days range (business days)
+ *   label:string,              // e.g. "7–10 business days"
+ *   est_from:string|null,      // Y-m-d earliest estimated delivery
+ *   est_to:string|null,        // Y-m-d latest estimated delivery
+ *   est_label:string|null      // e.g. "Mon, 08 Dec – Thu, 11 Dec 2026"
+ * }
+ */
+if (!function_exists('visaProcessingSla')) {
+    function visaProcessingSla(string $speedValue, ?string $description = null, ?array $explicit = null, ?string $fromDate = null): array
+    {
+        $speedValue = strtolower(trim($speedValue));
+
+        // 1) Explicit override.
+        $min = null; $max = null;
+        if (is_array($explicit) && isset($explicit['min'], $explicit['max'])) {
+            $min = max(0, (int) $explicit['min']);
+            $max = max($min, (int) $explicit['max']);
+        }
+
+        // 2) Parse the description text.
+        if ($min === null && $description !== null && trim($description) !== '') {
+            $desc = strtolower($description);
+            if (strpos($desc, 'same day') !== false || strpos($desc, 'same-day') !== false) {
+                $min = 0; $max = 0;
+            } elseif (preg_match('/(\d+)\s*[-–to]+\s*(\d+)/', $desc, $m)) {
+                $min = (int) $m[1]; $max = (int) $m[2];
+            } elseif (preg_match('/(\d+)/', $desc, $m)) {
+                $min = (int) $m[1]; $max = (int) $m[1];
+            }
+            if ($min !== null && $max < $min) { $max = $min; }
+        }
+
+        // 3) Fallback map.
+        if ($min === null) {
+            $fallback = [
+                'standard'   => [7, 10],
+                'express'    => [3, 5],
+                'rush'       => [1, 2],
+                'super_rush' => [0, 0],
+                'same_day'   => [0, 0],
+                'priority'   => [1, 2],
+            ];
+            [$min, $max] = $fallback[$speedValue] ?? [7, 10];
+        }
+
+        // Human label.
+        if ($min === 0 && $max === 0) {
+            $label = 'Same day processing';
+        } elseif ($min === $max) {
+            $label = $min . ' business day' . ($min === 1 ? '' : 's');
+        } else {
+            $label = $min . '–' . $max . ' business days';
+        }
+
+        // Estimated delivery date range: add business days (skip Sat/Sun).
+        $addBusinessDays = static function (string $start, int $days): ?string {
+            try {
+                $d = new DateTime($start);
+            } catch (\Throwable $e) {
+                return null;
+            }
+            if ($days <= 0) { return $d->format('Y-m-d'); }
+            $added = 0;
+            while ($added < $days) {
+                $d->modify('+1 day');
+                $dow = (int) $d->format('N'); // 1=Mon .. 7=Sun
+                if ($dow < 6) { $added++; }
+            }
+            return $d->format('Y-m-d');
+        };
+
+        $base = $fromDate && trim($fromDate) !== '' ? $fromDate : date('Y-m-d');
+        $estFrom = $addBusinessDays($base, $min);
+        $estTo   = $addBusinessDays($base, $max);
+
+        $estLabel = null;
+        if ($estFrom && $estTo) {
+            if ($estFrom === $estTo) {
+                $estLabel = date('D, d M Y', strtotime($estFrom));
+            } else {
+                // Collapse the year when both dates share it.
+                $sameYear = date('Y', strtotime($estFrom)) === date('Y', strtotime($estTo));
+                $estLabel = date($sameYear ? 'D, d M' : 'D, d M Y', strtotime($estFrom))
+                    . ' – ' . date('D, d M Y', strtotime($estTo));
+            }
+        }
+
+        return [
+            'min'       => $min,
+            'max'       => $max,
+            'label'     => $label,
+            'est_from'  => $estFrom,
+            'est_to'    => $estTo,
+            'est_label' => $estLabel,
+        ];
+    }
+}

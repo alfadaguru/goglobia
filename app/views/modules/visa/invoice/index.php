@@ -131,6 +131,15 @@ $getVisaDocumentItems = function ($traveler) {
                                     <?= htmlspecialchars((string) ($bookingData['from_country_name'] ?? '')) ?> to <?= htmlspecialchars((string) ($bookingData['to_country_name'] ?? '')) ?>
                                 </h4>
 
+                                <?php
+                                    // SPEED-TIER SLA: prefer the SLA frozen at purchase; fall back to a
+                                    // live computation for bookings created before this feature.
+                                    $__sla = (isset($bookingData['processing_sla']) && is_array($bookingData['processing_sla']))
+                                        ? $bookingData['processing_sla']
+                                        : (function_exists('visaProcessingSla')
+                                            ? visaProcessingSla((string) ($bookingData['processing_speed'] ?? 'standard'), null, null, $booking['booking_date'] ?? null)
+                                            : null);
+                                ?>
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div class="p-3 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
                                         <p class="text-xs text-gray-500 mb-1">Visa Type</p>
@@ -138,7 +147,10 @@ $getVisaDocumentItems = function ($traveler) {
                                     </div>
                                     <div class="p-3 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
                                         <p class="text-xs text-gray-500 mb-1">Processing Time</p>
-                                        <p class="text-sm font-semibold"><?= $bookingData['processing_speed_name'] ?? 'Standard' ?></p>
+                                        <p class="text-sm font-semibold"><?= htmlspecialchars((string) ($bookingData['processing_speed_name'] ?? 'Standard')) ?></p>
+                                        <?php if ($__sla && !empty($__sla['label'])): ?>
+                                            <p class="text-xs text-gray-500 mt-0.5"><?= htmlspecialchars($__sla['label']) ?></p>
+                                        <?php endif; ?>
                                     </div>
                                 </div>
 
@@ -147,6 +159,12 @@ $getVisaDocumentItems = function ($traveler) {
                                         <span class="material-symbols-outlined text-sm">event</span>
                                         <span>Submission Date: <?= date('d M Y', strtotime($booking['booking_date'])) ?></span>
                                     </div>
+                                    <?php if ($__sla && !empty($__sla['est_label'])): ?>
+                                    <div class="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
+                                        <span class="material-symbols-outlined text-sm">event_available</span>
+                                        <span>Estimated Delivery: <?= htmlspecialchars($__sla['est_label']) ?></span>
+                                    </div>
+                                    <?php endif; ?>
                                     <div class="flex items-center gap-2 text-gray-600 dark:text-gray-400">
                                         <span class="material-symbols-outlined text-sm">group</span>
                                         <?php $count = $bookingData['travelers_count'] ?? count($travellersData ?? []); ?>

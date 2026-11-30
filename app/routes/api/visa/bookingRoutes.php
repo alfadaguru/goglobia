@@ -589,7 +589,15 @@ $router->post('/api/visas/booking/submit', function () use ($db) {
         $fromCountryName = $db->get('countries', 'nicename', ['iso' => $bFromIso]);
         $toCountryName = $db->get('countries', 'nicename', ['iso' => $bToIso]);
         $visaTypeName = $db->get('visa_settings', 'name', ['value' => $bVisaType, 'setting_type' => 'visa_type']);
-        $processingSpeedName = $db->get('visa_settings', 'name', ['value' => $bSpeed, 'setting_type' => 'processing_speed']);
+        $speedRow = $db->get('visa_settings', ['name', 'description'], ['value' => $bSpeed, 'setting_type' => 'processing_speed']);
+        $processingSpeedName = is_array($speedRow) ? ($speedRow['name'] ?? null) : null;
+
+        // SPEED-TIER SLA (2026-11-30): freeze the processing-time commitment + estimated
+        // delivery date at purchase time, so it is a real promise that does not drift on
+        // later invoice views. Computed in business days from TODAY (submission day).
+        $visaSla = function_exists('visaProcessingSla')
+            ? visaProcessingSla((string) $bSpeed, (string) (is_array($speedRow) ? ($speedRow['description'] ?? '') : ''))
+            : null;
 
         // --------------------------------------------------
         // PREPARE COMPLETE BOOKING DATA
@@ -603,6 +611,16 @@ $router->post('/api/visas/booking/submit', function () use ($db) {
             'visa_type_name' => $visaTypeName ?? $bVisaType,
             'processing_speed' => $bSpeed,
             'processing_speed_name' => $processingSpeedName ?? $bSpeed,
+            // Frozen SLA commitment (processing days + estimated delivery) as of submit.
+            'processing_sla' => $visaSla ? [
+                'min'       => $visaSla['min'],
+                'max'       => $visaSla['max'],
+                'label'     => $visaSla['label'],
+                'est_from'  => $visaSla['est_from'],
+                'est_to'    => $visaSla['est_to'],
+                'est_label' => $visaSla['est_label'],
+                'committed_at' => date('Y-m-d'),
+            ] : null,
             'entry_date' => $bookingData['entry_date'],
             'travelers_count' => $travelersCount,
             'travelers' => $travelers,
