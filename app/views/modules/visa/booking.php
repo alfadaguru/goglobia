@@ -25,6 +25,11 @@ $toCountryData = $db->get('countries', ['nicename'], ['iso' => $toCountry]);
 $fromCountryName = $fromCountryData['nicename'] ?? $fromCountry;
 $toCountryName = $toCountryData['nicename'] ?? $toCountry;
 
+// Passport OCR auto-fill availability (shared engine). When enabled, uploading a
+// passport IMAGE auto-fills the traveller fields; when off, the manual form is
+// unchanged (scan is purely additive). See docs/VISA-OCR-PASSPORT-AUTOFILL-SCOPE.
+$visaPassportScanEnabled = function_exists('passportAiIsEnabled') && passportAiIsEnabled($db);
+
 // Get visa type, processing speed, and entry type details
 $visaTypeData = $db->get('visa_settings', ['name', 'icon', 'description'], ['value' => $visaType, 'setting_type' => 'visa_type']);
 $processingSpeedData = $db->get('visa_settings', ['name', 'icon', 'description'], ['value' => $processingSpeed, 'setting_type' => 'processing_speed']);
@@ -537,12 +542,46 @@ if ($isUserLoggedIn) {
                                             </label>
                                             <input type="file"
                                                    class="input select"
+                                                   :id="'visaPassportFile_' + index"
                                                    @change="handleFileUpload($event, index, 'passport_copy')"
-                                                   accept=".pdf,.png,.jpg,.jpeg,.webp">
+                                                   accept="<?= $visaPassportScanEnabled ? 'image/*,.pdf' : '.pdf,.png,.jpg,.jpeg,.webp' ?>"
+                                                   <?= $visaPassportScanEnabled ? 'capture="environment"' : '' ?>>
                                             <span x-show="traveler.passport_copy_name" class="text-xs text-green-600 mt-1 flex items-center gap-1">
                                                 <span class="material-symbols-outlined text-sm">check_circle</span>
                                                 <span x-text="traveler.passport_copy_name"></span>
                                             </span>
+
+                                            <?php if ($visaPassportScanEnabled): ?>
+                                            <!-- OCR AUTO-FILL (2026-11-30): uploading a passport image reads it and
+                                                 fills the fields above. Advisory — all fields stay editable. -->
+                                            <p class="text-[11px] text-blue-600 mt-1 flex items-center gap-1" x-show="!scanState(index).status">
+                                                <span class="material-symbols-outlined text-sm">auto_awesome</span>
+                                                Upload a clear photo of the passport page to auto-fill the details above.
+                                            </p>
+                                            <div class="mt-2" x-show="scanState(index).status">
+                                                <!-- scanning -->
+                                                <div x-show="scanState(index).status === 'scanning'" class="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-md p-2">
+                                                    <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                                                    <span>Reading passport…</span>
+                                                </div>
+                                                <!-- success -->
+                                                <div x-show="scanState(index).status === 'success'" class="text-xs text-green-800 bg-green-50 border border-green-200 rounded-md p-2">
+                                                    <div class="flex items-center gap-1 font-medium"><span class="material-symbols-outlined text-sm">task_alt</span><span>Details auto-filled</span></div>
+                                                    <p class="text-green-700 mt-0.5" x-text="scanState(index).message"></p>
+                                                    <p class="text-amber-700 mt-0.5" x-show="scanState(index).warning" x-text="scanState(index).warning"></p>
+                                                </div>
+                                                <!-- error -->
+                                                <div x-show="scanState(index).status === 'error'" class="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-2">
+                                                    <div class="flex items-center gap-1 font-medium"><span class="material-symbols-outlined text-sm">error</span><span>Couldn't read the passport</span></div>
+                                                    <p class="mt-0.5" x-text="scanState(index).error"></p>
+                                                </div>
+                                                <button type="button" class="text-[11px] text-blue-600 hover:underline mt-1"
+                                                        x-show="scanState(index).status !== 'scanning'"
+                                                        @click="document.getElementById('visaPassportFile_' + index)?.click()">
+                                                    Re-scan passport
+                                                </button>
+                                            </div>
+                                            <?php endif; ?>
                                         </div>
                                         <!-- Preview for Passport Image -->
                                         <div x-show="traveler.passport_copy && !traveler.passport_copy.endsWith('.pdf')"
@@ -853,6 +892,18 @@ function visaBookingForm() {
         alertType: 'success',
         alertMessage: '',
 
+        // Passport OCR auto-fill
+        passportScanEnabled: <?= $visaPassportScanEnabled ? 'true' : 'false' ?>,
+        bookingHash: '',          // minted lazily on first scan (save-draft)
+        scanStates: {},           // per-traveler: {status, message, warning, error}
+
+        scanState(index) {
+            if (!this.scanStates[index]) {
+                this.scanStates[index] = { status: '', message: '', warning: '', error: '' };
+            }
+            return this.scanStates[index];
+        },
+
         init() {
             this.initializeTravelers();
             this.$nextTick(() => {
@@ -940,6 +991,16 @@ function visaBookingForm() {
                 if (data.success) {
                     this.travelers[travelerIndex][fieldType] = data.file_path;
                     this.travelers[travelerIndex][fieldType + '_name'] = data.file_name;
+
+                    // OCR AUTO-FILL: when a PASSPORT IMAGE is uploaded and scanning is
+                    // enabled, read it and fill the fields above. The copy is already
+                    // stored (decision: one upload). PDFs are not scanned (image OCR only).
+                    if (this.passportScanEnabled
+                        && fieldType === 'passport_copy'
+                        && file.type.startsWith('image/')
+                        && file.type !== 'image/svg+xml') {
+                        this.scanVisaPassport(travelerIndex, file);
+                    }
                 } else {
                     this.showError(data.message || '<?= T::upload_failed ?? 'File upload failed' ?>');
                     event.target.value = '';
@@ -949,6 +1010,116 @@ function visaBookingForm() {
                 this.showError('<?= T::upload_error ?? 'An error occurred while uploading the file' ?>');
                 event.target.value = '';
             }
+        },
+
+        // Ensure a draft hash exists (the OCR engine keys its rate-limit + validity on
+        // it). Reuses the save-draft endpoint submitBooking() already calls. Idempotent
+        // per page: once minted, it's reused for every scan.
+        async ensureBookingHash() {
+            if (this.bookingHash) return this.bookingHash;
+            try {
+                const resp = await fetch('<?= root ?>api/visa/booking/save-draft', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>')
+                    },
+                    body: JSON.stringify({
+                        from_country: '<?= $fromCountry ?>',
+                        to_country: '<?= $toCountry ?>',
+                        visa_type: '<?= $visaType ?>',
+                        processing_speed: '<?= $processingSpeed ?>',
+                        entry_date: '<?= $entryDate ?>',
+                        travelers: <?= $travelersCount ?>,
+                        currency: '<?= $currency ?>'
+                    })
+                });
+                const d = await resp.json();
+                if (d && d.success && d.hash) { this.bookingHash = d.hash; }
+            } catch (e) { /* fall through — scan will report an error */ }
+            return this.bookingHash;
+        },
+
+        async scanVisaPassport(index, file) {
+            if (!this.passportScanEnabled || !file) return;
+            const st = this.scanState(index);
+            st.status = 'scanning'; st.message = ''; st.warning = ''; st.error = '';
+
+            try {
+                const hash = await this.ensureBookingHash();
+                if (!hash) {
+                    st.status = 'error';
+                    st.error = 'Could not start the scan session. Please enter details manually.';
+                    return;
+                }
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
+                const fd = new FormData();
+                fd.append('passport_image', file, file.name || 'passport.jpg');
+                fd.append('passenger_key', 'adult_' + index);   // engine requires (adult|child|infant)_N
+                fd.append('booking_hash', hash);
+                fd.append('csrf_token', csrf);
+
+                const resp = await fetch('<?= root ?>visa/passport/extract', {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-CSRF-Token': csrf }
+                });
+                const json = await resp.json().catch(() => null);
+
+                if (!json || !json.status) {
+                    st.status = 'error';
+                    st.error = (json && json.message)
+                        ? json.message
+                        : 'We could not clearly read this passport. Please take another photo with better lighting and make sure the full passport page is visible.';
+                    return;
+                }
+
+                this.applyVisaPassportData(index, json.data || {});
+                st.status = 'success';
+                st.message = 'Please review the auto-filled name, passport number, nationality, date of birth and expiry before continuing.';
+                if (Array.isArray(json.warnings) && json.warnings.length) {
+                    st.warning = json.warnings.join(' ');
+                } else if (json.confidence !== null && json.confidence !== undefined && Number(json.confidence) > 0 && Number(json.confidence) < 0.75) {
+                    st.warning = 'Some details could not be confirmed with confidence — please double-check the fields.';
+                }
+            } catch (e) {
+                st.status = 'error';
+                st.error = 'Network error while reading the passport. Please try again or enter details manually.';
+            }
+        },
+
+        applyVisaPassportData(index, data) {
+            const t = this.travelers[index];
+            if (!t || !data) return;
+
+            // Title from gender (visa applicants treated as adults).
+            if (data.gender === 'M') { t.title = 'Mr'; }
+            else if (data.gender === 'F') { t.title = 'Mrs'; }
+
+            if (data.first_name) { t.first_name = data.first_name; }
+            if (data.last_name)  { t.last_name  = data.last_name; }
+
+            if (data.passport_number) {
+                t.passport_number = String(data.passport_number).replace(/\s+/g, '').toUpperCase().substring(0, 15);
+            }
+
+            // Nationality: set only if the ISO-2 code is a real option in the select.
+            if (data.nationality && /^[A-Z]{2}$/.test(data.nationality)) {
+                const natSel = document.querySelector('select[x-model="traveler.nationality"]');
+                const exists = natSel
+                    ? Array.from(natSel.options).some(o => o.value === data.nationality)
+                    : true;
+                if (exists) { t.nationality = data.nationality; }
+            }
+
+            // Split ISO dates (YYYY-MM-DD) into the day/month/year selects.
+            const splitDate = (iso, dayKey, monthKey, yearKey) => {
+                if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                const [y, m, d] = iso.split('-');
+                t[dayKey] = d; t[monthKey] = m; t[yearKey] = y;
+            };
+            splitDate(data.date_of_birth, 'dob_day', 'dob_month', 'dob_year');
+            splitDate(data.expiry_date, 'expiry_day', 'expiry_month', 'expiry_year');
         },
 
         getFormattedDate(day, month, year) {

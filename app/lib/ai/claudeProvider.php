@@ -93,18 +93,20 @@ class claudeProvider implements aiProviderInterface
                 || (str_contains(strtolower($apiMessage), 'model') && str_contains(strtolower($apiMessage), 'not'));
 
             if ($looksLikeBadModel) {
+                // NOTE: $usage is only populated from a SUCCESSFUL response below; in this
+                // error branch it is undefined, so passing it here raised "Undefined
+                // variable $usage" and swallowed the real provider message (every service's
+                // OCR error path, not just visa). failWithUsage defaults it to [].
                 return $this->failWithUsage(
                     'AI_INVALID_MODEL',
-                    'The configured Claude model ("' . $model . '") is invalid or unavailable. Update AI settings to a current model such as claude-sonnet-4-6 or claude-sonnet-5.',
-                    $usage
+                    'The configured Claude model ("' . $model . '") is invalid or unavailable. Update AI settings to a current model such as claude-sonnet-4-6 or claude-sonnet-5.'
                 );
             }
 
             if ($apiMessage !== '') {
                 return $this->failWithUsage(
                     'AI_PROVIDER_UNAVAILABLE',
-                    'Claude request failed: ' . $this->safeApiMessage($apiMessage),
-                    $usage
+                    'Claude request failed: ' . $this->safeApiMessage($apiMessage)
                 );
             }
 

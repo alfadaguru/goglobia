@@ -41,6 +41,12 @@ $router->post('/api/visa/booking/save-draft', function () use ($SECURE, $db) {
         ]);
 
         if ($result) {
+            // Bind this draft to the creating session so the passport-OCR endpoint
+            // (/visa/passport/extract) can confirm the caller owns the hash it scans
+            // against — a stranger with a leaked hash must not be able to burn our
+            // AI quota / probe it. Tracked here; the scan route checks it.
+            $_SESSION['visa_booking_hash'] = $hash;
+
             echo json_encode([
                 'success' => true,
                 'hash' => $hash,
@@ -464,6 +470,103 @@ $router->post('/api/visa/booking/submit', function () use ($SECURE, $db) {
                 'message' => $e->getMessage()
             ],
             'raw_response' => null
+        ]);
+    }
+    exit;
+});
+
+// ============================================================================
+// POST: Passport OCR auto-fill (visa booking)
+// POST /visa/passport/extract
+// Reuses the shared passport-OCR engine (app/lib/ai/aiExtractionService.php),
+// mirroring the proven flights integration (app/routes/flights/bookingRoutes.php).
+// The customer uploads/snaps a passport image on the visa traveller form; we read
+// it and return normalized fields for the form to auto-fill. Advisory only — every
+// field stays editable and /submit re-validates server-side. CSRF-guarded, scoped
+// to the session that owns the draft hash, rate-limited by the engine (10/15min).
+// ============================================================================
+$router->post('/visa/passport/extract', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+
+    try {
+        $csrfToken = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if (!class_exists('CSRF') || !CSRF::validateToken($csrfToken)) {
+            http_response_code(403);
+            echo json_encode([
+                'status' => false,
+                'message' => 'Security token expired. Please refresh the page and try again.',
+                'error_code' => 'AI_CSRF_FAILED',
+            ]);
+            return;
+        }
+
+        $bookingHash  = trim((string) ($_POST['booking_hash'] ?? ''));
+        $passengerKey = trim((string) ($_POST['passenger_key'] ?? ''));
+
+        // OWNERSHIP: the scan must run against a draft THIS session created. We bind the
+        // minted hash to the session in save-draft ($_SESSION['visa_booking_hash']); the
+        // scan hash must match it. This stops a stranger with a leaked hash burning our
+        // AI quota or probing the engine. (The engine also re-checks the hash exists in
+        // logs_bookings + enforces the rate limit.)
+        $sessionHash = (string) ($_SESSION['visa_booking_hash'] ?? '');
+        if ($bookingHash === '') {
+            $bookingHash = $sessionHash;
+        }
+        if ($bookingHash === '' || $sessionHash === '' || !hash_equals($sessionHash, $bookingHash)) {
+            http_response_code(403);
+            echo json_encode([
+                'status' => false,
+                'message' => 'Invalid booking session. Please reload the page and try again.',
+                'error_code' => 'AI_INVALID_BOOKING',
+            ]);
+            return;
+        }
+
+        if (!isset($_FILES['passport_image'])) {
+            echo json_encode([
+                'status' => false,
+                'message' => 'Please upload or capture a passport image.',
+                'error_code' => 'AI_UPLOAD_FAILED',
+            ]);
+            return;
+        }
+
+        // The App\lib\ai\* classes are NOT in the composer autoloader (there is no
+        // App\ PSR-4 map) and nothing requires them in the bootstrap — in production
+        // they happen to be pulled in by an earlier GIA/AI code path, which is fragile.
+        // Load them explicitly here so this endpoint is self-contained and works on a
+        // cold request. (aiHttp.php is already required by functions.php.)
+        if (!class_exists('\\App\\lib\\ai\\aiExtractionService')) {
+            $__aiDir = dirname(__DIR__, 2) . '/lib/ai/';
+            foreach ([
+                'aiProviderInterface.php',
+                'passportExtractionHelpers.php',
+                'openAiProvider.php',
+                'claudeProvider.php',
+                'geminiProvider.php',
+                'aiExtractionService.php',
+            ] as $__f) {
+                if (is_file($__aiDir . $__f)) { require_once $__aiDir . $__f; }
+            }
+        }
+
+        $service = new \App\lib\ai\aiExtractionService($db);
+        $result = $service->extractFromUpload($_FILES['passport_image'], $bookingHash, $passengerKey);
+
+        if (empty($result['status'])) {
+            http_response_code(400);
+        } else {
+            unset($result['error_code']); // strip null error_code on success
+        }
+
+        echo json_encode($result);
+    } catch (\Throwable $e) {
+        error_log('[ai] visa passport extract error: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode([
+            'status' => false,
+            'message' => 'Passport scanning failed. Please enter details manually.',
+            'error_code' => 'AI_INTERNAL_ERROR',
         ]);
     }
     exit;
