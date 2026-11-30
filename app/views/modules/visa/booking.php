@@ -496,6 +496,18 @@ if ($isUserLoggedIn) {
                                                 <span class="material-symbols-outlined text-sm">check_circle</span>
                                                 <span x-text="traveler.national_id_front_copy_name"></span>
                                             </span>
+                                            <!-- DOCUMENT VAULT: reuse a saved ID (front) -->
+                                            <div class="mt-1.5 flex items-center gap-2" x-show="vaultDocsFor('national_id_front_copy').length">
+                                                <span class="material-symbols-outlined text-slate-400 text-sm">folder_shared</span>
+                                                <select class="input text-xs py-1 h-auto w-auto max-w-[200px]"
+                                                        @change="attachVaultDoc(index, 'national_id_front_copy', $event.target.value); $event.target.value=''">
+                                                    <option value="">Use a saved ID…</option>
+                                                    <template x-for="d in vaultDocsFor('national_id_front_copy')" :key="d.id">
+                                                        <option :value="d.id" x-text="d.label"></option>
+                                                    </template>
+                                                </select>
+                                                <span x-show="vaultAttaching[index + ':national_id_front_copy']" class="material-symbols-outlined text-blue-500 text-sm animate-spin">progress_activity</span>
+                                            </div>
                                         </div>
                                         <!-- Preview for National ID Front Image -->
                                         <div x-show="traveler.national_id_front_copy && !traveler.national_id_front_copy.endsWith('.pdf')"
@@ -532,6 +544,18 @@ if ($isUserLoggedIn) {
                                                 <span class="material-symbols-outlined text-sm">check_circle</span>
                                                 <span x-text="traveler.national_id_back_copy_name"></span>
                                             </span>
+                                            <!-- DOCUMENT VAULT: reuse a saved ID (back) -->
+                                            <div class="mt-1.5 flex items-center gap-2" x-show="vaultDocsFor('national_id_back_copy').length">
+                                                <span class="material-symbols-outlined text-slate-400 text-sm">folder_shared</span>
+                                                <select class="input text-xs py-1 h-auto w-auto max-w-[200px]"
+                                                        @change="attachVaultDoc(index, 'national_id_back_copy', $event.target.value); $event.target.value=''">
+                                                    <option value="">Use a saved ID…</option>
+                                                    <template x-for="d in vaultDocsFor('national_id_back_copy')" :key="d.id">
+                                                        <option :value="d.id" x-text="d.label"></option>
+                                                    </template>
+                                                </select>
+                                                <span x-show="vaultAttaching[index + ':national_id_back_copy']" class="material-symbols-outlined text-blue-500 text-sm animate-spin">progress_activity</span>
+                                            </div>
                                         </div>
                                         <!-- Preview for National ID Back Image -->
                                         <div x-show="traveler.national_id_back_copy && !traveler.national_id_back_copy.endsWith('.pdf')"
@@ -653,7 +677,16 @@ if ($isUserLoggedIn) {
                                                     <span class="material-symbols-outlined text-base">add_a_photo</span>
                                                     <span x-text="traveler.visa_photo ? 'Replace photo' : 'Add photo'"></span>
                                                 </button>
-                                                <span x-show="photoState(index).uploading" class="text-xs text-blue-600 inline-flex items-center gap-1">
+                                                <!-- DOCUMENT VAULT: reuse a saved photo (no re-crop needed) -->
+                                                <select class="input text-xs py-1 h-auto w-auto max-w-[200px]"
+                                                        x-show="vaultDocsFor('visa_photo').length"
+                                                        @change="attachVaultDoc(index, 'visa_photo', $event.target.value); $event.target.value=''">
+                                                    <option value="">Use a saved photo…</option>
+                                                    <template x-for="d in vaultDocsFor('visa_photo')" :key="d.id">
+                                                        <option :value="d.id" x-text="d.label"></option>
+                                                    </template>
+                                                </select>
+                                                <span x-show="photoState(index).uploading || vaultAttaching[index + ':visa_photo']" class="text-xs text-blue-600 inline-flex items-center gap-1">
                                                     <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span> Uploading…
                                                 </span>
                                             </div>
