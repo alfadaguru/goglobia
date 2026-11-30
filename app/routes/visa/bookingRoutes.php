@@ -628,3 +628,72 @@ $router->post('/visa/photo/check', function () use ($SECURE, $db) {
     }
     exit;
 });
+
+// ============================================================================
+// POST: Passport PHOTO background fix (visa booking) — Tier 3 (self-hosted rembg)
+// POST /visa/photo/generate
+// Removes the background via the LOCAL rembg sidecar (the face never leaves our infra),
+// composites onto plain white + crops to the passport spec, stores the result and
+// returns its path so the form can use it. Same guards as the check endpoint; off unless
+// photo_bg_enabled + a configured sidecar URL. Advisory — the customer can still upload
+// a photo manually.
+// ============================================================================
+$router->post('/visa/photo/generate', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+
+    try {
+        $csrfToken = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if (!class_exists('CSRF') || !CSRF::validateToken($csrfToken)) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'message' => 'Security token expired. Please refresh the page and try again.', 'error_code' => 'AI_CSRF_FAILED']);
+            return;
+        }
+
+        $bookingHash = trim((string) ($_POST['booking_hash'] ?? ''));
+        $sessionHash = (string) ($_SESSION['visa_booking_hash'] ?? '');
+        if ($bookingHash === '') { $bookingHash = $sessionHash; }
+        if ($bookingHash === '' || $sessionHash === '' || !hash_equals($sessionHash, $bookingHash)) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'message' => 'Invalid booking session. Please reload the page and try again.', 'error_code' => 'AI_INVALID_BOOKING']);
+            return;
+        }
+
+        if (!isset($_FILES['photo'])) {
+            echo json_encode(['status' => false, 'message' => 'Please upload or capture a photo.', 'error_code' => 'AI_UPLOAD_FAILED']);
+            return;
+        }
+
+        if (!class_exists('\\App\\lib\\ai\\aiPhotoGenerateService')) {
+            $__aiDir = dirname(__DIR__, 2) . '/lib/ai/';
+            if (is_file($__aiDir . 'aiPhotoGenerateService.php')) { require_once $__aiDir . 'aiPhotoGenerateService.php'; }
+        }
+
+        $service = new \App\lib\ai\aiPhotoGenerateService($db);
+        $result = $service->generate($_FILES['photo'], $bookingHash);
+
+        if (empty($result['status'])) {
+            http_response_code(400);
+            echo json_encode($result);
+            return;
+        }
+
+        // Store the finished image under uploads/visa/ and return its web path (the FS
+        // path is the `uploads` constant, NOT the `root` URL).
+        $dir = rtrim((string) uploads, '/') . '/visa/';
+        if (!is_dir($dir)) { @mkdir($dir, 0755, true); }
+        $fname = 'visa_photo_bg_' . bin2hex(random_bytes(8)) . '.jpg';
+        if (@file_put_contents($dir . $fname, (string) $result['image']) === false) {
+            http_response_code(500);
+            echo json_encode(['status' => false, 'message' => 'Could not save the processed photo.', 'error_code' => 'AI_INTERNAL_ERROR']);
+            return;
+        }
+        @chmod($dir . $fname, 0644);
+
+        echo json_encode(['status' => true, 'message' => (string) $result['message'], 'file_path' => 'uploads/visa/' . $fname]);
+    } catch (\Throwable $e) {
+        error_log('[ai] visa photo generate error: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'message' => 'Background fix failed. You can still upload and crop your photo manually.', 'error_code' => 'AI_INTERNAL_ERROR']);
+    }
+    exit;
+});

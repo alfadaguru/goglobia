@@ -29,6 +29,8 @@ $toCountryName = $toCountryData['nicename'] ?? $toCountry;
 // passport IMAGE auto-fills the traveller fields; when off, the manual form is
 // unchanged (scan is purely additive). See docs/VISA-OCR-PASSPORT-AUTOFILL-SCOPE.
 $visaPassportScanEnabled = function_exists('passportAiIsEnabled') && passportAiIsEnabled($db);
+// Tier 3 (self-hosted rembg bg-removal): on only when photo_bg_enabled + sidecar URL set.
+$visaPhotoBgEnabled = function_exists('passportAiSettings') ? !empty(passportAiSettings($db)['photo_bg_enabled']) : false;
 
 // Get visa type, processing speed, and entry type details
 $visaTypeData = $db->get('visa_settings', ['name', 'icon', 'description'], ['value' => $visaType, 'setting_type' => 'visa_type']);
@@ -702,6 +704,14 @@ if ($isUserLoggedIn) {
                                             <div class="w-28 h-36 border border-gray-200 rounded-md overflow-hidden bg-gray-50 shrink-0">
                                                 <img :src="traveler.visa_photo ? '<?= root ?>' + traveler.visa_photo : ''" alt="Passport photo" class="w-full h-full object-cover">
                                             </div>
+                                            <?php if ($visaPhotoBgEnabled): ?>
+                                            <button type="button" class="btn light text-[11px] mt-1 inline-flex items-center gap-1 self-start"
+                                                    :disabled="photoState(index).status === 'checking'"
+                                                    @click="fixPhotoBackground(index)" x-show="traveler.visa_photo">
+                                                <span class="material-symbols-outlined text-sm">auto_fix_high</span>
+                                                Make background compliant
+                                            </button>
+                                            <?php endif; ?>
 
                                             <?php if ($visaPassportScanEnabled): ?>
                                             <!-- AI compliance results (advisory) -->
@@ -1127,6 +1137,29 @@ function visaBookingForm() {
 
         // Passport PHOTO tool (Tier 1 AI check + Tier 2 crop)
         photoCheckEnabled: <?= $visaPassportScanEnabled ? 'true' : 'false' ?>,
+        photoBgEnabled: <?= $visaPhotoBgEnabled ? 'true' : 'false' ?>,
+        async fixPhotoBackground(index) {
+            if (!this.photoBgEnabled || !this.travelers[index].visa_photo) return;
+            const st = this.photoState(index); st.status = 'checking'; st.error = '';
+            try {
+                const hash = await this.ensureBookingHash();
+                if (!hash) { st.status = 'error'; st.error = 'Could not start the session.'; return; }
+                const resp = await fetch('<?= root ?>' + this.travelers[index].visa_photo);
+                const srcFile = new File([await resp.blob()], 'passport_photo.jpg', { type: 'image/jpeg' });
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
+                const fd = new FormData();
+                fd.append('photo', srcFile); fd.append('booking_hash', hash); fd.append('csrf_token', csrf);
+                const r = await fetch('<?= root ?>visa/photo/generate', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf } });
+                const d = await r.json().catch(() => null);
+                if (d && d.status && d.file_path) {
+                    this.travelers[index].visa_photo = d.file_path;
+                    this.travelers[index].visa_photo_name = 'Compliant photo';
+                    this.checkPhoto(index);
+                } else {
+                    st.status = 'error'; st.error = (d && d.message) ? d.message : 'Could not fix the background.';
+                }
+            } catch (e) { st.status = 'error'; st.error = 'Network error while processing the photo.'; }
+        },
         photoStates: {},          // per-traveler: {status, verdict, error, uploading}
         cropOpen: false,
         cropIndex: null,

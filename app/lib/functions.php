@@ -15929,6 +15929,10 @@ function aiConfigurationNormalize($raw): array
     $passport = $data['passport_enabled'] ?? $data['passport_ai_enabled'] ?? false;
     $passportLocal = $data['passport_local_enabled'] ?? false;
     $trip = $data['trip_enabled'] ?? $data['ai_trip_enabled'] ?? false;
+    // Photo background-removal (Tier 3, self-hosted rembg sidecar).
+    $photoBgEnabled = !empty($data['photo_bg_enabled']);
+    $photoBgUrl = trim((string) ($data['photo_bg_url'] ?? ''));
+    $photoBgToken = (string) ($data['photo_bg_token'] ?? '');
     // Voice (tap-to-speak + read-aloud) in the GIA chat. Browser Web Speech by
     // default (no key, works for any provider). Defaults ON when unset so GIA is
     // voice-capable out of the box; admin can turn it off.
@@ -16019,6 +16023,9 @@ function aiConfigurationNormalize($raw): array
         'allowed_file_types' => $types,
         'providers' => $providers,
         'ai_fallbacks' => $fallbacks,
+        'photo_bg_enabled' => (bool) $photoBgEnabled,
+        'photo_bg_url' => $photoBgUrl,
+        'photo_bg_token' => $photoBgToken,
     ];
 }
 
@@ -16281,6 +16288,11 @@ function passportAiSettings($db): array
         'voice_tts_voice' => (string) ($config['voice_tts_voice'] ?? 'nova'),
         'voice_speed' => (float) ($config['voice_speed'] ?? 1.0),
         'voice_autospeak' => !empty($config['voice_autospeak']),
+        // Photo background-removal (visa photo tool Tier 3) — self-hosted rembg sidecar.
+        // Off by default; the face photo never leaves our infra (sidecar is localhost).
+        'photo_bg_enabled' => !empty($config['photo_bg_enabled']) && trim((string) ($config['photo_bg_url'] ?? '')) !== '',
+        'photo_bg_url' => trim((string) ($config['photo_bg_url'] ?? '')),
+        'photo_bg_token' => (string) ($config['photo_bg_token'] ?? ''),
     ];
 }
 
