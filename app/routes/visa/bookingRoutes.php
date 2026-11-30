@@ -571,3 +571,60 @@ $router->post('/visa/passport/extract', function () use ($SECURE, $db) {
     }
     exit;
 });
+
+// ============================================================================
+// POST: Passport PHOTO compliance check (visa booking) — Tier 1 AI photo tool
+// POST /visa/photo/check
+// Sends the customer's head-shot to the configured vision model and returns an
+// advisory verdict (per-rule pass/warn/fail) against common ICAO/visa-photo rules.
+// Advisory ONLY — never blocks submission, never claims embassy acceptance. Same
+// guards as the OCR endpoint: CSRF + session-owned draft hash + engine rate limit.
+// ============================================================================
+$router->post('/visa/photo/check', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+
+    try {
+        $csrfToken = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if (!class_exists('CSRF') || !CSRF::validateToken($csrfToken)) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'message' => 'Security token expired. Please refresh the page and try again.', 'error_code' => 'AI_CSRF_FAILED']);
+            return;
+        }
+
+        $bookingHash = trim((string) ($_POST['booking_hash'] ?? ''));
+        $sessionHash = (string) ($_SESSION['visa_booking_hash'] ?? '');
+        if ($bookingHash === '') { $bookingHash = $sessionHash; }
+        if ($bookingHash === '' || $sessionHash === '' || !hash_equals($sessionHash, $bookingHash)) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'message' => 'Invalid booking session. Please reload the page and try again.', 'error_code' => 'AI_INVALID_BOOKING']);
+            return;
+        }
+
+        if (!isset($_FILES['photo'])) {
+            echo json_encode(['status' => false, 'message' => 'Please upload or capture a photo.', 'error_code' => 'AI_UPLOAD_FAILED']);
+            return;
+        }
+
+        // App\lib\ai\* classes are NOT in the composer autoloader and nothing loads them
+        // in the bootstrap — require them explicitly so this endpoint is self-contained.
+        if (!class_exists('\\App\\lib\\ai\\aiPhotoCheckService')) {
+            $__aiDir = dirname(__DIR__, 2) . '/lib/ai/';
+            if (is_file($__aiDir . 'aiPhotoCheckService.php')) { require_once $__aiDir . 'aiPhotoCheckService.php'; }
+        }
+
+        $service = new \App\lib\ai\aiPhotoCheckService($db);
+        $result = $service->checkUpload($_FILES['photo'], $bookingHash);
+
+        if (empty($result['status'])) {
+            http_response_code(400);
+        } else {
+            unset($result['error_code']);
+        }
+        echo json_encode($result);
+    } catch (\Throwable $e) {
+        error_log('[ai] visa photo check error: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['status' => false, 'message' => 'Photo check failed. You can still upload your photo manually.', 'error_code' => 'AI_INTERNAL_ERROR']);
+    }
+    exit;
+});

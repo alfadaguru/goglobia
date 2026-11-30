@@ -602,9 +602,106 @@ if ($isUserLoggedIn) {
                                             <span class="text-white text-4xl font-bold">PDF</span>
                                         </div>
                                     </div>
+
+                                    <!-- ============ PASSPORT PHOTO TOOL (Tier 1 AI check + Tier 2 crop) ============ -->
+                                    <div class="border border-gray-300 rounded-lg p-4 bg-white md:col-span-2">
+                                        <div class="form-control">
+                                            <label class="flex items-center gap-1">
+                                                <i class="material-symbols-outlined">photo_camera</i>
+                                                <?= defined('T::passport_photo') ? T::passport_photo : 'Passport Photo' ?> (<?= T::optional ?? 'Optional' ?>)
+                                            </label>
+                                            <p class="text-[11px] text-gray-500 mb-2">Upload or take a head-shot. We'll help you crop it to the standard size (35×45mm)<?php if ($visaPassportScanEnabled): ?> and check it against common requirements<?php endif; ?>.</p>
+                                            <div class="flex flex-wrap gap-2">
+                                                <input type="file" :id="'visaPhotoFile_' + index" class="hidden"
+                                                       accept="image/*" capture="user"
+                                                       @change="onPhotoChosen($event, index)">
+                                                <button type="button" class="btn light text-sm inline-flex items-center gap-1"
+                                                        @click="document.getElementById('visaPhotoFile_' + index)?.click()">
+                                                    <span class="material-symbols-outlined text-base">add_a_photo</span>
+                                                    <span x-text="traveler.visa_photo ? 'Replace photo' : 'Add photo'"></span>
+                                                </button>
+                                                <span x-show="photoState(index).uploading" class="text-xs text-blue-600 inline-flex items-center gap-1">
+                                                    <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span> Uploading…
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <!-- stored photo preview -->
+                                        <div x-show="traveler.visa_photo" class="mt-3 flex items-start gap-4">
+                                            <div class="w-28 h-36 border border-gray-200 rounded-md overflow-hidden bg-gray-50 shrink-0">
+                                                <img :src="traveler.visa_photo ? '<?= root ?>' + traveler.visa_photo : ''" alt="Passport photo" class="w-full h-full object-cover">
+                                            </div>
+
+                                            <?php if ($visaPassportScanEnabled): ?>
+                                            <!-- AI compliance results (advisory) -->
+                                            <div class="flex-1 min-w-0">
+                                                <div x-show="photoState(index).status === 'checking'" class="text-xs text-blue-700 inline-flex items-center gap-1">
+                                                    <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span> Checking photo…
+                                                </div>
+                                                <template x-if="photoState(index).status === 'done' && photoState(index).verdict">
+                                                    <div>
+                                                        <div class="text-xs font-semibold mb-1"
+                                                             :class="{ 'text-green-700': photoState(index).verdict.overall==='pass', 'text-amber-700': photoState(index).verdict.overall==='warn', 'text-red-700': photoState(index).verdict.overall==='fail' }"
+                                                             x-text="photoState(index).verdict.summary"></div>
+                                                        <div class="flex flex-wrap gap-1.5">
+                                                            <template x-for="c in photoState(index).verdict.checks" :key="c.key">
+                                                                <span class="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded border"
+                                                                      :class="{ 'bg-green-50 border-green-200 text-green-700': c.result==='pass', 'bg-amber-50 border-amber-200 text-amber-700': c.result==='warn', 'bg-red-50 border-red-200 text-red-700': c.result==='fail' }"
+                                                                      :title="c.note">
+                                                                    <span class="material-symbols-outlined !text-[12px]" x-text="c.result==='pass' ? 'check' : (c.result==='warn' ? 'warning' : 'close')"></span>
+                                                                    <span x-text="c.label"></span>
+                                                                </span>
+                                                            </template>
+                                                        </div>
+                                                        <p class="text-[10px] text-gray-400 mt-1">Guidance only — the embassy makes the final decision.</p>
+                                                    </div>
+                                                </template>
+                                                <div x-show="photoState(index).status === 'error'" class="text-xs text-gray-500">
+                                                    <span x-text="photoState(index).error"></span>
+                                                    <button type="button" class="text-blue-600 hover:underline ml-1" @click="checkPhoto(index)">Retry check</button>
+                                                </div>
+                                            </div>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </template>
+                    </div>
+                </div>
+
+                <!-- ===================== PASSPORT PHOTO CROP MODAL (Tier 2) ===================== -->
+                <div x-show="cropOpen" x-cloak class="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="closeCrop()">
+                    <div class="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden" @click.outside="closeCrop()">
+                        <div class="p-4 border-b flex items-center justify-between">
+                            <h3 class="text-base font-bold flex items-center gap-2"><span class="material-symbols-outlined">crop</span>Crop passport photo</h3>
+                            <button type="button" @click="closeCrop()" class="text-gray-400 hover:text-gray-600"><span class="material-symbols-outlined">close</span></button>
+                        </div>
+                        <div class="p-4">
+                            <p class="text-xs text-gray-500 mb-2">Drag to position, use the slider to zoom. The frame is the standard 35×45mm passport ratio.</p>
+                            <div class="relative mx-auto bg-gray-100 overflow-hidden select-none"
+                                 style="width:280px;height:360px;touch-action:none;"
+                                 @mousedown="cropDragStart($event)" @mousemove="cropDragMove($event)" @mouseup="cropDragEnd()" @mouseleave="cropDragEnd()"
+                                 @touchstart.prevent="cropDragStart($event)" @touchmove.prevent="cropDragMove($event)" @touchend="cropDragEnd()">
+                                <img x-ref="cropImg" :src="cropSrc" class="absolute pointer-events-none max-w-none"
+                                     :style="`left:${cropX}px;top:${cropY}px;width:${cropImgW*cropZoom}px;height:${cropImgH*cropZoom}px;`" alt="to crop">
+                                <!-- oval/frame guide -->
+                                <div class="absolute inset-0 pointer-events-none" style="box-shadow:0 0 0 2px rgba(37,99,235,.9) inset;"></div>
+                            </div>
+                            <div class="flex items-center gap-2 mt-3">
+                                <span class="material-symbols-outlined text-sm text-gray-500">zoom_out</span>
+                                <input type="range" min="1" max="3" step="0.01" x-model.number="cropZoomMul" @input="applyZoom()" class="flex-1">
+                                <span class="material-symbols-outlined text-sm text-gray-500">zoom_in</span>
+                            </div>
+                            <canvas x-ref="cropCanvas" class="hidden"></canvas>
+                        </div>
+                        <div class="p-4 border-t flex justify-end gap-2 bg-gray-50">
+                            <button type="button" class="btn light text-sm" @click="closeCrop()">Cancel</button>
+                            <button type="button" class="btn primary text-sm inline-flex items-center gap-1" @click="confirmCrop()" :disabled="cropSaving">
+                                <span class="material-symbols-outlined text-base" x-text="cropSaving ? 'progress_activity' : 'check'" :class="cropSaving && 'animate-spin'"></span>
+                                Use this photo
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -904,6 +1001,169 @@ function visaBookingForm() {
             return this.scanStates[index];
         },
 
+        // Passport PHOTO tool (Tier 1 AI check + Tier 2 crop)
+        photoCheckEnabled: <?= $visaPassportScanEnabled ? 'true' : 'false' ?>,
+        photoStates: {},          // per-traveler: {status, verdict, error, uploading}
+        cropOpen: false,
+        cropIndex: null,
+        cropSrc: '',              // object URL of the chosen image
+        // target passport photo = 35x45mm @ 300DPI => 413 x 531 px (7:9 portrait)
+        cropW: 413,
+        cropH: 531,
+        cropX: 0, cropY: 0, cropZoom: 1,
+        cropCoverScale: 1, cropZoomMul: 1,   // slider = multiplier over the cover scale
+        cropImgW: 0, cropImgH: 0,
+        cropDragging: false, cropLastX: 0, cropLastY: 0,
+        cropSaving: false,
+        // crop viewport is 280x360 (same 7:9 ratio as the output)
+        CROP_VW: 280, CROP_VH: 360,
+
+        photoState(index) {
+            if (!this.photoStates[index]) {
+                this.photoStates[index] = { status: '', verdict: null, error: '', uploading: false };
+            }
+            return this.photoStates[index];
+        },
+
+        // --- Tier 2: crop ---
+        onPhotoChosen(event, index) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+                this.showError('Please choose a photo (JPG, PNG or WEBP).');
+                return;
+            }
+            if (file.size > 8 * 1024 * 1024) { this.showError('Photo must be under 8MB.'); return; }
+            this.cropIndex = index;
+            this.cropSrc = URL.createObjectURL(file);
+            this.cropZoom = 1; this.cropX = 0; this.cropY = 0;
+            this.cropOpen = true;
+            this.$nextTick(() => {
+                const img = this.$refs.cropImg;
+                const setup = () => {
+                    this.cropImgW = img.naturalWidth; this.cropImgH = img.naturalHeight;
+                    // cover scale = 1x on the slider; slider multiplier zooms IN from there
+                    this.cropCoverScale = Math.max(this.CROP_VW / this.cropImgW, this.CROP_VH / this.cropImgH);
+                    this.cropZoomMul = 1;
+                    this.cropZoom = this.cropCoverScale;
+                    this.cropX = (this.CROP_VW - this.cropImgW * this.cropZoom) / 2;
+                    this.cropY = (this.CROP_VH - this.cropImgH * this.cropZoom) / 2;
+                };
+                if (img.complete && img.naturalWidth) setup(); else img.onload = setup;
+            });
+        },
+        closeCrop() { this.cropOpen = false; if (this.cropSrc) { URL.revokeObjectURL(this.cropSrc); } this.cropSrc = ''; this.cropIndex = null; },
+        cropDragStart(e) { this.cropDragging = true; const p = this._cropPoint(e); this.cropLastX = p.x; this.cropLastY = p.y; },
+        cropDragMove(e) {
+            if (!this.cropDragging) return;
+            const p = this._cropPoint(e);
+            this.cropX += (p.x - this.cropLastX); this.cropY += (p.y - this.cropLastY);
+            this.cropLastX = p.x; this.cropLastY = p.y;
+            this._cropClamp();
+        },
+        cropDragEnd() { this.cropDragging = false; },
+        _cropPoint(e) { const t = e.touches && e.touches[0]; return { x: (t ? t.clientX : e.clientX), y: (t ? t.clientY : e.clientY) }; },
+        _cropClamp() {
+            const w = this.cropImgW * this.cropZoom, h = this.cropImgH * this.cropZoom;
+            // keep the image covering the viewport
+            this.cropX = Math.min(0, Math.max(this.CROP_VW - w, this.cropX));
+            this.cropY = Math.min(0, Math.max(this.CROP_VH - h, this.cropY));
+        },
+        applyZoom() {
+            // zoom around the viewport center so the subject stays put
+            const cx = this.CROP_VW / 2, cy = this.CROP_VH / 2;
+            const oldZoom = this.cropZoom;
+            const newZoom = this.cropCoverScale * this.cropZoomMul;
+            if (oldZoom > 0) {
+                this.cropX = cx - ((cx - this.cropX) / oldZoom) * newZoom;
+                this.cropY = cy - ((cy - this.cropY) / oldZoom) * newZoom;
+            }
+            this.cropZoom = newZoom;
+            this._cropClamp();
+        },
+
+        async confirmCrop() {
+            if (this.cropSaving || this.cropIndex === null) return;
+            this.cropSaving = true;
+            try {
+                this._cropClamp();
+                const canvas = this.$refs.cropCanvas;
+                canvas.width = this.cropW; canvas.height = this.cropH;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, this.cropW, this.cropH);
+                // map viewport -> output: what part of the natural image sits in the frame
+                const outScale = this.cropW / this.CROP_VW; // 413/280
+                const sx = (-this.cropX) / this.cropZoom;
+                const sy = (-this.cropY) / this.cropZoom;
+                const sw = this.CROP_VW / this.cropZoom;
+                const sh = this.CROP_VH / this.cropZoom;
+                ctx.drawImage(this.$refs.cropImg, sx, sy, sw, sh, 0, 0, this.cropW, this.cropH);
+                const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+                if (!blob) { throw new Error('crop failed'); }
+                const idx = this.cropIndex;
+                await this._uploadPhoto(idx, new File([blob], 'passport_photo.jpg', { type: 'image/jpeg' }));
+                this.closeCrop();
+            } catch (e) {
+                this.showError('Could not process the photo. Please try again.');
+            } finally {
+                this.cropSaving = false;
+            }
+        },
+
+        async _uploadPhoto(index, file) {
+            const st = this.photoState(index); st.uploading = true;
+            try {
+                const fd = new FormData();
+                fd.append('file', file); fd.append('field_type', 'passport_copy'); fd.append('traveler_index', index);
+                // reuse the existing visa upload endpoint; store under visa_photo
+                const r = await fetch('<?= root ?>api/visa/upload-document', { method: 'POST', body: fd });
+                const d = await r.json();
+                if (d.success) {
+                    this.travelers[index].visa_photo = d.file_path;
+                    this.travelers[index].visa_photo_name = d.file_name;
+                    if (this.photoCheckEnabled) { this.checkPhoto(index, file); }
+                } else {
+                    this.showError(d.message || 'Photo upload failed.');
+                }
+            } catch (e) {
+                this.showError('Photo upload failed. Please try again.');
+            } finally {
+                st.uploading = false;
+            }
+        },
+
+        // --- Tier 1: AI compliance check ---
+        async checkPhoto(index, file) {
+            if (!this.photoCheckEnabled) return;
+            const st = this.photoState(index);
+            st.status = 'checking'; st.error = ''; st.verdict = null;
+            try {
+                const hash = await this.ensureBookingHash();
+                if (!hash) { st.status = 'error'; st.error = 'Could not start the check session.'; return; }
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
+                const fd = new FormData();
+                // re-fetch the stored cropped image if no file handed in (retry case)
+                let sendFile = file;
+                if (!sendFile && this.travelers[index].visa_photo) {
+                    const resp = await fetch('<?= root ?>' + this.travelers[index].visa_photo);
+                    sendFile = new File([await resp.blob()], 'passport_photo.jpg', { type: 'image/jpeg' });
+                }
+                if (!sendFile) { st.status = 'error'; st.error = 'No photo to check.'; return; }
+                fd.append('photo', sendFile); fd.append('booking_hash', hash); fd.append('csrf_token', csrf);
+                const r = await fetch('<?= root ?>visa/photo/check', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf } });
+                const j = await r.json().catch(() => null);
+                if (j && j.status && j.verdict) {
+                    st.status = 'done'; st.verdict = j.verdict;
+                } else {
+                    st.status = 'error';
+                    st.error = (j && j.message) ? j.message : 'Could not check the photo right now.';
+                }
+            } catch (e) {
+                st.status = 'error'; st.error = 'Network error while checking the photo.';
+            }
+        },
+
         init() {
             this.initializeTravelers();
             this.$nextTick(() => {
@@ -951,7 +1211,9 @@ function visaBookingForm() {
                     national_id_front_copy: null,
                     national_id_front_copy_name: '',
                     national_id_back_copy: null,
-                    national_id_back_copy_name: ''
+                    national_id_back_copy_name: '',
+                    visa_photo: null,          // stored cropped passport photo path
+                    visa_photo_name: ''
                 });
             }
         },
