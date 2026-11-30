@@ -745,6 +745,22 @@ if (!function_exists('_train_human_fail_message')) {
             return 'Invalid document type for passenger ' . $m[1] . '. Use Passport (B) for Jakarta–Bandung routes, or the correct ID type for China routes.';
         }
 
+        // Transport-level failures (cURL): host resolution, timeout, connection
+        // refused/reset, SSL. These carry internal detail (e.g. the configured base
+        // URL / placeholder 'YOUR_RAIL_BASE_URL') that must NOT leak to the customer.
+        // Map any of them to a single clean, actionable message. Matches lowercased
+        // so it is resilient to cURL phrasing across versions.
+        $lc = strtolower($message);
+        foreach ([
+            'couldn\'t resolve host', 'could not resolve host', 'resolve host',
+            'timed out', 'timeout', 'connection refused', 'connection reset',
+            'failed to connect', 'ssl', 'could not connect', 'name or service not known',
+        ] as $needle) {
+            if (strpos($lc, $needle) !== false) {
+                return 'Rail search is temporarily unavailable. Please try again shortly.';
+            }
+        }
+
         return $known[$message] ?? $message;
     }
 }
