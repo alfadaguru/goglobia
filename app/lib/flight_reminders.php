@@ -283,7 +283,11 @@ if (!function_exists('flight_reminders_send')) {
                 echo $bodyInner;
                 @include __DIR__ . '/../views/notifications/emails/footer.php';
                 $emailBody = ob_get_clean();
-                SENDEMAIL($email, $name, $subject, $emailBody);
+                $emOk = (bool) SENDEMAIL($email, $name, $subject, $emailBody);
+                if (function_exists('notify_log')) {
+                    notify_log($invoiceId, 'email', 'flight_reminder_' . $kind, $email, $emOk,
+                        $emOk ? null : 'SENDEMAIL returned false');
+                }
             } catch (\Throwable $e) { error_log('[flight_reminders] email ' . $invoiceId . ': ' . $e->getMessage()); }
         }
 
@@ -303,8 +307,19 @@ if (!function_exists('flight_reminders_send')) {
                         $cc = trim((string) ($booking['phone_country_code'] ?? ''));
                         return $cc !== '' ? (preg_replace('/[^\d]/', '', $cc) . preg_replace('/[^\d]/', '', $phone)) : $phone;
                     })();
-                if ($full !== '') { SENDWHATSAPP($full, $name, implode("\n", $lines)); }
-                else { error_log('[flight_reminders] whatsapp skip ' . $invoiceId . ': no usable phone'); }
+                if ($full !== '') {
+                    $waOk = (bool) SENDWHATSAPP($full, $name, implode("\n", $lines));
+                    if (function_exists('notify_log')) {
+                        notify_log($invoiceId, 'whatsapp', 'flight_reminder_' . $kind, $full, $waOk,
+                            $waOk ? null : 'WhatsApp send failed (not a WhatsApp user / provider error)');
+                    }
+                } else {
+                    error_log('[flight_reminders] whatsapp skip ' . $invoiceId . ': no usable phone');
+                    if (function_exists('notify_log')) {
+                        notify_log($invoiceId, 'whatsapp', 'flight_reminder_' . $kind, $phone, false,
+                            'no usable phone (empty/invalid after formatting) — WhatsApp skipped');
+                    }
+                }
             } catch (\Throwable $e) { error_log('[flight_reminders] whatsapp ' . $invoiceId . ': ' . $e->getMessage()); }
         }
         return true;
