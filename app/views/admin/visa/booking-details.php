@@ -281,16 +281,16 @@ if (!empty($booking['documents'])) {
                         <div class="form-control" x-show="status === 'approved' || status === 'completed'" style="display:none;">
                             <label for="visa_document" class="text-sm flex items-center gap-1">
                                 <span class="material-symbols-outlined text-base">attach_file</span>
-                                <?= T::issued_visa_document ?? 'Issued Visa Document' ?>
+                                Issued Visa Document
                             </label>
                             <?php if ($__issuedDoc !== ''): ?>
                                 <a href="<?= root . htmlspecialchars($__issuedDoc) ?>" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1 mb-1">
                                     <span class="material-symbols-outlined text-sm">description</span>
-                                    <?= T::view_current_document ?? 'View current document' ?>
+                                    View current document
                                 </a>
                             <?php endif; ?>
                             <input type="file" id="visa_document" name="visa_document" class="input text-sm" accept=".pdf,.png,.jpg,.jpeg,.webp">
-                            <p class="text-xs text-gray-400 mt-1"><?= T::visa_doc_hint ?? 'PDF or image, max 8MB. The customer can download this from their invoice.' ?><?= $__issuedDoc !== '' ? ' ' . (T::leave_blank_keep ?? 'Leave blank to keep the current file.') : '' ?></p>
+                            <p class="text-xs text-gray-400 mt-1">PDF or image, max 8MB. The customer can download this from their invoice.<?= $__issuedDoc !== '' ? ' Leave blank to keep the current file.' : '' ?></p>
                         </div>
 
                         <button type="submit" class="btn w-full text-sm">
@@ -298,6 +298,35 @@ if (!empty($booking['documents'])) {
                             <span><?= T::update_status ?? 'Update Status' ?></span>
                         </button>
                     </div>
+                </form>
+
+                <?php
+                // Outstanding document re-upload request (if any) — the customer sees a
+                // re-upload panel on their invoice until they re-submit or we clear it.
+                $__docReq = (isset($booking['documents_requested']) && is_array($booking['documents_requested'])) ? $booking['documents_requested'] : null;
+                ?>
+                <!-- REQUEST DOCUMENT RE-UPLOAD -->
+                <form method="POST" action="<?= root.admin ?>/visa-bookings/request-documents" class="mt-4 pt-4 border-t border-gray-200">
+                    <?= CSRF::tokenField() ?>
+                    <input type="hidden" name="id" value="<?= (int) $booking['id'] ?>">
+                    <label for="documents_message" class="text-sm font-medium text-gray-900 flex items-center gap-1 mb-1">
+                        <span class="material-symbols-outlined text-base">upload_file</span>
+                        Request document re-upload
+                    </label>
+                    <?php if ($__docReq): ?>
+                        <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2 mb-2">
+                            <strong>Pending request:</strong>
+                            <?= htmlspecialchars((string) ($__docReq['message'] ?? '')) ?>
+                            <span class="text-amber-500">(<?= htmlspecialchars((string) ($__docReq['at'] ?? '')) ?>)</span>
+                        </p>
+                    <?php endif; ?>
+                    <textarea id="documents_message" name="documents_message" class="input text-sm" rows="2"
+                        placeholder="e.g. Your passport scan is blurred — please re-upload a clear copy."></textarea>
+                    <p class="text-xs text-gray-400 mt-1">The customer is emailed and shown a re-upload panel on their invoice.<?= $__docReq ? ' Submit empty to clear the current request.' : '' ?></p>
+                    <button type="submit" class="btn light w-full text-sm mt-2">
+                        <span class="material-symbols-outlined text-lg"><?= $__docReq ? 'forward_to_inbox' : 'send' ?></span>
+                        <span><?= $__docReq ? 'Update / clear request' : 'Send request' ?></span>
+                    </button>
                 </form>
 
                 <?php

@@ -74,6 +74,8 @@ if (!function_exists('visaBookingView')) {
             'booking_status'    => $bd['visa_status'] ?? ($row['booking_status'] ?? 'pending'),
             'rejection_reason'  => $bd['rejection_reason'] ?? '',
             'admin_notes'       => $bd['admin_notes'] ?? '',
+            // Outstanding "please re-upload" request shown to the customer, if any.
+            'documents_requested' => (isset($bd['documents_requested']) && is_array($bd['documents_requested'])) ? $bd['documents_requested'] : null,
         ];
     }
 }
@@ -1019,6 +1021,75 @@ $router->post(admin.'/visa-bookings/update-status', function () use ($SECURE,$db
             'type' => 'error',
             'text' => (T::database_error ?? 'Database error') . ': ' . $e->getMessage()
         ];
+    }
+
+    redirect(root . admin . '/visa-bookings/view/' . $id);
+});
+
+// ============================ POST /visa-bookings/request-documents — ASK CUSTOMER TO RE-UPLOAD
+// Staff flag that a document is missing/incorrect and tell the customer what to fix.
+// Sets booking_data['documents_requested'] = {message, at}; the customer invoice then
+// shows a re-upload panel. Emails the customer. Clearing (resolve) is automatic once the
+// customer re-uploads, or the admin can post an empty message to clear it.
+$router->post(admin.'/visa-bookings/request-documents', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    admin_require($db, 'bookings', 'edit');
+    CSRF::guard();
+
+    $id = (int) ($_POST['id'] ?? 0);
+    $message = trim((string) ($_POST['documents_message'] ?? ''));
+    if ($id <= 0) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => T::invalid_id ?? 'Invalid ID'];
+        redirect($_SERVER['HTTP_REFERER'] ?? root . admin . '/visa-bookings');
+        return;
+    }
+
+    $existing = $db->get('bookings', ['id', 'booking_data', 'invoice_id', 'email', 'first_name', 'last_name'], ['AND' => ['id' => $id, 'module' => 'visa']]);
+    if (!$existing) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => T::booking_not_found ?? 'Booking not found'];
+        redirect($_SERVER['HTTP_REFERER'] ?? root . admin . '/visa-bookings');
+        return;
+    }
+
+    $bd = json_decode((string) ($existing['booking_data'] ?? ''), true);
+    if (!is_array($bd)) { $bd = []; }
+
+    $cleared = ($message === '');
+    if ($cleared) {
+        unset($bd['documents_requested']);
+    } else {
+        $bd['documents_requested'] = ['message' => $message, 'at' => date('Y-m-d H:i:s')];
+    }
+
+    try {
+        $db->update('bookings', ['booking_data' => json_encode($bd), 'updated_at' => date('Y-m-d H:i:s')], ['AND' => ['id' => $id, 'module' => 'visa']]);
+        $_SESSION['message'] = ['type' => 'success', 'text' => $cleared ? ('Document request cleared.') : ('Document re-upload request sent to the customer.')];
+
+        // Notify the customer (best-effort) only when we are REQUESTING, not clearing.
+        if (!$cleared) {
+            $__custEmail = trim((string) ($existing['email'] ?? ''));
+            if ($__custEmail !== '' && filter_var($__custEmail, FILTER_VALIDATE_EMAIL) && function_exists('SENDEMAIL')) {
+                try {
+                    $__custName = trim(((string) ($existing['first_name'] ?? '')) . ' ' . ((string) ($existing['last_name'] ?? '')));
+                    $__inv      = (string) ($existing['invoice_id'] ?? '');
+                    $__appName  = (string) ($GLOBALS['app']['name'] ?? 'GoGlobia');
+                    $__invUrl   = rtrim((string) root, '/') . '/invoice/visa/' . $__inv;
+                    $__safeName = htmlspecialchars($__custName !== '' ? $__custName : 'Traveller', ENT_QUOTES, 'UTF-8');
+                    $__html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#222;line-height:1.6">'
+                        . '<p>Dear ' . $__safeName . ',</p>'
+                        . '<p>We need an updated document to continue processing your visa application. Please re-upload it from your application page.</p>'
+                        . '<p style="background:#fff8e1;border:1px solid #ffe08a;border-radius:6px;padding:10px"><strong>What we need:</strong><br>' . nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8')) . '</p>'
+                        . ($__inv !== '' ? ('<p>Reference: <strong>' . htmlspecialchars($__inv, ENT_QUOTES, 'UTF-8') . '</strong><br>'
+                            . 'Re-upload here: <a href="' . htmlspecialchars($__invUrl, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($__invUrl, ENT_QUOTES, 'UTF-8') . '</a></p>') : '')
+                        . '<p>Warm regards,<br>' . htmlspecialchars($__appName, ENT_QUOTES, 'UTF-8') . ' Visa Team</p></div>';
+                    SENDEMAIL($__custEmail, ($__custName !== '' ? $__custName : 'Traveller'), 'Action needed: please re-upload a document for your visa', $__html);
+                } catch (\Throwable $__e) {
+                    error_log('VISA doc-request email failed (invoice ' . ($existing['invoice_id'] ?? '?') . '): ' . $__e->getMessage());
+                }
+            }
+        }
+    } catch (\Throwable $e) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => (T::database_error ?? 'Database error') . ': ' . $e->getMessage()];
     }
 
     redirect(root . admin . '/visa-bookings/view/' . $id);

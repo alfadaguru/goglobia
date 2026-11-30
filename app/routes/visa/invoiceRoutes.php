@@ -99,6 +99,96 @@ $router->get('/api/visa/booking/visa-document/([a-zA-Z0-9]+)', function ($invoic
 });
 
 // ============================================================================
+// POST: Customer re-uploads a requested document against an EXISTING booking.
+// POST /api/visa/booking/reupload-document/{invoiceId}
+// Only allowed while booking_data.documents_requested is set (staff asked for it).
+// Access-guarded (owner/admin/creating-session). Validates via secureUploadCheck,
+// stores under uploads/visa/, replaces the path in bookings.travellers[idx][field],
+// records a re-upload log, and clears the request flag. CSRF-protected.
+// ============================================================================
+$router->post('/api/visa/booking/reupload-document/([a-zA-Z0-9]+)', function ($invoiceId) use ($SECURE, $db) {
+    header('Content-Type: application/json');
+
+    try {
+        // CSRF: accept the token from the X-CSRF-TOKEN header or the csrf_token body field.
+        if (!class_exists('CSRF') || !CSRF::validateToken(CSRF::tokenFromRequest())) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Invalid security token. Please refresh and try again.']);
+            exit;
+        }
+
+        $booking = $db->get('bookings', '*', ['AND' => ['invoice_id' => $invoiceId, 'module' => 'visa']]);
+        if (!$booking) { http_response_code(404); echo json_encode(['success' => false, 'message' => 'Booking not found']); exit; }
+
+        // Owner/admin/creating-session only (JSON path → enforceInvoiceAccess emits 403 + exits on denial).
+        if (function_exists('enforceInvoiceAccess')) { enforceInvoiceAccess($db, $booking); }
+
+        $bd = json_decode((string) ($booking['booking_data'] ?? ''), true);
+        if (!is_array($bd)) { $bd = []; }
+
+        // Gate: only accept a re-upload while staff have an OPEN request. This prevents a
+        // customer silently swapping documents after submission at any time.
+        if (empty($bd['documents_requested']) || !is_array($bd['documents_requested'])) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'There is no open document request for this application.']);
+            exit;
+        }
+
+        $fieldType = (string) ($_POST['field_type'] ?? '');
+        $travelerIndex = (int) ($_POST['traveler_index'] ?? -1);
+        $allowedFields = ['passport_copy', 'national_id_front_copy', 'national_id_back_copy'];
+        if (!in_array($fieldType, $allowedFields, true)) {
+            http_response_code(400); echo json_encode(['success' => false, 'message' => 'Invalid document field.']); exit;
+        }
+
+        // Travelers live in the `travellers` column (JSON). Support both {travelers:[...]} and [...].
+        $travellersRaw = json_decode((string) ($booking['travellers'] ?? ''), true);
+        $wrap = (is_array($travellersRaw) && isset($travellersRaw['travelers']) && is_array($travellersRaw['travelers']));
+        $travelers = $wrap ? $travellersRaw['travelers'] : (is_array($travellersRaw) ? $travellersRaw : []);
+        if ($travelerIndex < 0 || !isset($travelers[$travelerIndex]) || !is_array($travelers[$travelerIndex])) {
+            http_response_code(400); echo json_encode(['success' => false, 'message' => 'Invalid traveler.']); exit;
+        }
+
+        if (!isset($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            http_response_code(400); echo json_encode(['success' => false, 'message' => 'No file uploaded.']); exit;
+        }
+        $chk = secureUploadCheck($_FILES['file'], ['pdf', 'png', 'jpg', 'jpeg', 'webp'], 5 * 1024 * 1024);
+        if (empty($chk['ok'])) {
+            http_response_code(400); echo json_encode(['success' => false, 'message' => $chk['error'] ?? 'Invalid file.']); exit;
+        }
+
+        $uploadDir = uploads . 'visa/';
+        if (!is_dir($uploadDir)) { @mkdir($uploadDir, 0755, true); }
+        $filename = 'visa_' . $fieldType . '_reupload_' . bin2hex(random_bytes(8)) . '.' . $chk['ext'];
+        if (!move_uploaded_file($_FILES['file']['tmp_name'], $uploadDir . $filename)) {
+            http_response_code(500); echo json_encode(['success' => false, 'message' => 'Failed to save file.']); exit;
+        }
+        @chmod($uploadDir . $filename, 0644);
+        $newPath = 'uploads/visa/' . $filename;
+
+        // Replace the document path on the traveler, keep an audit trail, clear the request.
+        $travelers[$travelerIndex][$fieldType] = $newPath;
+        if ($wrap) { $travellersRaw['travelers'] = $travelers; } else { $travellersRaw = $travelers; }
+
+        $bd['reupload_log'] = is_array($bd['reupload_log'] ?? null) ? $bd['reupload_log'] : [];
+        $bd['reupload_log'][] = ['traveler_index' => $travelerIndex, 'field' => $fieldType, 'path' => $newPath, 'at' => date('Y-m-d H:i:s')];
+        unset($bd['documents_requested']); // resolved — staff can re-open if still wrong
+
+        $db->update('bookings', [
+            'travellers'   => json_encode($travellersRaw),
+            'booking_data' => json_encode($bd),
+            'updated_at'   => date('Y-m-d H:i:s'),
+        ], ['AND' => ['invoice_id' => $invoiceId, 'module' => 'visa']]);
+
+        echo json_encode(['success' => true, 'message' => 'Document uploaded. Our team will review it shortly.']);
+    } catch (\Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Upload failed. Please try again.']);
+    }
+    exit;
+});
+
+// ============================================================================
 // GET: Download invoice PDF
 // GET /api/visa/booking/download-invoice/{invoiceId}
 // ============================================================================

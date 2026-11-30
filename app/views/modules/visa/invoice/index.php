@@ -335,6 +335,62 @@ $getVisaDocumentItems = function ($traveler) {
 
                     <?php
                     // ========================================================================
+                    // DOCUMENT RE-UPLOAD PANEL (2026-11-30). Shown only when staff have an OPEN
+                    // request (booking_data.documents_requested). Lets the customer re-submit a
+                    // specific document against this booking without leaving the platform.
+                    $__docReq = (isset($bookingData['documents_requested']) && is_array($bookingData['documents_requested']))
+                        ? $bookingData['documents_requested'] : null;
+                    if ($__docReq):
+                    ?>
+                    <div class="card p-0 overflow-hidden border-2 border-amber-300 dark:border-amber-700" id="reuploadPanel">
+                        <div class="card-header bg-amber-50 dark:bg-amber-900/20">
+                            <div>
+                                <span class="card-header-icon text-amber-600">upload_file</span>
+                                <h3 class="text-amber-800 dark:text-amber-300">Action Needed: Re-upload a Document</h3>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="p-3 mb-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                                <p class="text-xs font-semibold text-amber-700 dark:text-amber-400 mb-0.5">What we need</p>
+                                <p class="text-sm text-amber-800 dark:text-amber-200 whitespace-pre-line"><?= htmlspecialchars((string) ($__docReq['message'] ?? '')) ?></p>
+                            </div>
+                            <form id="reuploadForm" class="space-y-3" onsubmit="return submitReupload(event)">
+                                <?php if (!empty($travellersData) && count($travellersData) > 1): ?>
+                                <div class="form-control">
+                                    <label class="text-xs font-medium text-gray-600 dark:text-gray-400">Traveler</label>
+                                    <select id="reupload_traveler" class="input text-sm w-full">
+                                        <?php foreach ($travellersData as $__ti => $__t): ?>
+                                            <option value="<?= (int) $__ti ?>"><?= htmlspecialchars(trim(((string)($__t['first_name'] ?? '')) . ' ' . ((string)($__t['last_name'] ?? ''))) ?: ('Traveler ' . ($__ti + 1))) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <?php else: ?>
+                                <input type="hidden" id="reupload_traveler" value="0">
+                                <?php endif; ?>
+                                <div class="form-control">
+                                    <label class="text-xs font-medium text-gray-600 dark:text-gray-400">Document type</label>
+                                    <select id="reupload_field" class="input text-sm w-full">
+                                        <option value="passport_copy">Passport Copy</option>
+                                        <option value="national_id_front_copy">National ID — Front</option>
+                                        <option value="national_id_back_copy">National ID — Back</option>
+                                    </select>
+                                </div>
+                                <div class="form-control">
+                                    <label class="text-xs font-medium text-gray-600 dark:text-gray-400">File (PDF or image, max 5MB)</label>
+                                    <input type="file" id="reupload_file" class="input text-sm w-full" accept=".pdf,.png,.jpg,.jpeg,.webp" required>
+                                </div>
+                                <button type="submit" id="reuploadBtn" class="btn primary w-full flex items-center justify-center gap-2">
+                                    <span class="material-symbols-outlined text-lg">cloud_upload</span>
+                                    <span>Upload Document</span>
+                                </button>
+                                <p id="reuploadMsg" class="text-xs text-center hidden"></p>
+                            </form>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
+                    <?php
+                    // ========================================================================
                     // CUSTOMER STATUS TRACKER (2026-11-30). The admin sets a granular status
                     // into booking_data['visa_status'] (pending→processing→approved→completed,
                     // or rejected/cancelled). Surface it here as a real progress tracker instead
@@ -544,6 +600,57 @@ function processPayment() {
     gatewayInput.type = 'hidden'; gatewayInput.name = 'gateway_id'; gatewayInput.value = gateway;
     form.appendChild(invoiceInput); form.appendChild(gatewayInput);
     document.body.appendChild(form); form.submit();
+}
+
+// submitReupload(): customer re-uploads a staff-requested document against this
+// booking. Posts multipart to /api/visa/booking/reupload-document/{inv} with the
+// page CSRF token; on success the panel is replaced with a confirmation.
+function submitReupload(ev) {
+    ev.preventDefault();
+    const btn = document.getElementById('reuploadBtn');
+    const msg = document.getElementById('reuploadMsg');
+    const fileEl = document.getElementById('reupload_file');
+    if (!fileEl.files || !fileEl.files[0]) { return false; }
+
+    const fd = new FormData();
+    fd.append('file', fileEl.files[0]);
+    fd.append('field_type', document.getElementById('reupload_field').value);
+    fd.append('traveler_index', document.getElementById('reupload_traveler').value || '0');
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    if (csrfMeta && csrfMeta.content) { fd.append('csrf_token', csrfMeta.content); }
+
+    const original = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined animate-spin text-lg">sync</span><span>Uploading…</span>';
+    msg.classList.add('hidden');
+
+    fetch('<?= root ?>api/visa/booking/reupload-document/<?= $invoiceId ?>', {
+        method: 'POST',
+        headers: { 'X-CSRF-TOKEN': (csrfMeta ? csrfMeta.content : '') },
+        body: fd
+    })
+    .then(r => r.json().then(d => ({ ok: r.ok, d })))
+    .then(({ ok, d }) => {
+        if (ok && d.success) {
+            const panel = document.getElementById('reuploadPanel');
+            if (panel) {
+                panel.querySelector('.card-body').innerHTML =
+                    '<div class="text-center py-4"><div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-green-100 text-green-600 mb-3"><span class="material-symbols-outlined text-3xl">task_alt</span></div>' +
+                    '<p class="font-semibold text-gray-900 dark:text-gray-100">Document received</p>' +
+                    '<p class="text-sm text-gray-500 mt-1">' + (d.message || 'Our team will review it shortly.') + '</p></div>';
+            }
+        } else {
+            msg.textContent = d.message || 'Upload failed. Please try again.';
+            msg.className = 'text-xs text-center text-red-600';
+            btn.disabled = false; btn.innerHTML = original;
+        }
+    })
+    .catch(() => {
+        msg.textContent = 'Network error. Please try again.';
+        msg.className = 'text-xs text-center text-red-600';
+        btn.disabled = false; btn.innerHTML = original;
+    });
+    return false;
 }
 
 function openResendModal() {
