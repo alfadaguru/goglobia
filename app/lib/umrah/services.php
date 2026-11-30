@@ -1076,6 +1076,21 @@ if (!function_exists('umrah_booking_create')) {
             umrah_audit($db, 'umrah_booking', $result['booking_ref'], 'created', null, ['invoice_id' => $invoiceId, 'total' => $total, 'plan' => $planCode], $userId);
         }
 
+        // AGENT ATTRIBUTION: stamp agency_id / booking_channel='agent' /
+        // booked_by_staff_id onto the generic bookings row at CREATION, exactly like
+        // every other service (stays/tours/cars/flights/visa/bus/rail/esim/insurance
+        // all call this right after their booking insert). Umrah was the ONLY service
+        // that skipped it, so an agent's individual umrah booking was left
+        // unattributed (agency_id=null, booking_channel='web') — it never surfaced in
+        // the agency Booking Centre, credited no staff, and broke agent umrah
+        // reporting, even though the pricing path already computes agent_earning.
+        // No-op for a non-agent session (agent_stamp_booking_attribution resolves the
+        // acting context and does nothing when there is no agency owner).
+        if (!empty($result['ok']) && function_exists('agent_stamp_booking_attribution')) {
+            try { agent_stamp_booking_attribution($db, (string) $invoiceId); }
+            catch (\Throwable $e) { error_log('umrah agent attribution: ' . $e->getMessage()); }
+        }
+
         // BOOKING RECEIVED — tell the pilgrim their booking is in + what to pay next.
         // This was previously SILENT (the first message only came after payment),
         // so the customer never got a "we've received your booking, here's your
