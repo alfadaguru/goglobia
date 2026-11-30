@@ -232,3 +232,92 @@ if (!function_exists('vault_doc_copy_to')) {
         return $destRelDir . $fname;
     }
 }
+
+if (!function_exists('vault_resolve_traveller_id')) {
+    /**
+     * Resolve (creating if needed) the user_travellers.id for an identity so a document
+     * can be attached. Uses gia_traveller_upsert (idempotent on dedupe_key) then looks
+     * the row up by that key. Returns 0 if there isn't enough identity.
+     */
+    function vault_resolve_traveller_id($db, string $userId, array $identity): int
+    {
+        if ($userId === '') { return 0; }
+        if (!function_exists('gia_traveller_upsert')) {
+            $lib = __DIR__ . '/ai/gia_travellers.php';
+            if (is_file($lib)) { require_once $lib; }
+        }
+        if (!function_exists('gia_traveller_upsert')) { return 0; }
+        $key = gia_traveller_upsert($db, $userId, $identity, 'document');
+        if ($key === '') { return 0; }
+        try {
+            $row = $db->get('user_travellers', ['id'], ['AND' => ['user_id' => $userId, 'dedupe_key' => $key]]);
+            return $row ? (int) $row['id'] : 0;
+        } catch (\Throwable $e) {
+            error_log('vault_resolve_traveller_id: ' . $e->getMessage());
+            return 0;
+        }
+    }
+}
+
+if (!function_exists('vault_save_from_path')) {
+    /**
+     * Save an ALREADY-UPLOADED file (a web-relative uploads/ path from a booking upload)
+     * into the vault for a saved traveller — the symmetric "save to my documents" of
+     * vault_doc_copy_to. COPIES the file (the booking keeps its own copy), is user-scoped
+     * (the traveller must belong to $userId), realpath-contained under uploads/ (and
+     * refuses an uploads/vault/ source), and deduped on (traveller, doc_type, name).
+     *
+     * @return array{ok:bool, id?:int, already?:bool, message?:string}
+     */
+    function vault_save_from_path($db, string $userId, int $travellerId, string $srcRel, string $docType, ?string $originalName = null): array
+    {
+        if ($userId === '') { return ['ok' => false, 'message' => 'Login required']; }
+        ensureTravellerDocumentsSchema($db);
+        if (function_exists('ensureGiaTravellersSchema')) { ensureGiaTravellersSchema($db); }
+        if (!$db->get('user_travellers', ['id'], ['AND' => ['id' => $travellerId, 'user_id' => $userId]])) {
+            return ['ok' => false, 'message' => 'Traveller not found'];
+        }
+        $srcRel = str_replace('\\', '/', ltrim((string) $srcRel, '/'));
+        if (strpos($srcRel, 'uploads/') !== 0 || strpos($srcRel, 'uploads/vault/') === 0 || strpos($srcRel, '..') !== false) {
+            return ['ok' => false, 'message' => 'Invalid source document'];
+        }
+        $uploadsBase = rtrim((string) uploads, '/');
+        $srcReal  = realpath($uploadsBase . '/' . substr($srcRel, strlen('uploads/')));
+        $baseReal = realpath($uploadsBase);
+        if ($srcReal === false || $baseReal === false || strpos($srcReal, $baseReal) !== 0 || !is_file($srcReal)) {
+            return ['ok' => false, 'message' => 'Source file missing'];
+        }
+        $ext = strtolower(pathinfo($srcReal, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
+            return ['ok' => false, 'message' => 'Unsupported file type'];
+        }
+        $docType = vault_doc_type_normalize($docType);
+        try {
+            $dupe = $db->get('user_traveller_documents', ['id'], ['AND' => [
+                'user_id' => $userId, 'traveller_id' => $travellerId, 'doc_type' => $docType,
+                'original_name' => $originalName !== null ? mb_substr($originalName, 0, 255) : basename($srcReal),
+            ]]);
+            if ($dupe) { return ['ok' => true, 'id' => (int) $dupe['id'], 'already' => true]; }
+        } catch (\Throwable $e) { /* fall through */ }
+        $sub = substr(hash('sha256', $userId), 0, 16);
+        $dirFs = $uploadsBase . '/vault/' . $sub . '/';
+        if (!is_dir($dirFs)) { @mkdir($dirFs, 0755, true); }
+        $fname = 'vault_' . $docType . '_' . bin2hex(random_bytes(10)) . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+        if (!@copy($srcReal, $dirFs . $fname)) { return ['ok' => false, 'message' => 'Could not save the document']; }
+        @chmod($dirFs . $fname, 0644);
+        $mime = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'pdf' => 'application/pdf'][$ext] ?? '';
+        try {
+            $db->insert('user_traveller_documents', [
+                'user_id' => $userId, 'traveller_id' => $travellerId, 'doc_type' => $docType,
+                'file_path' => 'uploads/vault/' . $sub . '/' . $fname,
+                'original_name' => mb_substr((string) ($originalName ?? basename($srcReal)), 0, 255),
+                'mime' => $mime, 'size_bytes' => (int) @filesize($srcReal), 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            return ['ok' => true, 'id' => (int) $db->id()];
+        } catch (\Throwable $e) {
+            @unlink($dirFs . $fname);
+            error_log('vault_save_from_path: ' . $e->getMessage());
+            return ['ok' => false, 'message' => 'Could not save the document'];
+        }
+    }
+}

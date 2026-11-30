@@ -257,3 +257,34 @@ $router->get('/travellers/documents/list', function () use ($SECURE, $db) {
     echo json_encode(['ok' => true, 'documents' => $docs]);
     exit;
 });
+
+// ---- POST /travellers/documents/save-from-upload : SAVE an already-uploaded booking
+// file into the vault (the symmetric "save to my documents"). Logged-in + CSRF. Creates
+// / finds the saved-traveller identity from the posted name/passport, then copies the
+// file in. Deduped. Best-effort — a failure here never blocks the booking.
+$router->post('/travellers/documents/save-from-upload', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); echo json_encode(['ok' => false, 'message' => 'Login required']); exit; }
+    $input = json_decode((string) file_get_contents('php://input'), true) ?: $_POST;
+    if (!class_exists('CSRF') || !CSRF::validateToken($input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+        http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Invalid security token']); exit;
+    }
+    __vault_require_lib();
+    if (!function_exists('vault_save_from_path') || !function_exists('vault_resolve_traveller_id')) {
+        http_response_code(500); echo json_encode(['ok' => false, 'message' => 'Vault unavailable']); exit;
+    }
+    $srcPath = (string) ($input['file_path'] ?? '');
+    $docType = (string) ($input['doc_type'] ?? 'passport');
+    $identity = is_array($input['identity'] ?? null) ? $input['identity'] : [];
+    $originalName = isset($input['original_name']) ? (string) $input['original_name'] : null;
+    if ($srcPath === '') { http_response_code(422); echo json_encode(['ok' => false, 'message' => 'Missing file']); exit; }
+    $travellerId = vault_resolve_traveller_id($db, $uid, $identity);
+    if ($travellerId <= 0) {
+        echo json_encode(['ok' => false, 'message' => 'Add the traveller name (and passport) to save the document.']); exit;
+    }
+    $res = vault_save_from_path($db, $uid, $travellerId, $srcPath, $docType, $originalName);
+    if (empty($res['ok'])) { http_response_code(400); }
+    echo json_encode($res);
+    exit;
+});
