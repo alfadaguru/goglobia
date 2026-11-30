@@ -829,18 +829,39 @@ $router->get('/api/user/wallet-balance', function () use ($SECURE, $db) {
 
         $userId = $_SESSION['user_id'];
 
-        // Get user wallet balance
         $user = $db->get('users', ['balance', 'currency'], ['user_id' => $userId]);
-
-        if ($user) {
-            echo json_encode([
-                'success' => true,
-                'balance' => $user['balance'] ?? 0,
-                'currency' => $user['currency'] ?? 'USD'
-            ]);
-        } else {
+        if (!$user) {
             throw new Exception('User not found');
         }
+
+        // Read the SPINE balance (wallets.balance via wallet_balance()), NOT the
+        // legacy users.balance mirror. users.balance is only maintained for
+        // CUSTOMERS; for an AGENT it stays 0 (agent wallet movements mirror to the
+        // `credits` ledger instead). The old `users.balance` read returned 0 for
+        // every agent, so this display showed "Insufficient balance" AND the invoice
+        // page disabled the Make Payment button — blocking a funded agent wallet
+        // outright, even though the actual settle (app/views/payment-gateways/
+        // wallet_balance.php) already uses wallet_balance()/wallet_spend() correctly.
+        // Mirror that exact source here so the pre-check matches what will be charged.
+        // Currency: prefer the booking/invoice currency the caller passes (the amount
+        // actually due is in that currency); fall back to the user's currency. Wallet
+        // balances are per-currency, so this must match the settle's currency.
+        $currency = strtoupper(trim((string) (
+            $_GET['currency'] ?? $_POST['currency'] ?? ($user['currency'] ?? '')
+        )));
+
+        if (function_exists('wallet_balance')) {
+            $balance = (float) wallet_balance($db, (string) $userId, $currency);
+        } else {
+            // Defensive fallback only if the wallet lib is somehow unavailable.
+            $balance = (float) ($user['balance'] ?? 0);
+        }
+
+        echo json_encode([
+            'success'  => true,
+            'balance'  => $balance,
+            'currency' => $currency !== '' ? $currency : ($user['currency'] ?? 'USD')
+        ]);
 
     } catch (Exception $e) {
         http_response_code(400);

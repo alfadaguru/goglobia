@@ -725,7 +725,11 @@ $totalInDefaultCurrency = $totalStored * $defaultConversionRate;
                 return;
             }
 
-            fetch('<?= root ?>api/user/wallet-balance')
+            // Pass the invoice currency so the SPINE balance is read in the SAME
+            // currency the settle (wallet_balance.php) will lock + debit. Wallet
+            // balances are per-currency; omitting this read the user's default
+            // currency and could mis-compare against a differently-priced booking.
+            fetch('<?= root ?>api/user/wallet-balance?currency=<?= urlencode((string) $currency) ?>')
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
