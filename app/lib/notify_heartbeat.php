@@ -90,9 +90,21 @@ if (!function_exists('notify_heartbeat_claim')) {
 
 if (!function_exists('notify_heartbeat_job_due')) {
     /**
-     * True if $jobKey has not run within $intervalSeconds; stamps it NOW when due so
-     * it won't be re-run before the interval elapses. Self-healing table. The stamp
-     * is written up-front (claim-then-run) so a crash mid-sweep doesn't busy-loop.
+     * ATOMIC per-job claim. Returns true to AT MOST ONE caller per $intervalSeconds,
+     * stamping last_run_at = NOW() in the SAME statement that decides eligibility — so
+     * two concurrent callers (e.g. the /cron/run crontab AND a page-tick landing in the
+     * same second) can never BOTH run the job.
+     *
+     * Previous version was a check-then-act TOCTOU: SELECT last_run_at, compute "due"
+     * in PHP, then UPDATE. Two racers both read the stale timestamp, both decided
+     * "due", and both ran the job. The sweeps are idempotent so damage was bounded, but
+     * the double-run was real + wasteful. This is now a single conditional UPDATE,
+     * exactly like notify_heartbeat_claim() does for the global slot — the winner is
+     * whoever's UPDATE actually changes a row (rowCount > 0).
+     *
+     * $intervalSeconds = 0 is the FORCE path (admin "Run now" / only_key): the
+     * condition "older than NOW() - INTERVAL 0" is "older than NOW()", which any
+     * past stamp satisfies, so a force claim always wins and re-stamps.
      */
     function notify_heartbeat_job_due($db, string $jobKey, int $intervalSeconds): bool
     {
@@ -107,19 +119,27 @@ if (!function_exists('notify_heartbeat_job_due')) {
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 } catch (\Throwable $e) { /* exists */ }
             }
-            $row = $db->get('cron_heartbeat', ['last_run_at'], ['job_key' => $jobKey]);
-            $due = !$row || empty($row['last_run_at'])
-                || (strtotime((string) $row['last_run_at']) < (time() - $intervalSeconds));
-            if ($due) {
-                // Upsert the stamp NOW (claim before running).
-                if ($row) {
-                    $db->update('cron_heartbeat', ['last_run_at' => date('Y-m-d H:i:s')], ['job_key' => $jobKey]);
-                } else {
-                    try { $db->insert('cron_heartbeat', ['job_key' => $jobKey, 'last_run_at' => date('Y-m-d H:i:s')]); }
-                    catch (\Throwable $e) { /* race insert: another request claimed it */ return false; }
-                }
-            }
-            return $due;
+
+            // 1) Guarantee the row exists WITHOUT claiming it. Seed last_run_at far in
+            //    the past so the very first conditional UPDATE below is eligible to win.
+            //    INSERT IGNORE is PK-race-safe: concurrent seeders collapse to one row,
+            //    the losers' "duplicate" is ignored (no exception, no claim).
+            try {
+                $db->query(
+                    "INSERT IGNORE INTO `cron_heartbeat` (`job_key`, `last_run_at`)
+                     VALUES (:k, '1970-01-01 00:00:00')",
+                    [':k' => $jobKey]
+                );
+            } catch (\Throwable $e) { /* row already exists — fine */ }
+
+            // 2) The atomic claim: stamp NOW only if last_run_at is stale enough. Exactly
+            //    one concurrent caller gets rowCount() > 0; everyone else sees 0 and skips.
+            $stmt = $db->query(
+                "UPDATE `cron_heartbeat` SET `last_run_at` = NOW()
+                 WHERE `job_key` = :k AND `last_run_at` < (NOW() - INTERVAL :gap SECOND)",
+                [':k' => $jobKey, ':gap' => (int) $intervalSeconds]
+            );
+            return $stmt && $stmt->rowCount() > 0;
         } catch (\Throwable $e) {
             error_log('notify_heartbeat_job_due(' . $jobKey . '): ' . $e->getMessage());
             return false;
