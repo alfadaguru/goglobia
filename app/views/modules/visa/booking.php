@@ -180,6 +180,26 @@ if ($isUserLoggedIn) {
         unset($_SESSION['user_id']);
     }
 }
+
+// DOCUMENT VAULT (2026-11-30): for a logged-in customer, surface their saved
+// travellers' stored documents so they can reuse one instead of re-uploading.
+// Guests see the normal upload only. Flat list of {id, label, doc_type} per doc.
+$visaVaultDocs = [];
+if ($isUserLoggedIn) {
+    $__vaultLib = dirname(__DIR__, 3) . '/lib/traveller_vault.php';
+    if (!function_exists('vault_docs_list') && is_file($__vaultLib)) { require_once $__vaultLib; }
+    if (function_exists('vault_docs_list')) {
+        $__typeNames = ['passport' => 'Passport', 'photo' => 'Photo', 'national_id_front' => 'ID (front)', 'national_id_back' => 'ID (back)', 'other' => 'Document'];
+        foreach (vault_docs_list($db, (string) $_SESSION['user_id']) as $__d) {
+            $__tName = $__typeNames[$__d['doc_type']] ?? 'Document';
+            $visaVaultDocs[] = [
+                'id' => (int) $__d['id'],
+                'doc_type' => (string) $__d['doc_type'],
+                'label' => $__tName . ($__d['original_name'] ? ' · ' . $__d['original_name'] : ''),
+            ];
+        }
+    }
+}
 ?>
 
 <div class="min-h-screen bg-slate-100" x-data="visaBookingForm()" x-init="init()">
@@ -550,6 +570,19 @@ if ($isUserLoggedIn) {
                                                 <span class="material-symbols-outlined text-sm">check_circle</span>
                                                 <span x-text="traveler.passport_copy_name"></span>
                                             </span>
+
+                                            <!-- DOCUMENT VAULT: reuse a saved passport (logged-in customers only) -->
+                                            <div class="mt-1.5 flex items-center gap-2" x-show="vaultDocsFor('passport_copy').length">
+                                                <span class="material-symbols-outlined text-slate-400 text-sm">folder_shared</span>
+                                                <select class="input text-xs py-1 h-auto w-auto max-w-[220px]"
+                                                        @change="attachVaultDoc(index, 'passport_copy', $event.target.value); $event.target.value=''">
+                                                    <option value="">Use a saved passport…</option>
+                                                    <template x-for="d in vaultDocsFor('passport_copy')" :key="d.id">
+                                                        <option :value="d.id" x-text="d.label"></option>
+                                                    </template>
+                                                </select>
+                                                <span x-show="vaultAttaching[index + ':passport_copy']" class="material-symbols-outlined text-blue-500 text-sm animate-spin">progress_activity</span>
+                                            </div>
 
                                             <?php if ($visaPassportScanEnabled): ?>
                                             <!-- OCR AUTO-FILL (2026-11-30): uploading a passport image reads it and
@@ -999,6 +1032,36 @@ function visaBookingForm() {
                 this.scanStates[index] = { status: '', message: '', warning: '', error: '' };
             }
             return this.scanStates[index];
+        },
+
+        // Document vault (logged-in): reusable saved documents
+        vaultDocs: <?= json_encode($visaVaultDocs, JSON_UNESCAPED_UNICODE) ?: '[]' ?>,
+        vaultAttaching: {},   // per "index:field" busy flag
+        vaultDocsFor(fieldType) {
+            // passport upload shows passport docs; id fields show id docs; else all.
+            const map = { passport_copy: ['passport'], national_id_front_copy: ['national_id_front'], national_id_back_copy: ['national_id_back'], visa_photo: ['photo'] };
+            const want = map[fieldType];
+            return want ? this.vaultDocs.filter(d => want.includes(d.doc_type)) : this.vaultDocs;
+        },
+        async attachVaultDoc(index, fieldType, docId) {
+            if (!docId) return;
+            const key = index + ':' + fieldType;
+            this.vaultAttaching[key] = true;
+            try {
+                const r = await fetch('<?= root ?>travellers/documents/attach', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= CSRF::getToken() ?>' },
+                    body: JSON.stringify({ id: Number(docId), module: 'visa', csrf_token: '<?= CSRF::getToken() ?>' })
+                });
+                const d = await r.json();
+                if (d.ok && d.file_path) {
+                    this.travelers[index][fieldType] = d.file_path;
+                    this.travelers[index][fieldType + '_name'] = 'Saved document';
+                } else {
+                    this.showError(d.message || 'Could not use the saved document.');
+                }
+            } catch (e) { this.showError('Could not use the saved document.'); }
+            finally { this.vaultAttaching[key] = false; }
         },
 
         // Passport PHOTO tool (Tier 1 AI check + Tier 2 crop)

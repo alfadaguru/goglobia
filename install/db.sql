@@ -27690,6 +27690,31 @@ CREATE TABLE IF NOT EXISTS `gia_user_preferences` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `user_traveller_documents`
+-- Reusable Document Vault (2026-11-30): documents attached to a saved traveller
+-- (user_travellers), reused across bookings. Served only via a guarded route.
+--
+CREATE TABLE IF NOT EXISTS `user_traveller_documents` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` varchar(255) NOT NULL,
+  `traveller_id` int(11) NOT NULL,
+  `doc_type` varchar(48) NOT NULL DEFAULT 'other',
+  `title` varchar(191) DEFAULT NULL,
+  `file_path` varchar(255) NOT NULL,
+  `original_name` varchar(255) DEFAULT NULL,
+  `mime` varchar(80) DEFAULT NULL,
+  `size_bytes` int(11) NOT NULL DEFAULT 0,
+  `expires_on` date DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_user` (`user_id`),
+  KEY `idx_user_traveller` (`user_id`,`traveller_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `gia_events`
 -- GIA (AI agent) outcome events — search / view / checkout / approve / pay /
 -- book / lead_capture — the data the admin conversion funnel + reports read.

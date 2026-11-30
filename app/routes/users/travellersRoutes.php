@@ -136,3 +136,124 @@ $router->post('/travellers/delete', function () use ($SECURE, $db) {
     echo json_encode(['ok' => (bool) $okDel, 'travellers' => $list]);
     exit;
 });
+
+// ============================================================================
+// REUSABLE DOCUMENT VAULT — documents attached to a saved traveller, reused across
+// bookings. Logged-in only, user-scoped, CSRF-guarded. Files are served ONLY through
+// the guarded /vault/document/{id} route below (never the public uploads URL).
+// See app/lib/traveller_vault.php + docs/VISA-DOCUMENT-VAULT-SCOPE-2026-11-30.
+// ============================================================================
+if (!function_exists('__vault_require_lib')) {
+    function __vault_require_lib() {
+        if (!function_exists('vault_docs_list')) {
+            $p = dirname(__DIR__, 2) . '/lib/traveller_vault.php';
+            if (is_file($p)) { require_once $p; }
+        }
+    }
+}
+if (!function_exists('__vault_uid')) {
+    function __vault_uid() { return isset($_SESSION['user_id']) ? (string) $_SESSION['user_id'] : ''; }
+}
+
+// ---- POST /travellers/documents/upload : add a document to a saved traveller ----
+$router->post('/travellers/documents/upload', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); echo json_encode(['ok' => false, 'message' => 'Login required']); exit; }
+    if (!class_exists('CSRF') || !CSRF::validateToken($_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+        http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Invalid security token']); exit;
+    }
+    __vault_require_lib();
+    if (!function_exists('vault_doc_add')) { http_response_code(500); echo json_encode(['ok' => false, 'message' => 'Vault unavailable']); exit; }
+
+    $travellerId = (int) ($_POST['traveller_id'] ?? 0);
+    $docType     = (string) ($_POST['doc_type'] ?? 'other');
+    $title       = trim((string) ($_POST['title'] ?? ''));
+    $expiresOn   = trim((string) ($_POST['expires_on'] ?? ''));
+    if ($travellerId <= 0 || !isset($_FILES['file'])) {
+        echo json_encode(['ok' => false, 'message' => 'Missing traveller or file']); exit;
+    }
+    $res = vault_doc_add($db, $uid, $travellerId, $_FILES['file'], $docType, $title !== '' ? $title : null, $expiresOn !== '' ? $expiresOn : null);
+    if (empty($res['ok'])) { http_response_code(400); }
+    echo json_encode(array_merge($res, ['documents' => vault_docs_list($db, $uid, $travellerId)]));
+    exit;
+});
+
+// ---- POST /travellers/documents/delete : remove a vault document ----
+$router->post('/travellers/documents/delete', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); echo json_encode(['ok' => false, 'message' => 'Login required']); exit; }
+    $input = json_decode((string) file_get_contents('php://input'), true) ?: $_POST;
+    if (!class_exists('CSRF') || !CSRF::validateToken($input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+        http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Invalid security token']); exit;
+    }
+    __vault_require_lib();
+    $id = (int) ($input['id'] ?? 0);
+    $travellerId = (int) ($input['traveller_id'] ?? 0);
+    $ok = function_exists('vault_doc_delete') && vault_doc_delete($db, $uid, $id);
+    echo json_encode(['ok' => $ok, 'documents' => ($travellerId > 0 && function_exists('vault_docs_list')) ? vault_docs_list($db, $uid, $travellerId) : []]);
+    exit;
+});
+
+// ---- POST /travellers/documents/attach : copy a vault doc into a booking's upload ----
+// Returns a booking-scoped web path (a COPY), so a later vault deletion never corrupts
+// the booking. Used by the booking-form "use a saved document" picker.
+$router->post('/travellers/documents/attach', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); echo json_encode(['ok' => false, 'message' => 'Login required']); exit; }
+    $input = json_decode((string) file_get_contents('php://input'), true) ?: $_POST;
+    if (!class_exists('CSRF') || !CSRF::validateToken($input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+        http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Invalid security token']); exit;
+    }
+    __vault_require_lib();
+    $id = (int) ($input['id'] ?? 0);
+    // Only a small allow-list of destination subtrees (web-relative, under uploads/).
+    $destMap = ['visa' => 'uploads/visa/'];
+    $dest = $destMap[strtolower((string) ($input['module'] ?? 'visa'))] ?? 'uploads/visa/';
+    $path = function_exists('vault_doc_copy_to') ? vault_doc_copy_to($db, $uid, $id, $dest) : '';
+    if ($path === '') { http_response_code(400); echo json_encode(['ok' => false, 'message' => 'Could not attach document']); exit; }
+    echo json_encode(['ok' => true, 'file_path' => $path]);
+    exit;
+});
+
+// ---- GET /vault/document/{id} : GUARDED serve (owner + realpath containment) ----
+// Vault files are NOT served from the public uploads URL. This streams a file only to
+// its owner, after confirming it lives inside uploads/vault/.
+$router->get('/vault/document/([0-9]+)', function ($id) use ($SECURE, $db) {
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); die('Login required'); }
+    __vault_require_lib();
+    $row = function_exists('vault_doc_get') ? vault_doc_get($db, $uid, (int) $id) : null;
+    if (!$row) { http_response_code(404); die('Not found'); }
+
+    $rel = str_replace('\\', '/', ltrim((string) ($row['file_path'] ?? ''), '/'));
+    if (strpos($rel, 'uploads/vault/') !== 0 || strpos($rel, '..') !== false) { http_response_code(404); die('Not found'); }
+    $full = rtrim((string) uploads, '/') . '/' . substr($rel, strlen('uploads/'));
+    $real = realpath($full);
+    $base = realpath(rtrim((string) uploads, '/') . '/vault');
+    if ($real === false || $base === false || strpos($real, $base) !== 0 || !is_file($real)) { http_response_code(404); die('Not found'); }
+
+    $ext  = strtolower(pathinfo($real, PATHINFO_EXTENSION));
+    $mime = ['pdf' => 'application/pdf', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp'][$ext] ?? 'application/octet-stream';
+    header('Content-Type: ' . $mime);
+    header('Content-Disposition: inline; filename="document.' . $ext . '"');
+    header('Content-Length: ' . filesize($real));
+    header('Cache-Control: private, max-age=0, must-revalidate');
+    header('X-Content-Type-Options: nosniff');
+    readfile($real);
+    exit;
+});
+
+// ---- GET /travellers/documents/list?traveller_id= : list a traveller's vault docs ----
+$router->get('/travellers/documents/list', function () use ($SECURE, $db) {
+    header('Content-Type: application/json');
+    $uid = __vault_uid();
+    if ($uid === '') { http_response_code(401); echo json_encode(['ok' => false, 'documents' => []]); exit; }
+    __vault_require_lib();
+    $travellerId = (int) ($_GET['traveller_id'] ?? 0);
+    $docs = ($travellerId > 0 && function_exists('vault_docs_list')) ? vault_docs_list($db, $uid, $travellerId) : [];
+    echo json_encode(['ok' => true, 'documents' => $docs]);
+    exit;
+});
