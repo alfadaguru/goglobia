@@ -129,3 +129,9 @@ uploads/tmp/
 
 # Payment trace + runtime logs (diagnostic, never commit)
 app/logs/
+
+# Loopback-only E2E test shims (127.0.0.1-gated session helpers) — NEVER commit.
+# They establish an authenticated session for local Playwright/curl testing and
+# must not ship to any environment.
+__e2e_login.php
+__e2e_router.php
