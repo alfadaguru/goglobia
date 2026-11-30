@@ -930,6 +930,35 @@ $router->post(admin.'/visa-bookings/update-status', function () use ($SECURE,$db
     if ($booking_status === 'processing') { $bd['processed_at'] = date('Y-m-d H:i:s'); }
     if ($booking_status === 'completed') { $bd['completed_at'] = date('Y-m-d H:i:s'); }
 
+    // DELIVERY (2026-11-30): admin may attach the ISSUED visa document (the actual
+    // e-visa / sticker scan) when approving/completing. Validated via the canonical
+    // secureUploadCheck (real-MIME + anti-polyglot); stored under uploads/visa/issued/
+    // with a random, extension-from-MIME filename; the customer invoice then shows a
+    // guarded download button. Never fatal: an upload problem sets a warning flash but
+    // the status change still goes through.
+    $__visaUploadWarning = '';
+    if (!empty($_FILES['visa_document']['name']) && ($_FILES['visa_document']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+        if (function_exists('secureUploadCheck')) {
+            $__chk = secureUploadCheck($_FILES['visa_document'], ['pdf', 'png', 'jpg', 'jpeg', 'webp'], 8 * 1024 * 1024);
+            if (!empty($__chk['ok'])) {
+                // `root` is the web URL; the filesystem uploads dir is the `uploads` constant.
+                $__issuedDir = rtrim((string) uploads, '/') . '/visa/issued/';
+                if (!is_dir($__issuedDir)) { @mkdir($__issuedDir, 0755, true); }
+                $__fname = 'visa_issued_' . bin2hex(random_bytes(8)) . '.' . $__chk['ext'];
+                $__dest  = $__issuedDir . $__fname;
+                if (move_uploaded_file($_FILES['visa_document']['tmp_name'], $__dest)) {
+                    @chmod($__dest, 0644);
+                    $bd['visa_document']    = 'uploads/visa/issued/' . $__fname;
+                    $bd['visa_document_at'] = date('Y-m-d H:i:s');
+                } else {
+                    $__visaUploadWarning = 'Status updated, but the visa document could not be saved.';
+                }
+            } else {
+                $__visaUploadWarning = 'Status updated, but the attached visa document was rejected: ' . (string) ($__chk['error'] ?? 'invalid file') . '.';
+            }
+        }
+    }
+
     $update_data = [
         'booking_status' => $enumStatus,
         'booking_data'   => json_encode($bd),
@@ -941,8 +970,10 @@ $router->post(admin.'/visa-bookings/update-status', function () use ($SECURE,$db
 
         if ($result !== false) {
             $_SESSION['message'] = [
-                'type' => 'success',
-                'text' => T::booking_updated_successfully ?? 'Booking status updated successfully'
+                'type' => $__visaUploadWarning !== '' ? 'warning' : 'success',
+                'text' => ($__visaUploadWarning !== '')
+                    ? $__visaUploadWarning
+                    : (T::booking_updated_successfully ?? 'Booking status updated successfully')
             ];
 
             // NOTIFY THE CUSTOMER of the visa status change (2026-11-29 — replaces the

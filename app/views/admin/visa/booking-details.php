@@ -245,7 +245,7 @@ if (!empty($booking['documents'])) {
                     <span class="material-symbols-outlined">update</span>
                     <?= T::update_status ?? 'Update Status' ?>
                 </h2>
-                <form method="POST" action="<?= root.admin ?>/visa-bookings/update-status" x-data="{ status: '<?= $booking['booking_status'] ?>' }">
+                <form method="POST" action="<?= root.admin ?>/visa-bookings/update-status" enctype="multipart/form-data" x-data="{ status: '<?= $booking['booking_status'] ?>' }">
                     <?= CSRF::tokenField() ?>
                     <input type="hidden" name="id" value="<?= $booking['id'] ?>">
                     
@@ -270,6 +270,27 @@ if (!empty($booking['documents'])) {
                         <div class="form-control">
                             <label for="admin_notes" class="text-sm"><?= T::admin_notes ?? 'Admin Notes' ?></label>
                             <textarea id="admin_notes" name="admin_notes" class="input text-sm" rows="3"><?= htmlspecialchars($booking['admin_notes'] ?? '') ?></textarea>
+                        </div>
+
+                        <?php
+                        // Already-attached issued visa document (if any) lives in booking_data.
+                        $__bdForm = is_array($booking['booking_data'] ?? null) ? $booking['booking_data'] : (json_decode((string) ($booking['booking_data'] ?? ''), true) ?: []);
+                        $__issuedDoc = trim((string) ($__bdForm['visa_document'] ?? ''));
+                        ?>
+                        <!-- ISSUED VISA DOCUMENT (delivery): attach the e-visa/sticker scan, shown to the customer when Approved/Issued. -->
+                        <div class="form-control" x-show="status === 'approved' || status === 'completed'" style="display:none;">
+                            <label for="visa_document" class="text-sm flex items-center gap-1">
+                                <span class="material-symbols-outlined text-base">attach_file</span>
+                                <?= T::issued_visa_document ?? 'Issued Visa Document' ?>
+                            </label>
+                            <?php if ($__issuedDoc !== ''): ?>
+                                <a href="<?= root . htmlspecialchars($__issuedDoc) ?>" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1 mb-1">
+                                    <span class="material-symbols-outlined text-sm">description</span>
+                                    <?= T::view_current_document ?? 'View current document' ?>
+                                </a>
+                            <?php endif; ?>
+                            <input type="file" id="visa_document" name="visa_document" class="input text-sm" accept=".pdf,.png,.jpg,.jpeg,.webp">
+                            <p class="text-xs text-gray-400 mt-1"><?= T::visa_doc_hint ?? 'PDF or image, max 8MB. The customer can download this from their invoice.' ?><?= $__issuedDoc !== '' ? ' ' . (T::leave_blank_keep ?? 'Leave blank to keep the current file.') : '' ?></p>
                         </div>
 
                         <button type="submit" class="btn w-full text-sm">

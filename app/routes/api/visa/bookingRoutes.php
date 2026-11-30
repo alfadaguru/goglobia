@@ -32,6 +32,24 @@ $router->get('/api/visas/booking/([a-f0-9]{16})', function ($hash) use ($db) {
         }
 
         $bookingData = json_decode($booking['data'], true);
+        if (!is_array($bookingData)) { $bookingData = []; }
+
+        // IDOR mitigation (2026-11-30): only the creating session (or the same logged-in
+        // user, or an admin) may read a draft back. Drafts saved before this change have
+        // no _owner_sid and stay readable (back-compat) — the binding only tightens new
+        // drafts. Payload is search params only, so this is defence-in-depth.
+        $__ownerSid = (string) ($bookingData['_owner_sid'] ?? '');
+        $__ownerUid = (string) ($bookingData['_owner_uid'] ?? '');
+        $__isAdmin  = (($_SESSION['user_role'] ?? '') === 'admin');
+        $__sidOk    = ($__ownerSid === '' ) || ($__ownerSid === (session_id() ?: '~'));
+        $__uidOk    = ($__ownerUid !== '' ) && (!empty($_SESSION['user_id'])) && ($__ownerUid === (string) $_SESSION['user_id']);
+        if (!$__isAdmin && !$__sidOk && !$__uidOk) {
+            http_response_code(404); // do not reveal existence
+            echo json_encode(['success' => false, 'message' => 'Booking draft not found']);
+            exit;
+        }
+        // Never leak the ownership markers.
+        unset($bookingData['_owner_sid'], $bookingData['_owner_uid']);
 
         echo json_encode([
             'success' => true,
@@ -268,6 +286,14 @@ $router->post('/api/visas/booking/draft', function () use ($db) {
             throw new Exception('Failed to generate valid booking hash');
         }
 
+        // IDOR mitigation (2026-11-30): bind the draft to the creating session so a
+        // stranger who obtains the hash (shared link / log) can't read it back. The
+        // draft carries only search params (not PII), so this is defence-in-depth; an
+        // admin or the original session may still fetch it. Stored inside the JSON blob
+        // (no schema change) and stripped from the API response.
+        $bookingDraftData['_owner_sid'] = session_id() ?: '';
+        if (!empty($_SESSION['user_id'])) { $bookingDraftData['_owner_uid'] = (string) $_SESSION['user_id']; }
+
         $result = $db->insert('logs_bookings', [
             'hash' => $hash,
             'data' => json_encode($bookingDraftData),
@@ -455,6 +481,8 @@ $router->post('/api/visas/booking/submit', function () use ($db) {
         if (!is_array($bookingData)) {
             throw new Exception('Invalid booking draft data');
         }
+        // Internal ownership markers (2026-11-30) never belong in the booking payload.
+        unset($bookingData['_owner_sid'], $bookingData['_owner_uid']);
 
         // ATOMIC DRAFT CLAIM (audit LOW — double-create race): mirror the web submit
         // (app/routes/visa/bookingRoutes.php). Previously the draft was only deleted
@@ -580,6 +608,11 @@ $router->post('/api/visas/booking/submit', function () use ($db) {
             'travelers' => $travelers,
             'special_requests' => $specialRequests,
             'price_per_traveler' => $totalPriceDefault,
+            // Fee transparency (2026-11-30): persist the per-person government vs
+            // service fee split (already computed above) so the invoice can show it,
+            // like every competitor does. In default currency, per person.
+            'govt_fee' => $govtFeeDefault,
+            'service_fee' => $serviceFeeDefault,
             'currency' => $defaultCurrency,
             'subtotal' => $finalPriceMarkup,
             'tax_amount' => $taxAmount,

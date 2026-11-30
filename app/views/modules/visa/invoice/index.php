@@ -264,10 +264,33 @@ $getVisaDocumentItems = function ($traveler) {
                         </div>
                         <div class="card-body">
                             <div class="space-y-3">
+                                <?php
+                                    // Fee transparency: show the government fee vs our service fee
+                                    // split (per person) when the booking carries it. All competitors
+                                    // surface this; the data is persisted at submit (booking_data).
+                                    $__govFee = (float) ($bookingData['govt_fee'] ?? 0);
+                                    $__svcFee = (float) ($bookingData['service_fee'] ?? 0);
+                                    $__hasFeeSplit = ($__govFee > 0 || $__svcFee > 0);
+                                ?>
+                                <?php if ($__hasFeeSplit): ?>
+                                <div class="flex justify-between items-center text-sm">
+                                    <span class="text-gray-500 flex items-center gap-1"><span class="material-symbols-outlined !text-base text-gray-400">account_balance</span>Government Fee <span class="text-xs text-gray-400">/ person</span></span>
+                                    <span class="font-medium text-gray-900 dark:text-gray-100"><?= $booking['currency_markup'] ?> <?= number_format($__govFee, 2) ?></span>
+                                </div>
+                                <div class="flex justify-between items-center text-sm">
+                                    <span class="text-gray-500 flex items-center gap-1"><span class="material-symbols-outlined !text-base text-gray-400">support_agent</span>Service Fee <span class="text-xs text-gray-400">/ person</span></span>
+                                    <span class="font-medium text-gray-900 dark:text-gray-100"><?= $booking['currency_markup'] ?> <?= number_format($__svcFee, 2) ?></span>
+                                </div>
+                                <div class="flex justify-between items-center text-sm pt-1 border-t border-dashed border-gray-200 dark:border-gray-700">
+                                    <span class="text-gray-500">Price Per Person</span>
+                                    <span class="font-semibold text-gray-900 dark:text-gray-100"><?= $booking['currency_markup'] ?> <?= number_format($bookingData['price_per_traveler'] ?? $bookingData['price_per_person'] ?? $bookingData['price'] ?? 0, 2) ?></span>
+                                </div>
+                                <?php else: ?>
                                 <div class="flex justify-between items-center text-sm">
                                     <span class="text-gray-500">Price Per Person</span>
                                     <span class="font-semibold text-gray-900 dark:text-gray-100"><?= $booking['currency_markup'] ?> <?= number_format($bookingData['price_per_traveler'] ?? $bookingData['price_per_person'] ?? $bookingData['price'] ?? 0, 2) ?></span>
                                 </div>
+                                <?php endif; ?>
 
                                 <div class="flex justify-between items-center text-sm">
                                     <span class="text-gray-500">Total Applicants</span>
@@ -310,6 +333,43 @@ $getVisaDocumentItems = function ($traveler) {
                     endif;
                     ?>
 
+                    <?php
+                    // ========================================================================
+                    // CUSTOMER STATUS TRACKER (2026-11-30). The admin sets a granular status
+                    // into booking_data['visa_status'] (pending→processing→approved→completed,
+                    // or rejected/cancelled). Surface it here as a real progress tracker instead
+                    // of the old permanent "Under Review". For a terminal/negative state we show
+                    // a distinct banner (+rejection reason / admin note when present).
+                    $__vStatus = strtolower(trim((string) ($bookingData['visa_status'] ?? $booking['booking_status'] ?? 'pending')));
+                    // Map the ENUM-coerced values back to a sensible granular default.
+                    if ($__vStatus === 'confirmed') { $__vStatus = 'processing'; }
+                    if ($__vStatus === '' )          { $__vStatus = 'pending'; }
+                    // Ordered pipeline the customer walks through (negative states handled apart).
+                    $__steps = [
+                        'pending'    => ['Submitted',  'inventory_2'],
+                        'processing' => ['Processing', 'autorenew'],
+                        'approved'   => ['Approved',   'verified'],
+                        'completed'  => ['Issued',     'task_alt'],
+                    ];
+                    $__isNegative = in_array($__vStatus, ['rejected', 'cancelled'], true);
+                    // Index of current step (for the pipeline fill). Negative states don't fill it.
+                    $__order = array_keys($__steps);
+                    $__curIdx = $__isNegative ? -1 : array_search($__vStatus, $__order, true);
+                    if ($__curIdx === false) { $__curIdx = 0; }
+                    // Headline + colour per state.
+                    $__headMap = [
+                        'pending'    => ['Under Review',    'Our visa specialists are reviewing your application.',              'yellow', 'hourglass_empty'],
+                        'processing' => ['Processing',      'Your application is being processed. We will keep you updated.',    'blue',   'autorenew'],
+                        'approved'   => ['Approved',        'Great news — your visa has been approved. Issuance is next.',       'green',  'verified'],
+                        'completed'  => ['Visa Issued',     'Your visa has been issued and your application is complete.',       'green',  'task_alt'],
+                        'rejected'   => ['Not Approved',    'Your application was not successful at this stage.',                'red',    'cancel'],
+                        'cancelled'  => ['Cancelled',       'This visa application has been cancelled.',                         'gray',   'block'],
+                    ];
+                    [$__hTitle, $__hSub, $__hColor, $__hIcon] = $__headMap[$__vStatus] ?? $__headMap['pending'];
+                    $__colorBg = ['yellow'=>'bg-yellow-100 text-yellow-600','blue'=>'bg-blue-100 text-blue-600','green'=>'bg-green-100 text-green-600','red'=>'bg-red-100 text-red-600','gray'=>'bg-gray-200 text-gray-600'][$__hColor] ?? 'bg-yellow-100 text-yellow-600';
+                    $__adminNote = trim((string) ($bookingData['admin_notes'] ?? ''));
+                    $__rejReason = trim((string) ($bookingData['rejection_reason'] ?? ''));
+                    ?>
                     <!-- STATUS CARD -->
                     <div class="card p-0 overflow-hidden">
                         <div class="card-header">
@@ -320,19 +380,53 @@ $getVisaDocumentItems = function ($traveler) {
                         </div>
                         <div class="card-body">
                             <div class="text-center py-4">
-                                <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-yellow-100 text-yellow-600 mb-4">
-                                    <span class="material-symbols-outlined text-4xl">hourglass_empty</span>
+                                <div class="inline-flex items-center justify-center w-16 h-16 rounded-full <?= $__colorBg ?> mb-4">
+                                    <span class="material-symbols-outlined text-4xl"><?= htmlspecialchars($__hIcon) ?></span>
                                 </div>
-                                <h4 class="text-xl font-bold mb-1">Under Review</h4>
-                                <p class="text-sm text-gray-500 mb-6 font-medium">Our visa specialists are reviewing your request.</p>
+                                <h4 class="text-xl font-bold mb-1"><?= htmlspecialchars($__hTitle) ?></h4>
+                                <p class="text-sm text-gray-500 mb-6 font-medium"><?= htmlspecialchars($__hSub) ?></p>
+
+                                <?php if (!$__isNegative): ?>
+                                <!-- PROGRESS PIPELINE -->
+                                <div class="flex items-center justify-between mb-6 px-1">
+                                    <?php $__i = 0; $__n = count($__steps); foreach ($__steps as $__sk => $__sv): ?>
+                                        <?php $__done = $__i < $__curIdx; $__active = $__i === $__curIdx; ?>
+                                        <div class="flex flex-col items-center flex-1 relative">
+                                            <?php if ($__i > 0): ?>
+                                                <span class="absolute top-4 right-1/2 w-full h-0.5 -z-0 <?= ($__i <= $__curIdx) ? 'bg-blue-500' : 'bg-gray-200 dark:bg-gray-700' ?>"></span>
+                                            <?php endif; ?>
+                                            <div class="relative z-10 w-8 h-8 rounded-full flex items-center justify-center text-sm <?= $__done ? 'bg-blue-500 text-white' : ($__active ? 'bg-blue-600 text-white ring-4 ring-blue-100 dark:ring-blue-900/40' : 'bg-gray-200 dark:bg-gray-700 text-gray-400') ?>">
+                                                <span class="material-symbols-outlined !text-base"><?= $__done ? 'check' : htmlspecialchars($__sv[1]) ?></span>
+                                            </div>
+                                            <span class="mt-1.5 text-[10px] font-medium leading-tight <?= ($__done || $__active) ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400' ?>"><?= htmlspecialchars($__sv[0]) ?></span>
+                                        </div>
+                                        <?php $__i++; endforeach; ?>
+                                </div>
+                                <?php endif; ?>
+
+                                <?php if ($__isNegative && $__rejReason !== ''): ?>
+                                <div class="text-left p-3 mb-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                                    <p class="text-xs font-semibold text-red-700 dark:text-red-400 mb-0.5">Reason</p>
+                                    <p class="text-xs text-red-600 dark:text-red-300"><?= htmlspecialchars($__rejReason) ?></p>
+                                </div>
+                                <?php endif; ?>
+
+                                <?php if ($__adminNote !== ''): ?>
+                                <div class="text-left p-3 mb-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                                    <p class="text-xs font-semibold text-amber-700 dark:text-amber-400 mb-0.5 flex items-center gap-1"><span class="material-symbols-outlined !text-sm">sticky_note_2</span>Note from our team</p>
+                                    <p class="text-xs text-amber-700 dark:text-amber-300 whitespace-pre-line"><?= htmlspecialchars($__adminNote) ?></p>
+                                </div>
+                                <?php endif; ?>
 
                                 <div class="space-y-4">
                                     <div class="flex flex-col gap-2 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 text-left">
                                         <div class="flex justify-between items-center text-xs">
                                             <span class="text-gray-500 font-medium">Visa Status:</span>
-                                            <span class="badge badge-sm <?= $booking['booking_status'] === 'confirmed' ? 'badge-success' : 'badge-warning' ?>">
-                                                <?= ucfirst($booking['booking_status'] ?: 'pending') ?>
-                                            </span>
+                                            <?php
+                                                $__badgeClass = in_array($__vStatus, ['approved','completed'], true) ? 'badge-success'
+                                                    : ($__isNegative ? 'badge-danger' : 'badge-warning');
+                                            ?>
+                                            <span class="badge badge-sm <?= $__badgeClass ?>"><?= htmlspecialchars(ucfirst($__vStatus)) ?></span>
                                         </div>
                                         <div class="flex justify-between items-center text-xs">
                                             <span class="text-gray-500 font-medium">Payment Status:</span>
@@ -342,6 +436,7 @@ $getVisaDocumentItems = function ($traveler) {
                                         </div>
                                     </div>
 
+                                    <?php if (!in_array($__vStatus, ['completed','approved'], true)): ?>
                                     <div class="flex items-center gap-3 text-left p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                                         <span class="material-symbols-outlined text-blue-500">support_agent</span>
                                         <div>
@@ -349,10 +444,24 @@ $getVisaDocumentItems = function ($traveler) {
                                             <p class="text-xs text-blue-600">Our team will call you at +<?= htmlspecialchars((string)$booking['phone_country_code'], ENT_QUOTES, 'UTF-8') ?> <?= htmlspecialchars((string)$booking['phone'], ENT_QUOTES, 'UTF-8') ?></p>
                                         </div>
                                     </div>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
                         <div class="p-4 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 space-y-2">
+                            <?php
+                            // DELIVERY: when the visa is issued (approved/completed) and the admin
+                            // has attached the e-visa/sticker document, give the customer a guarded
+                            // download button.
+                            $__hasVisaDoc = !empty($bookingData['visa_document'])
+                                && in_array($__vStatus, ['approved', 'completed'], true);
+                            if ($__hasVisaDoc):
+                            ?>
+                            <a href="<?= root ?>api/visa/booking/visa-document/<?= $invoiceId ?>" class="btn primary w-full flex items-center justify-start gap-2 cursor-pointer">
+                                <span class="material-symbols-outlined text-lg">verified</span>
+                                <?= defined('T::download_visa') ? T::download_visa : 'Download Your Visa' ?>
+                            </a>
+                            <?php endif; ?>
                             <!-- No-price travel document (ticket), separate from the priced invoice. -->
                             <a href="<?= root ?>api/booking/download-ticket/<?= $invoiceId ?>" class="btn light w-full flex items-center justify-start gap-2 cursor-pointer">
                                 <span class="material-symbols-outlined text-lg">confirmation_number</span>
