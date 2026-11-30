@@ -594,6 +594,11 @@ if ($isUserLoggedIn) {
                                                 <span class="material-symbols-outlined text-sm">check_circle</span>
                                                 <span x-text="traveler.passport_copy_name"></span>
                                             </span>
+                                            <label class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer" x-show="vaultLoggedIn">
+                                                <input type="checkbox" class="rounded" @change="vaultSave[index + ':passport_copy'] = $event.target.checked">
+                                                <span class="material-symbols-outlined text-slate-400 text-sm">bookmark_add</span>
+                                                Save to my documents for next time
+                                            </label>
 
                                             <!-- DOCUMENT VAULT: reuse a saved passport (logged-in customers only) -->
                                             <div class="mt-1.5 flex items-center gap-2" x-show="vaultDocsFor('passport_copy').length">
@@ -1069,6 +1074,29 @@ function visaBookingForm() {
 
         // Document vault (logged-in): reusable saved documents
         vaultDocs: <?= json_encode($visaVaultDocs, JSON_UNESCAPED_UNICODE) ?: '[]' ?>,
+        vaultLoggedIn: <?= $isUserLoggedIn ? 'true' : 'false' ?>,
+        vaultSave: {},
+        async saveUploadToVault(index, fieldType, filePath, originalName) {
+            if (!this.vaultLoggedIn) return;
+            const t = this.travelers[index] || {};
+            try {
+                await fetch('<?= root ?>travellers/documents/save-from-upload', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '<?= CSRF::getToken() ?>' },
+                    body: JSON.stringify({
+                        csrf_token: '<?= CSRF::getToken() ?>',
+                        file_path: filePath, original_name: originalName || '',
+                        doc_type: (fieldType === 'passport_copy' ? 'passport' : (fieldType === 'national_id_front_copy' ? 'national_id_front' : (fieldType === 'national_id_back_copy' ? 'national_id_back' : (fieldType === 'visa_photo' ? 'photo' : 'other')))),
+                        identity: {
+                            title: t.title || '', first_name: t.first_name || '', last_name: t.last_name || '',
+                            dob: this.getFormattedDate(t.dob_day, t.dob_month, t.dob_year) || '',
+                            nationality: t.nationality || '', passport_number: t.passport_number || '',
+                            passport_expiry: this.getFormattedDate(t.expiry_day, t.expiry_month, t.expiry_year) || ''
+                        }
+                    })
+                });
+            } catch (e) { /* best-effort */ }
+        },
         vaultAttaching: {},   // per "index:field" busy flag
         vaultDocsFor(fieldType) {
             // passport upload shows passport docs; id fields show id docs; else all.
@@ -1358,6 +1386,10 @@ function visaBookingForm() {
                         && file.type.startsWith('image/')
                         && file.type !== 'image/svg+xml') {
                         this.scanVisaPassport(travelerIndex, file);
+                    }
+                    if (this.vaultLoggedIn && this.vaultSave[travelerIndex + ':' + fieldType]) {
+                        const __p = data.file_path, __n = data.file_name;
+                        setTimeout(() => this.saveUploadToVault(travelerIndex, fieldType, __p, __n), 1500);
                     }
                 } else {
                     this.showError(data.message || '<?= T::upload_failed ?? 'File upload failed' ?>');
