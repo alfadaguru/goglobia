@@ -139,67 +139,15 @@ if (!function_exists('notify_heartbeat_tick')) {
         if (!($db ?? null)) { return; }
         if (!notify_heartbeat_claim($db)) { return; } // throttled / another request won
 
-        $root = dirname(__DIR__, 1); // app/
-        // Each entry: [jobKey, intervalSeconds, libPathRelToApp, functionName, argsCallback].
-        // Intervals mirror docs/CRON.md. Libs are required on demand (guarded).
-        $jobs = [
-            // GIA per-booking payment chase/expire — CRON.md: every minute.
-            ['gia_payments', 60, '/lib/ai/gia_booking_payment.php', 'gia_bp_sweep'],
-            // Flight pre/post reminders — CRON.md: */10.
-            ['flight_reminders', 600, '/lib/flight_reminders.php', 'flight_reminders_sweep'],
-            // Per-service pre/post comms — CRON.md: */20.
-            ['service_comms', 1200, '/lib/service_comms.php', 'service_comms_sweep'],
-            // Pay-Later reminders + deadlines — CRON.md: */5.
-            ['pay_later', 300, '/lib/paylater.php', 'pay_later_sweep'],
-            // GIA lead nurture — CRON.md: hourly.
-            ['gia_nurture', 3600, '/lib/ai/gia_notify.php', 'gia_nurture_sweep'],
-        ];
-
-        foreach ($jobs as [$key, $interval, $lib, $fn]) {
-            try {
-                if (!notify_heartbeat_job_due($db, $key, $interval)) { continue; }
-                if (!function_exists($fn)) {
-                    $p = $root . $lib;
-                    if (is_file($p)) { require_once $p; }
-                }
-                if (!function_exists($fn)) {
-                    error_log('[heartbeat] ' . $key . ': function ' . $fn . ' unavailable');
-                    continue;
-                }
-                // All these sweeps take $db as the first (and only required) arg —
-                // verified against their definitions; extra args have defaults.
-                $fn($db);
-            } catch (\Throwable $e) {
-                error_log('[heartbeat] job ' . $key . ' failed: ' . $e->getMessage());
-            }
-        }
-
-        // Email campaigns — CRON.md: */5. There is no single sweep fn; the dispatch
-        // route selects DUE campaigns and loops campaign_run_batch(). Mirror that
-        // here (bounded, idempotent — each batch is resume-safe and marks progress).
-        try {
-            if (notify_heartbeat_job_due($db, 'campaigns', 300)) {
-                $p = $root . '/lib/campaigns.php';
-                if (!function_exists('campaign_run_batch') && is_file($p)) { require_once $p; }
-                if (function_exists('campaign_run_batch')) {
-                    $now = date('Y-m-d H:i:s');
-                    $due = $db->select('email_campaigns', '*', [
-                        'OR' => [
-                            'AND #scheduled' => ['status' => 'scheduled', 'scheduled_at[<=]' => $now],
-                            'status'         => 'sending',
-                        ],
-                        'ORDER' => ['scheduled_at' => 'ASC', 'id' => 'ASC'],
-                        'LIMIT' => 20,
-                    ]) ?: [];
-                    foreach ($due as $campaign) {
-                        if (trim(strip_tags((string) ($campaign['body_html'] ?? ''))) === '') { continue; }
-                        try { campaign_run_batch($db, $campaign); }
-                        catch (\Throwable $e) { error_log('[heartbeat] campaign ' . (int) ($campaign['id'] ?? 0) . ': ' . $e->getMessage()); }
-                    }
-                }
-            }
-        } catch (\Throwable $e) {
-            error_log('[heartbeat] campaigns block: ' . $e->getMessage());
+        // Page-load self-tick now drives the ONE central registry (cron_registry.php)
+        // via the shared runner — the same path /cron/run uses. Each job still runs
+        // only on its own interval (per-key cron_heartbeat guard inside cron_dispatch),
+        // so the full list doesn't run on every tick. No secret presented here, so
+        // secret-gated jobs are skipped on page loads (they still run via the
+        // authenticated /cron/run or their own endpoint).
+        require_once __DIR__ . '/cron_registry.php';
+        if (function_exists('cron_dispatch')) {
+            cron_dispatch($db, ['secret_ok' => false]);
         }
     }
 }

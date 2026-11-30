@@ -474,6 +474,7 @@ require_once 'app/routes/ai/giaChannelsRoutes.php';
 
 // CRON ROUTES
 require_once 'app/routes/crons/creditsRemindersRoutes.php';
+require_once 'app/routes/crons/cronRunRoutes.php'; // CENTRAL dispatcher: /cron/run drives the whole registry (needs _cron_secret_ok above)
 require_once 'app/routes/crons/currencyRatesRoutes.php';
 require_once 'app/routes/crons/umrahHoldsRoutes.php';
 require_once 'app/routes/crons/payLaterRoutes.php';

@@ -51,6 +51,46 @@ $router->get(admin.'/reports/booking-logs(.*)', function () use ($SECURE, $db) {
     require_once views."includes/footer.php";
 });
 
+// Cron dashboard — every background job, interval, last-run, due status + run-now.
+$router->get(admin.'/reports/cron(.*)', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    admin_require($db, 'reports', 'view');
+
+    $title = 'Cron Jobs - ' . $GLOBALS['app']['home_title'];
+    $description = 'Background job scheduler dashboard';
+
+    require_once views."includes/header.php";
+    require_once views."admin/reports/cron.php";
+    require_once views."includes/footer.php";
+});
+
+// Cron run-now — force a single job immediately (admin-authenticated + CSRF).
+$router->post(admin.'/reports/cron/run', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    admin_require($db, 'reports', 'view');
+    CSRF::guard();
+
+    $jobKey = trim((string) ($_POST['job_key'] ?? ''));
+    require_once 'app/lib/cron_registry.php';
+    $keys = array_column(function_exists('cron_registry') ? cron_registry() : [], 'key');
+
+    if ($jobKey === '' || !in_array($jobKey, $keys, true)) {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Unknown cron job.'];
+    } else {
+        // only_key overrides 'enabled' (admin may fire an opt-in job) and secret
+        // (admin is already authenticated here).
+        $res = cron_dispatch($db, ['only_key' => $jobKey, 'secret_ok' => true]);
+        $r = $res[$jobKey] ?? [];
+        if (!empty($r['ran'])) {
+            $_SESSION['message'] = ['type' => 'success', 'text' => "Ran '$jobKey' (" . (int) ($r['ms'] ?? 0) . " ms)."];
+        } else {
+            $_SESSION['message'] = ['type' => 'error', 'text' => "'$jobKey' did not run: " . (string) ($r['skipped'] ?? $r['error'] ?? 'unknown')];
+        }
+    }
+    header('Location: ' . root . admin . '/reports/cron');
+    exit;
+});
+
 // Notification Logs — the delivery log for email/WhatsApp/SMS sends (logs_notification,
 // written by notify_log()). Surfaces failures such as "recipient is not a WhatsApp
 // user" so silent non-deliveries are visible. Same gate as the other report/log pages.

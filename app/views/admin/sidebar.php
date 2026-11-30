@@ -430,6 +430,7 @@ $adminMenu = array_merge($adminMenu, [
             ['name' => T::search. ' '.T::logs, 'icon' => 'search', 'url' => root.admin.'/reports/search-logs'],
             ['name' => T::webhook.' '.T::logs, 'icon' => 'webhook', 'url' => root.admin.'/reports/webhook-logs'],
             ['name' => 'Notification '.T::logs, 'icon' => 'notifications_active', 'url' => root.admin.'/reports/notification-logs'],
+            ['name' => 'Cron Jobs', 'icon' => 'schedule', 'url' => root.admin.'/reports/cron'],
             ['name' => 'Finance '.T::reports, 'icon' => 'payments', 'url' => root.admin.'/reports/finance'],
             ['name' => 'Agent Commissions', 'icon' => 'diversity_3', 'url' => root.admin.'/reports/agent-commissions'],
             ['name' => T::booking.' '.T::reports, 'icon' => 'assessment', 'url' => root.admin.'/reports/bookings'],
