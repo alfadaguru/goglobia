@@ -615,7 +615,14 @@ function carSearch() {
             const form = new FormData();
             Object.entries(this.searchParams).forEach(([k, v]) => form.append(k, v));
 
-            const res = await fetch(`<?=root?>cars/${supplier}/search`, {
+            // The supplier gateway lives under /modules/* (see modules/.htaccess +
+            // modules/index.php). Every other service's listing fetches
+            // `root + modules/<service>/<token>/search` (stays.php, tours.php). Cars
+            // was missing the `modules/` prefix, so this POSTed to /cars/<token>/search
+            // — a non-existent route that fell through to the SPA/404 handler and
+            // returned an HTML page, which parsed to zero results. Hence cars ALWAYS
+            // showed "0 Cars found" regardless of inventory. Match the working path.
+            const res = await fetch(`<?=root?>modules/cars/${supplier}/search`, {
                 method: 'POST',
                 body: form
             });
