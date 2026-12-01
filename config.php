@@ -168,6 +168,7 @@ require_once 'app/lib/supplier_settlement_ext.php';
 require_once 'app/lib/supplier_payouts_ext.php'; // wallet surface + multi-account banking + payout rules
 require_once 'app/lib/supplier_stores_ext.php';
 require_once 'app/lib/supplier_tax_ext.php';
+require_once 'app/lib/supplier_markup_ext.php'; // per-property own-inventory platform markup (Report 12.1 #1)
 require_once 'app/lib/supplier_treasury_ext.php';
 require_once 'app/lib/supplier_trust_ext.php';
 require_once 'app/lib/supplier_utilities_ext.php';
@@ -645,6 +646,10 @@ try {
     // Self-managed supplier tax: add tax_profiles.stay_id (per-property tax) idempotently.
     if (function_exists('tax_ext_ensure_schema')) {
         tax_ext_ensure_schema($db);
+    }
+    // Per-property own-inventory markup column (Report 12.1 #1).
+    if (function_exists('stays_markup_ext_ensure_schema')) {
+        stays_markup_ext_ensure_schema($db);
     }
     // Brand/legal content self-heal — replaces shipped PHPTRAVELS boilerplate in
     // the CMS legal pages with GoGlobia content (only while still tainted; never

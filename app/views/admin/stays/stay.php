@@ -2115,6 +2115,22 @@ function hotelFormData() {
                                 </div>
                             </div>
 
+                            <!-- OWN-INVENTORY PLATFORM MARKUP (Report 12.1 #1): admin-only per-property
+                                 control over the platform markup charged on THIS property's own rooms.
+                                 Applies identically on the marketplace, the white-label site and the
+                                 front-desk/management platform. Blank = use the platform default; 0 =
+                                 waive (guest pays the listed net; platform earns via commission at
+                                 payout); a number = custom %. -->
+                            <div class="grid grid-cols-1 gap-3">
+                                <div>
+                                    <label class="text-sm block mb-1">Platform markup on own inventory (%)</label>
+                                    <input type="number" name="own_inventory_markup_pct" class="input text-sm" min="0" max="100" step="0.001"
+                                           value="<?= ($hotel['own_inventory_markup_pct'] !== null && $hotel['own_inventory_markup_pct'] !== '') ? htmlspecialchars((string) (0 + $hotel['own_inventory_markup_pct'])) : '' ?>"
+                                           placeholder="Default (platform rate)">
+                                    <p class="text-xs text-gray-500 mt-1">Blank = platform default. <strong>0 = no markup</strong> (guest pays the listed rate; platform still earns commission at payout). A number sets a custom markup for this property's own rooms, everywhere.</p>
+                                </div>
+                            </div>
+
                             <!-- Stars, Rating, & Currency Grouped -->
                             <div class="grid grid-cols-3 gap-3">
                                 <div>

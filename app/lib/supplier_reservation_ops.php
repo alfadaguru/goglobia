@@ -223,10 +223,16 @@ if (!function_exists('resv_create_walkin')) {
         $net = (float) $netRes['net'];
 
         // Markup + tax, mirroring the booking submit path.
+        // OWN-INVENTORY markup: honour the per-property own-inventory markup rule
+        // (NULL = platform default, 0 = waived, N = custom) — Report 12.1 #1. This is a
+        // supplier selling their OWN room, so a property that waives markup charges the
+        // guest exactly its listed net (platform still earns via commission at payout).
         $markup = $net;
-        if (function_exists('MARKUP')) {
-            $moduleRow = $db->get('modules', '*', ['name' => 'hotels', 'type' => 'stays', 'status' => '1'])
-                ?: $db->get('modules', '*', ['type' => 'stays', 'status' => '1']);
+        $moduleRow = $db->get('modules', '*', ['name' => 'hotels', 'type' => 'stays', 'status' => '1'])
+            ?: $db->get('modules', '*', ['type' => 'stays', 'status' => '1']);
+        if (function_exists('stays_own_markup_apply')) {
+            $markup = stays_own_markup_apply($db, (int) $stayId, (float) $net, $moduleRow ?: null, (string) $currency);
+        } elseif (function_exists('MARKUP')) {
             $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
             if (!empty($mk['price']) && (float) $mk['price'] > 0) { $markup = round((float) $mk['price'], 2); }
         }
@@ -992,10 +998,16 @@ if (!function_exists('_resv_reprice_and_rehold')) {
             return ['ok' => false, 'message' => $netRes['message'] ?? 'Could not price the new selection.'];
         }
         $net = (float) $netRes['net'];
+        // OWN-INVENTORY markup: honour the per-property own-inventory markup rule
+        // (NULL = platform default, 0 = waived, N = custom) — Report 12.1 #1. This is a
+        // supplier selling their OWN room, so a property that waives markup charges the
+        // guest exactly its listed net (platform still earns via commission at payout).
         $markup = $net;
-        if (function_exists('MARKUP')) {
-            $moduleRow = $db->get('modules', '*', ['name' => 'hotels', 'type' => 'stays', 'status' => '1'])
-                ?: $db->get('modules', '*', ['type' => 'stays', 'status' => '1']);
+        $moduleRow = $db->get('modules', '*', ['name' => 'hotels', 'type' => 'stays', 'status' => '1'])
+            ?: $db->get('modules', '*', ['type' => 'stays', 'status' => '1']);
+        if (function_exists('stays_own_markup_apply')) {
+            $markup = stays_own_markup_apply($db, (int) $stayId, (float) $net, $moduleRow ?: null, (string) $currency);
+        } elseif (function_exists('MARKUP')) {
             $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
             if (!empty($mk['price']) && (float) $mk['price'] > 0) { $markup = round((float) $mk['price'], 2); }
         }

@@ -544,12 +544,22 @@ $router->post('/api/stays/booking/submit', function () use ($db) {
             require_once dirname(__DIR__, 4) . '/modules/helpers.php';
         }
 
-        // Enforce user/role-based MARKUP on actual base cost
+        // Enforce user/role-based MARKUP on actual base cost. OWN-INVENTORY routes
+        // through the per-property own-inventory markup rule (NULL = platform default,
+        // 0 = waived, N = custom) for parity with the marketplace + white-label surfaces
+        // (Report 12.1 #1); third-party integration stays keep the platform MARKUP().
         if ($actualPrice > 0 && function_exists('MARKUP')) {
+            $__apiSupplier = $bookingData['supplier'] ?? 'hotels';
+            $__apiHotelId  = (int) ($input['hotel_id'] ?? ($bookingData['hotel_id'] ?? 0));
             $staysModule = $db->get('modules', '*', ['name' => 'hotels', 'type' => 'stays', 'status' => '1']);
-            $markedInfo = MARKUP($actualPrice, $staysModule ?: null, $db, $currency, $currency);
-            if (!empty($markedInfo['price']) && $markedInfo['price'] > 0) {
-                $markupPrice = round((float)$markedInfo['price'], 2);
+            if (function_exists('stays_is_own_inventory_supplier') && stays_is_own_inventory_supplier($__apiSupplier)
+                && function_exists('stays_own_markup_apply') && $__apiHotelId > 0) {
+                $markupPrice = stays_own_markup_apply($db, $__apiHotelId, (float)$actualPrice, $staysModule ?: null, (string)$currency);
+            } else {
+                $markedInfo = MARKUP($actualPrice, $staysModule ?: null, $db, $currency, $currency);
+                if (!empty($markedInfo['price']) && $markedInfo['price'] > 0) {
+                    $markupPrice = round((float)$markedInfo['price'], 2);
+                }
             }
         }
 

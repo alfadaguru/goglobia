@@ -237,6 +237,13 @@ $router->post(admin.'/stays/add', function () use ($SECURE,$db) {
         'rating' => $rating > 0 ? $rating : null,
         'currency' => $currency,
         'discount' => $discount > 0 ? $discount : null,
+        // OWN-INVENTORY PLATFORM MARKUP (Report 12.1 #1), admin-controlled per property.
+        // '' (blank) → NULL = use the platform default (modules.markup_b2c/_b2b).
+        // '0'        → waived (guest charged the supplier's listed net; platform earns via
+        //              commission at payout). N>0 → custom own-inventory markup %.
+        'own_inventory_markup_pct' => (isset($_POST['own_inventory_markup_pct']) && trim((string) $_POST['own_inventory_markup_pct']) !== '')
+            ? max(0.0, min(100.0, (float) $_POST['own_inventory_markup_pct']))
+            : null,
         'stay_type' => $stay_type > 0 ? $stay_type : null,
         'email' => !empty($email) ? $email : null,
         'phone' => !empty($phone) ? $phone : null,
@@ -677,6 +684,13 @@ $router->post(admin.'/stays/edit/(.*)', function ($id) use ($SECURE,$db) {
         'rating' => $rating > 0 ? $rating : null,
         'currency' => $currency,
         'discount' => $discount > 0 ? $discount : null,
+        // OWN-INVENTORY PLATFORM MARKUP (Report 12.1 #1), admin-controlled per property.
+        // '' (blank) → NULL = use the platform default (modules.markup_b2c/_b2b).
+        // '0'        → waived (guest charged the supplier's listed net; platform earns via
+        //              commission at payout). N>0 → custom own-inventory markup %.
+        'own_inventory_markup_pct' => (isset($_POST['own_inventory_markup_pct']) && trim((string) $_POST['own_inventory_markup_pct']) !== '')
+            ? max(0.0, min(100.0, (float) $_POST['own_inventory_markup_pct']))
+            : null,
         'stay_type' => $stay_type > 0 ? $stay_type : null,
         'email' => !empty($email) ? $email : null,
         'phone' => !empty($phone) ? $phone : null,

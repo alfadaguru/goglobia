@@ -624,9 +624,20 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
                 $staysSupplier = $bookingData['supplier'] ?? 'hotels';
                 $staysModuleRow = $db->get('modules', '*', ['name' => $staysSupplier, 'type' => 'stays', 'status' => '1'])
                     ?: $db->get('modules', '*', ['type' => 'stays', 'status' => '1']);
-                $mk = MARKUP((float)$actualPrice, $staysModuleRow ?: null, $db, $currency, $currency);
-                if (!empty($mk['price']) && (float)$mk['price'] > 0) {
-                    $markupPrice = round((float)$mk['price'], 2);
+                // OWN-INVENTORY: route through the per-property own-inventory markup rule
+                // (NULL = platform default, 0 = waived, N = custom) so marketplace +
+                // white-label price the supplier's OWN room identically (Report 12.1 #1).
+                // THIRD-PARTY integration stays keep the platform MARKUP() unchanged (its
+                // b2b/tier/custom-user logic is the legitimate resale margin).
+                $__mkHotelId = (int) ($bookingData['hotel_id'] ?? ($input['hotel_id'] ?? 0));
+                if (function_exists('stays_is_own_inventory_supplier') && stays_is_own_inventory_supplier($staysSupplier)
+                    && function_exists('stays_own_markup_apply') && $__mkHotelId > 0) {
+                    $markupPrice = stays_own_markup_apply($db, $__mkHotelId, (float)$actualPrice, $staysModuleRow ?: null, (string)$currency);
+                } else {
+                    $mk = MARKUP((float)$actualPrice, $staysModuleRow ?: null, $db, $currency, $currency);
+                    if (!empty($mk['price']) && (float)$mk['price'] > 0) {
+                        $markupPrice = round((float)$mk['price'], 2);
+                    }
                 }
             }
         }
