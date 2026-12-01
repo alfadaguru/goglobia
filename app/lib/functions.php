@@ -9766,8 +9766,21 @@ if (!function_exists('agent_api_charge_wallet')) {
      *
      * NOTE: only intended to be called on an agent-API-authenticated request.
      */
-    function agent_api_charge_wallet($db, string $userId, string $service, float $bookingAmount, string $invoiceId, string $currency = ''): array
+    function agent_api_charge_wallet($db, string $userId, string $service, float $bookingAmount, string $invoiceId, string $currency = '', string $chargeKeySuffix = ''): array
     {
+        // $chargeKeySuffix (default '' → unchanged for all existing callers) makes a
+        // SECOND charge on the SAME invoice possible without colliding with the first.
+        // This function was built one-charge-per-invoice, so its idempotency anchors
+        // are all keyed on invoice+service — which correctly blocks a retry from
+        // double-charging, but also blocked a legitimate SECOND charge: the balance
+        // owed after a fare-INCREASE change. The agent /pay route passes a per-change
+        // suffix (e.g. the adjustment ref) so that top-up charge gets its own
+        // idempotency keys AND its own `credits` backward-compat description. Empty
+        // suffix = the original behaviour, so umrah/API-cert callers are untouched.
+        $suffix = trim($chargeKeySuffix);
+        $keyTail = '-' . $invoiceId . '-' . $service . ($suffix !== '' ? '-' . $suffix : '');
+        $descTail = $invoiceId . ' (' . $service . ($suffix !== '' ? '; ' . $suffix : '') . ')';
+
         $fee   = agent_api_service_fee($db, $userId, $service, $bookingAmount);
         $total = round($bookingAmount + $fee, 2);
         $now = date('Y-m-d H:i:s');
@@ -9781,8 +9794,8 @@ if (!function_exists('agent_api_charge_wallet')) {
             try { $currency = strtoupper(trim((string) ($db->get('currencies', 'name', ['default' => 1]) ?: ''))); } catch (\Throwable $e) { /* ignore */ }
         }
         if ($currency === '') { $currency = 'NGN'; }
-        $bookingDesc = 'API booking ' . $invoiceId . ' (' . $service . ')';
-        $feeDesc     = 'API service fee ' . $invoiceId . ' (' . $service . ')';
+        $bookingDesc = 'API booking ' . $descTail;
+        $feeDesc     = 'API service fee ' . $descTail;
 
         // SPINE-ROUTED (audit money-integrity): route the agent booking charge
         // through wallet_spend() so it is a real money_transactions debit with a
@@ -9847,7 +9860,7 @@ if (!function_exists('agent_api_charge_wallet')) {
         $spendBooking = wallet_spend($db, $userId, round($bookingAmount, 2), $currency, [
             'reason' => 'booking', 'invoice_id' => $invoiceId, 'method' => 'wallet',
             'allow_credit_line' => true, 'ref_type' => 'invoice', 'ref_id' => $invoiceId,
-            'idempotency_key' => 'AGT-BOOK-' . $invoiceId . '-' . $service,
+            'idempotency_key' => 'AGT-BOOK' . $keyTail,
             'note' => $bookingDesc,
         ]);
         if (empty($spendBooking['ok'])) {
@@ -9859,7 +9872,7 @@ if (!function_exists('agent_api_charge_wallet')) {
             $spendFee = wallet_spend($db, $userId, round($fee, 2), $currency, [
                 'reason' => 'fee', 'invoice_id' => $invoiceId, 'method' => 'wallet',
                 'allow_credit_line' => true, 'ref_type' => 'invoice', 'ref_id' => $invoiceId,
-                'idempotency_key' => 'AGT-FEE-' . $invoiceId . '-' . $service,
+                'idempotency_key' => 'AGT-FEE' . $keyTail,
                 'note' => $feeDesc,
             ]);
             if (empty($spendFee['ok'])) {
@@ -9867,7 +9880,7 @@ if (!function_exists('agent_api_charge_wallet')) {
                 // booking debit so we never leave a partial charge (idempotent).
                 wallet_refund($db, $userId, round($bookingAmount, 2), $currency, [
                     'reason' => 'reversal', 'invoice_id' => $invoiceId, 'ref_type' => 'invoice', 'ref_id' => $invoiceId,
-                    'idempotency_key' => 'AGT-BOOK-REV-' . $invoiceId . '-' . $service,
+                    'idempotency_key' => 'AGT-BOOK-REV' . $keyTail,
                     'note' => 'Reverse booking debit (fee charge failed) ' . $invoiceId,
                 ]);
                 return ['ok' => false, 'message' => $spendFee['message'] ?? 'Insufficient wallet balance for service fee.', 'balance' => $balanceBefore, 'fee' => $fee, 'required' => $total];

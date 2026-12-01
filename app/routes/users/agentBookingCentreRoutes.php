@@ -384,14 +384,46 @@ $router->post('/agent/booking/([A-Za-z0-9]+)/pay', function ($invoiceId) use ($S
         header('Location: ' . $back); exit;
     }
 
-    // ⚠️ KNOWN BUG (NOT fixed here — needs its own workstream): for a booking that a
-    // fare-INCREASE change flipped to 'partially_paid', this charges the FULL bumped
-    // price_markup again, re-charging the already-paid amount (verified overcharge).
-    // A correct fix must charge only the outstanding change payment_due AND rework
-    // agent_api_charge_wallet's per-invoice idempotency key (AGT-BOOK-{invoice}-
-    // {service}) to be per-payment-leg, since that helper is shared by umrah + the
-    // API cert flow. Tracked in docs/AGENT-CHANGE-MONEYPATH-2026-12-01.md.
+    // AMOUNT TO CHARGE.
+    // Normal UNPAID booking → the full price. But a booking a fare-INCREASE change
+    // flipped to 'partially_paid' has ALREADY been paid once (price_markup was
+    // bumped, the extra recorded as a 'charge' adjustment with payment_due in
+    // booking_data.meta.adjustments). Charging the full bumped price_markup here
+    // re-charges the already-paid amount (verified overcharge: 15,000 booking +3,500
+    // change then paid charged 13,500 instead of 3,500). So when partially_paid,
+    // charge ONLY the sum of still-outstanding change charges, give that top-up its
+    // OWN idempotency suffix (so it doesn't collide with the original payment's
+    // AGT-BOOK key), and stamp those adjustments 'settled' on success so a repeat
+    // pay is a no-op. Unpaid bookings take the unchanged full-price path.
+    $__isPartial  = strtolower((string) ($booking['payment_status'] ?? '')) === 'partially_paid';
+    $__chargeSuffix = '';
+    $__settleRefs = [];
     $agentCost = round((float) ($booking['price_markup'] ?? $booking['price_original'] ?? 0), 2);
+    if ($__isPartial) {
+        $__bd   = json_decode((string) ($booking['booking_data'] ?? '{}'), true);
+        $__adjs = (is_array($__bd) && isset($__bd['meta']['adjustments']) && is_array($__bd['meta']['adjustments']))
+            ? $__bd['meta']['adjustments'] : [];
+        $__due = 0.0;
+        foreach ($__adjs as $__a) {
+            if (($__a['direction'] ?? '') === 'charge' && empty($__a['settled'])) {
+                $__due += (float) ($__a['payment_due'] ?? $__a['amount'] ?? 0);
+                if (!empty($__a['ref'])) { $__settleRefs[] = (string) $__a['ref']; }
+            }
+        }
+        $__due = round($__due, 2);
+        // Only override to the outstanding amount when we actually found unsettled
+        // change charges. A partially_paid booking with no outstanding adjustment is
+        // unexpected — fall back to the full price rather than charge 0 and falsely
+        // mark it paid. The suffix keys this top-up off the specific change ref(s).
+        if ($__due > 0.0 && !empty($__settleRefs)) {
+            $agentCost = $__due;
+            // Stable per-top-up suffix: the joined refs (hashed if long) so a retry
+            // of the SAME outstanding set reuses the SAME idempotency key (no dup),
+            // while a later, different change gets a different key.
+            $__joined = implode('_', $__settleRefs);
+            $__chargeSuffix = strlen($__joined) <= 40 ? $__joined : 'chg' . substr(sha1($__joined), 0, 16);
+        }
+    }
     $currency = (string) ($booking['currency_markup'] ?? (function_exists('wallet_default_currency') ? wallet_default_currency($db) : 'NGN'));
 
     // AG-G4b: resolve the agency's CRM client by the traveller EMAIL (the booking
@@ -427,14 +459,46 @@ $router->post('/agent/booking/([A-Za-z0-9]+)/pay', function ($invoiceId) use ($S
         catch (\Throwable $e) { error_log('agent self-markup: ' . $e->getMessage()); }
     }
 
-    // Charge the wallet (idempotent per invoice+service; draws on credit line).
+    // Charge the wallet (idempotent per invoice+service[+change suffix]; credit line).
     if (!function_exists('agent_api_charge_wallet')) { require_once 'app/lib/functions.php'; }
-    $charge = agent_api_charge_wallet($db, $owner, $service ?: 'booking', $agentCost, (string)$invoiceId, $currency);
+    $charge = agent_api_charge_wallet($db, $owner, $service ?: 'booking', $agentCost, (string)$invoiceId, $currency, $__chargeSuffix);
     if (empty($charge['ok'])) {
         $_SESSION['message'] = ['type'=>'error','text'=>
             ($charge['message'] ?? 'Insufficient wallet balance.')
             . (isset($charge['required'],$charge['balance']) ? ' (need '.$currency.' '.number_format((float)$charge['required'],2).', balance '.$currency.' '.number_format((float)$charge['balance'],2).')' : '')];
         header('Location: ' . $back); exit;
+    }
+
+    // CHANGE-BALANCE TOP-UP PATH: this was a partially_paid booking whose outstanding
+    // change charge we just collected. The booking was already ISSUED on its first
+    // payment — do NOT re-fire the supplier issue (that would double-issue). Just
+    // flip it back to 'paid', stamp the settled adjustments so a repeat pay is a
+    // no-op, and return.
+    if ($__isPartial && !empty($__settleRefs)) {
+        try {
+            $__bd2   = json_decode((string) ($booking['booking_data'] ?? '{}'), true);
+            if (!is_array($__bd2)) { $__bd2 = []; }
+            if (isset($__bd2['meta']['adjustments']) && is_array($__bd2['meta']['adjustments'])) {
+                foreach ($__bd2['meta']['adjustments'] as &$__adj) {
+                    if (!empty($__adj['ref']) && in_array((string) $__adj['ref'], $__settleRefs, true)) {
+                        $__adj['settled'] = true;
+                        $__adj['settled_at'] = date('Y-m-d H:i:s');
+                    }
+                }
+                unset($__adj);
+            }
+            $db->update('bookings', [
+                'payment_status'  => 'paid',
+                'paid_at'         => date('Y-m-d H:i:s'),
+                'booking_data'    => json_encode($__bd2, JSON_UNESCAPED_SLASHES),
+            ], ['invoice_id' => $invoiceId]);
+        } catch (\Throwable $e) { error_log('agent settle change-topup mark-paid: ' . $e->getMessage()); }
+        if (function_exists('agent_audit_log')) {
+            agent_audit_log($db, $owner, $actor, 'booking.change_balance_paid',
+                (string)$invoiceId . ' +' . number_format($agentCost, 2) . ' ' . $currency);
+        }
+        $_SESSION['message'] = ['type'=>'success','text'=>'Change balance paid from wallet.'];
+        header('Location: ' . root . 'agent/bookings'); exit;
     }
 
     // Mark paid-from-wallet. Keep the supplier issue loopback for LIVE bookings

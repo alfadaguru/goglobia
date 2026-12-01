@@ -86,6 +86,34 @@ $router->get('/supplier/dashboard', function () use ($SECURE, $db) {
         ? supplier_earning_summary($db, $user_id)
         : [];
 
+    // STAFF PROPERTY CONTEXT (Report 12.1 #3): a staff member lands here with no
+    // property selected, so the sidebar shows only the ORG menu — the per-property PMS
+    // menu (Front desk, Room rack, SHIFT & WAKE-UPS, Housekeeping…) never appears, and
+    // a front-desk/shift staffer can't reach the one screen they clock in/out on. When
+    // the staffer can view exactly ONE property, auto-enter it (set supplierActiveStay)
+    // so the sidebar renders that property's PMS. Each sidebar item is still individually
+    // permission-gated, so this only decides WHICH menu shows — never grants access.
+    if ($viewingAsStaff && empty($GLOBALS['supplierActiveStay'])) {
+        try {
+            $__ownerStayIds = array_map(
+                static fn($r) => (int) $r['id'],
+                $db->select('stays', ['id'], ['user_id' => $user_id]) ?: []
+            );
+            $__staffStays = [];
+            foreach ($__ownerStayIds as $__sid) {
+                // 'reservations:view' is the front-desk/shift gate; honours selected-scope.
+                if (supplier_can($db, 'reservations', 'view', $__sid)) { $__staffStays[] = $__sid; }
+            }
+            // Exactly one accessible property → drop the staffer straight into it.
+            if (count($__staffStays) === 1) {
+                $GLOBALS['supplierActiveStay'] = $__staffStays[0];
+            }
+        } catch (\Throwable $e) {
+            // Non-fatal: fall back to the org dashboard view if scope can't be resolved.
+            error_log('supplier dashboard staff-stay context: ' . $e->getMessage());
+        }
+    }
+
     $title = 'Supplier Dashboard';
     $description = 'Your supplier account overview';
     $header = true;
