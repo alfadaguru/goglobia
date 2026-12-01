@@ -1,0 +1,22 @@
+# Sensitive applicant PII (passport copies, national-ID front/back, visa photos)
+# and issued e-visa documents live directly under this directory. They are NEVER
+# served by direct URL — only through access-guarded routes:
+#   * pre-booking previews  -> GET /api/visa/applicant-file/{filename}
+#                              (session-grant scoped; app/routes/visa/uploadRoutes.php)
+#   * saved-booking docs     -> GET /api/visa/booking/applicant-document/{invoice}/{idx}/{field}
+#                              (enforceInvoiceAccess; app/routes/visa/uploadRoutes.php)
+#   * issued e-visa delivery -> GET /api/visa/booking/visa-document/{invoice}
+#                              (enforceInvoiceAccess; app/routes/visa/invoiceRoutes.php)
+# Deny all direct web reads here so a leaked/guessed path cannot expose a document.
+# EXCEPTION: the gallery/ subtree holds PUBLIC marketing images and re-allows reads
+# via its own uploads/visa/gallery/.htaccess.
+#
+# (The parent uploads/.htaccess already disables script execution; this adds a
+#  full read-deny on top, scoped to this subtree.)
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+</IfModule>

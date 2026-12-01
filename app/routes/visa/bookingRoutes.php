@@ -689,6 +689,10 @@ $router->post('/visa/photo/generate', function () use ($SECURE, $db) {
         }
         @chmod($dir . $fname, 0644);
 
+        // PRIVACY: uploads/visa/ is read-denied by Apache — grant this session so
+        // the form can preview the generated photo back through the guarded route.
+        if (function_exists('visa_doc_grant')) { visa_doc_grant('uploads/visa/' . $fname); }
+
         echo json_encode(['status' => true, 'message' => (string) $result['message'], 'file_path' => 'uploads/visa/' . $fname]);
     } catch (\Throwable $e) {
         error_log('[ai] visa photo generate error: ' . $e->getMessage());

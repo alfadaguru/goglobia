@@ -1,0 +1,15 @@
+# Sensitive PII (saved traveller documents: passports, IDs, photos).
+# These are NEVER served by direct URL — only through the access-guarded
+# route GET /vault/document/{id} (app/routes/users/travellersRoutes.php),
+# which checks ownership before streaming the file. Deny all direct web reads
+# so a leaked/guessed path cannot expose a document.
+#
+# (The parent uploads/.htaccess already disables script execution; this adds a
+#  full read-deny on top, scoped to this subtree only.)
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+</IfModule>

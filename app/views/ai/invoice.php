@@ -139,6 +139,7 @@ $getAiVisaDocumentItems = static function ($traveler) {
         $documents[] = [
             'title' => $documentField['title'],
             'path' => $documentPath,
+            'key' => $documentField['key'],
             'extension' => strtolower(pathinfo($documentPath, PATHINFO_EXTENSION)),
         ];
     }
@@ -619,7 +620,7 @@ $guestNationality = trim((string)($booking['nationality'] ?? ($booking['country'
                     </div>
                     <div class="card-body">
                         <div class="space-y-3">
-                            <?php foreach ($visaApplicants as $traveler): ?>
+                            <?php foreach ($visaApplicants as $__travelerIdx => $traveler): ?>
                                 <?php $documents = $getAiVisaDocumentItems($traveler); ?>
                                 <div class="p-3 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
                                     <div class="flex items-center gap-3">
@@ -647,7 +648,13 @@ $guestNationality = trim((string)($booking['nationality'] ?? ($booking['country'
                                             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                                                 <?php foreach ($documents as $document): ?>
                                                     <?php
-                                                        $documentUrl = root . $document['path'];
+                                                        // PRIVACY: uploads/visa/ is read-denied at the web server; serve the
+                                                        // doc through the access-guarded route (enforceInvoiceAccess) instead
+                                                        // of a direct /uploads/ URL.
+                                                        $documentUrl = root . 'api/visa/booking/applicant-document/'
+                                                            . rawurlencode((string) $invoiceId) . '/'
+                                                            . (int) $__travelerIdx . '/'
+                                                            . rawurlencode((string) ($document['key'] ?? ''));
                                                         $isImage = in_array($document['extension'], ['jpg', 'jpeg', 'png', 'webp', 'svg'], true);
                                                         $isPdf = $document['extension'] === 'pdf';
                                                     ?>

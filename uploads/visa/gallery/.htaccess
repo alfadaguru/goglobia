@@ -1,0 +1,11 @@
+# PUBLIC marketing images for visa listings (admin-managed, not PII).
+# Re-allow direct reads here — the parent uploads/visa/.htaccess denies all reads,
+# but these are shown by direct URL on public visa pages.
+# Script execution is still blocked by the top-level uploads/.htaccess.
+<IfModule mod_authz_core.c>
+    Require all granted
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Allow from all
+</IfModule>

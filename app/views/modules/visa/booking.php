@@ -517,7 +517,7 @@ if ($isUserLoggedIn) {
                                              x-transition:enter-start="opacity-0 transform scale-95"
                                              x-transition:enter-end="opacity-100 transform scale-100"
                                              class="mt-3 h-48 border border-gray-200 rounded-lg overflow-hidden bg-gray-50">
-                                            <img :src="traveler.national_id_front_copy ? '<?= root ?>' + traveler.national_id_front_copy : ''"
+                                            <img :src="traveler.national_id_front_copy ? visaFileUrl(traveler.national_id_front_copy) : ''"
                                                  alt="National ID Front Preview"
                                                  class="w-full h-full object-contain">
                                         </div>
@@ -565,7 +565,7 @@ if ($isUserLoggedIn) {
                                              x-transition:enter-start="opacity-0 transform scale-95"
                                              x-transition:enter-end="opacity-100 transform scale-100"
                                              class="mt-3 h-48 border border-gray-200 rounded-lg overflow-hidden bg-gray-50">
-                                            <img :src="traveler.national_id_back_copy ? '<?= root ?>' + traveler.national_id_back_copy : ''"
+                                            <img :src="traveler.national_id_back_copy ? visaFileUrl(traveler.national_id_back_copy) : ''"
                                                  alt="National ID Back Preview"
                                                  class="w-full h-full object-contain">
                                         </div>
@@ -653,7 +653,7 @@ if ($isUserLoggedIn) {
                                              x-transition:enter-start="opacity-0 transform scale-95"
                                              x-transition:enter-end="opacity-100 transform scale-100"
                                              class="mt-3 h-48 border border-gray-200 rounded-lg overflow-hidden bg-gray-50">
-                                            <img :src="traveler.passport_copy ? '<?= root ?>' + traveler.passport_copy : ''"
+                                            <img :src="traveler.passport_copy ? visaFileUrl(traveler.passport_copy) : ''"
                                                  alt="Passport Preview"
                                                  class="w-full h-full object-contain">
                                         </div>
@@ -702,7 +702,7 @@ if ($isUserLoggedIn) {
                                         <!-- stored photo preview -->
                                         <div x-show="traveler.visa_photo" class="mt-3 flex items-start gap-4">
                                             <div class="w-28 h-36 border border-gray-200 rounded-md overflow-hidden bg-gray-50 shrink-0">
-                                                <img :src="traveler.visa_photo ? '<?= root ?>' + traveler.visa_photo : ''" alt="Passport photo" class="w-full h-full object-cover">
+                                                <img :src="traveler.visa_photo ? visaFileUrl(traveler.visa_photo) : ''" alt="Passport photo" class="w-full h-full object-cover">
                                             </div>
                                             <?php if ($visaPhotoBgEnabled): ?>
                                             <button type="button" class="btn light text-[11px] mt-1 inline-flex items-center gap-1 self-start"
@@ -1082,6 +1082,23 @@ function visaBookingForm() {
             return this.scanStates[index];
         },
 
+        // PRIVACY: uploads/visa/ is read-denied at the web server, so a stored
+        // applicant file (passport/ID/photo just uploaded this session) can no
+        // longer be shown via a direct /uploads/ URL. Map it to the guarded
+        // session-scoped serve route instead. Other paths (gallery images,
+        // absolute URLs, blobs) pass through unchanged.
+        visaFileUrl(path) {
+            const p = (path || '').toString().replace(/\\/g, '/').replace(/^\/+/, '');
+            if (p.indexOf('uploads/visa/') === 0 && p.indexOf('uploads/visa/gallery/') !== 0) {
+                const name = p.substring('uploads/visa/'.length);
+                // Only the bare filename (no further subdir) belongs to applicant uploads.
+                if (name.indexOf('/') === -1) {
+                    return '<?= root ?>api/visa/applicant-file/' + encodeURIComponent(name);
+                }
+            }
+            return '<?= root ?>' + p;
+        },
+
         // Document vault (logged-in): reusable saved documents
         vaultDocs: <?= json_encode($visaVaultDocs, JSON_UNESCAPED_UNICODE) ?: '[]' ?>,
         vaultLoggedIn: <?= $isUserLoggedIn ? 'true' : 'false' ?>,
@@ -1144,7 +1161,7 @@ function visaBookingForm() {
             try {
                 const hash = await this.ensureBookingHash();
                 if (!hash) { st.status = 'error'; st.error = 'Could not start the session.'; return; }
-                const resp = await fetch('<?= root ?>' + this.travelers[index].visa_photo);
+                const resp = await fetch(this.visaFileUrl(this.travelers[index].visa_photo));
                 const srcFile = new File([await resp.blob()], 'passport_photo.jpg', { type: 'image/jpeg' });
                 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
                 const fd = new FormData();
@@ -1303,7 +1320,7 @@ function visaBookingForm() {
                 // re-fetch the stored cropped image if no file handed in (retry case)
                 let sendFile = file;
                 if (!sendFile && this.travelers[index].visa_photo) {
-                    const resp = await fetch('<?= root ?>' + this.travelers[index].visa_photo);
+                    const resp = await fetch(this.visaFileUrl(this.travelers[index].visa_photo));
                     sendFile = new File([await resp.blob()], 'passport_photo.jpg', { type: 'image/jpeg' });
                 }
                 if (!sendFile) { st.status = 'error'; st.error = 'No photo to check.'; return; }

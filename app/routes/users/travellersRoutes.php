@@ -214,6 +214,9 @@ $router->post('/travellers/documents/attach', function () use ($SECURE, $db) {
     $dest = $destMap[strtolower((string) ($input['module'] ?? 'visa'))] ?? 'uploads/visa/';
     $path = function_exists('vault_doc_copy_to') ? vault_doc_copy_to($db, $uid, $id, $dest) : '';
     if ($path === '') { http_response_code(400); echo json_encode(['ok' => false, 'message' => 'Could not attach document']); exit; }
+    // PRIVACY: uploads/visa/ is read-denied by Apache — grant this session so the
+    // form can preview the attached (copied-in) vault doc via the guarded route.
+    if (function_exists('visa_doc_grant')) { visa_doc_grant($path); }
     echo json_encode(['ok' => true, 'file_path' => $path]);
     exit;
 });
