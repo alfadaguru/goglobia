@@ -469,7 +469,16 @@ if (($_POST['action'] ?? '') === 'install') {
                 upd_json(['success' => false, 'message' => 'Updates are restricted. Provide an authorised IP or the update secret.']);
             }
         } else {
-            error_log('SECURITY (F-07): /updates install invoked with NO UPDATES_SECRET or UPDATES_ALLOWED_IPS configured — set one in .env to restrict who can trigger updates. clientIp=' . $clientIp);
+            // SECURITY (F-07, hardened 2026-12-01): FAIL CLOSED. This installer is
+            // public-by-design (bootstrap-independent, no admin session), so with
+            // NO guard configured an anonymous visitor could force-advance official
+            // commits, delete 'removed' files, and run migrations. Rather than
+            // proceed (the old back-compat behaviour), block the install until the
+            // operator configures at least one guard in .env. Listing/status GETs
+            // are unaffected — only the install action reaches here.
+            error_log('SECURITY (F-07): /updates install BLOCKED — neither UPDATES_SECRET nor UPDATES_ALLOWED_IPS is set in .env. clientIp=' . $clientIp);
+            http_response_code(403);
+            upd_json(['success' => false, 'message' => 'Updates are locked. Set UPDATES_SECRET (or UPDATES_ALLOWED_IPS) in your .env to enable the updater.']);
         }
 
         // 2) Rate limit: max 5 install requests per 60s per IP, and 15 global.
