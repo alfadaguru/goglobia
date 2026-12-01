@@ -244,7 +244,7 @@ $router->post('/supplier-signup', function () use ($SECURE, $db) {
         $newId  = $db->id();
 
         if (!$result || !$newId) {
-            error_log('Supplier signup failed - insert returned false for: ' . $email);
+            error_log('Supplier signup failed - insert returned false for: ' . maskEmail($email));
             $_SESSION['supplier_signup_error'] = 'registration_failed';
             header('Location: ' . $redirectUrl);
             exit;
@@ -363,7 +363,7 @@ $router->post('/supplier-signup', function () use ($SECURE, $db) {
         header('Location: ' . root . 'login');
         exit;
     } catch (\Throwable $e) {
-        error_log('Supplier signup exception: ' . $e->getMessage() . ' | Email: ' . $email);
+        error_log('Supplier signup exception: ' . $e->getMessage() . ' | Email: ' . maskEmail($email));
         $_SESSION['supplier_signup_error'] = 'registration_failed';
         header('Location: ' . $redirectUrl);
         exit;

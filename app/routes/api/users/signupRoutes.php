@@ -249,7 +249,7 @@ $router->post('/api/signup', function () use ($db) {
             }
 
         } else {
-            error_log('Signup failed - DB insert false: ' . $email);
+            error_log('Signup failed - DB insert false: ' . maskEmail($email));
 
             echo json_encode([
                 'status' => 'error',
@@ -259,7 +259,7 @@ $router->post('/api/signup', function () use ($db) {
 
     } catch (Exception $e) {
 
-        error_log('Signup exception: ' . $e->getMessage() . ' | Email: ' . $email);
+        error_log('Signup exception: ' . $e->getMessage() . ' | Email: ' . maskEmail($email));
 
         echo json_encode([
             'status' => 'error',

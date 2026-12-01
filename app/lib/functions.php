@@ -499,6 +499,40 @@ if (!function_exists('supplier_url_token')) {
     }
 }
 
+if (!function_exists('maskEmail')) {
+    /**
+     * Redact an email address for logging: keep just enough to correlate a
+     * support report without writing the full PII into error_log (which is
+     * often world-readable on shared hosting and retained indefinitely).
+     *   john.doe@example.com -> j***e@e***e.com
+     *   a@b.co               -> *@b.co
+     * Non-email / empty input is returned as a short '[redacted]' token so a
+     * malformed value can never leak in full either.
+     */
+    function maskEmail($email): string
+    {
+        $email = trim((string) $email);
+        if ($email === '' || strpos($email, '@') === false) {
+            return '[redacted]';
+        }
+        [$local, $domain] = explode('@', $email, 2);
+        $maskPart = function (string $s): string {
+            $len = strlen($s);
+            if ($len <= 1) return '*';
+            if ($len === 2) return $s[0] . '*';
+            return $s[0] . str_repeat('*', min(3, $len - 2)) . $s[$len - 1];
+        };
+        // Keep the TLD/last domain label readable (helps triage) but mask the rest.
+        $dot = strrpos($domain, '.');
+        if ($dot === false) {
+            $maskedDomain = $maskPart($domain);
+        } else {
+            $maskedDomain = $maskPart(substr($domain, 0, $dot)) . substr($domain, $dot);
+        }
+        return $maskPart($local) . '@' . $maskedDomain;
+    }
+}
+
 if (!function_exists('mask_supplier_identity_in_offers')) {
     /**
      * Hide the real supplier identity from a decoded search-results array before it
@@ -4556,7 +4590,7 @@ function SENDEMAIL($toEmail, $toName, $subject, $htmlBody, $pdfPath = null, arra
                 // the customer received a document-less confirmation with no trace.
                 // Log it loudly so the provider gap (sendgrid/mailchimp/amazon_ses)
                 // is visible; the email still goes out (better than nothing).
-                error_log("SENDEMAIL WARNING: provider '$emailProvider' has no sendWithAttachment() — PDF '$pdfPath' DROPPED from email to '$toEmail' (Subject: '$subject'). Switch to smtp/resend/mailgun/postmark, or add attachment support to this provider.");
+                error_log("SENDEMAIL WARNING: provider '$emailProvider' has no sendWithAttachment() — PDF '$pdfPath' DROPPED from email to '" . maskEmail($toEmail) . "' (Subject: '$subject'). Switch to smtp/resend/mailgun/postmark, or add attachment support to this provider.");
 
                 $sent = $mailer->send(
                     $toEmail,
@@ -4590,7 +4624,7 @@ function SENDEMAIL($toEmail, $toName, $subject, $htmlBody, $pdfPath = null, arra
             return true;
         } else {
             // FAILURE - Log failure message
-            error_log("SENDEMAIL ERROR: Failed to send email to '$toEmail' | Subject: '$subject'");
+            error_log("SENDEMAIL ERROR: Failed to send email to '" . maskEmail($toEmail) . "' | Subject: '$subject'");
             return false;
         }
 

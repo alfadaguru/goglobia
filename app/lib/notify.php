@@ -649,7 +649,7 @@ class NOTIFY {
                     if ($sent) {
                         $result['customer_sent'] = true;
                     } else {
-                        error_log("NOTIFY_ERROR: Failed to send email to Customer: $customerEmail (Subject: $subject)");
+                        error_log("NOTIFY_ERROR: Failed to send email to Customer: " . (function_exists('maskEmail') ? maskEmail($customerEmail) : '[redacted]') . " (Subject: $subject)");
                     }
                     // Record the attempt so delivery is visible (Fix 1 send-log).
                     if (function_exists('notify_log')) {
@@ -720,7 +720,7 @@ class NOTIFY {
                     if ($sent) {
                         $result['admins_sent'] = 1;
                     } else {
-                        error_log("NOTIFY_ERROR: Failed to send email to configured Booking Notification Email: $bookingNotificationEmail");
+                        error_log("NOTIFY_ERROR: Failed to send email to configured Booking Notification Email: " . (function_exists('maskEmail') ? maskEmail($bookingNotificationEmail) : '[redacted]'));
                     }
                 } else {
                     $admins = $db->select('users', ['email', 'first_name', 'last_name', 'role', 'status'], [

@@ -342,13 +342,13 @@ $router->post('/signup', function () use ($SECURE, $db) {
             header('Location: ' . root . 'login');
             exit;
         } else {
-            error_log('Signup failed - Database insert returned false for email: ' . $email);
+            error_log('Signup failed - Database insert returned false for email: ' . maskEmail($email));
             $_SESSION['signup_error'] = 'registration_failed';
             header('Location: ' . $redirectUrl);
             exit;
         }
     } catch (Exception $e) {
-        error_log('Signup exception: ' . $e->getMessage() . ' | Email: ' . $email);
+        error_log('Signup exception: ' . $e->getMessage() . ' | Email: ' . maskEmail($email));
         $_SESSION['signup_error'] = 'registration_failed';
         header('Location: ' . $redirectUrl);
         exit;
