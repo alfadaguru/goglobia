@@ -696,6 +696,10 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
         // (per-property → org default → none=0%), honouring inclusive|exclusive — not the
         // single admin modules.tax. Third-party/integration stays keep calculateTax().
         $taxIsInclusive = false;
+        // tax_type stored on the booking row: derived from the resolver's mode for own-
+        // inventory, else from calculateTax(). ALWAYS set (every branch) so the booking
+        // INSERT (tax_type => $taxTypeForRow) can never hit an undefined variable.
+        $taxTypeForRow = 'exclusive';
         $__ownStay = in_array(strtolower(trim((string) $supplier)), ['stays', 'hotels'], true);
         $__taxHotelId = (int) ($bookingData['hotel_id'] ?? ($input['hotel_id'] ?? 0));
         if ($__ownStay && $__taxHotelId > 0 && function_exists('supplier_tax_resolve')
@@ -705,13 +709,16 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
                 $tr = supplier_tax_resolve($db, $__taxOrg, $__taxHotelId, (float) $subtotal, 0, '');
                 $calculatedTaxAmount = round((float) $tr['tax'], 2);
                 $taxIsInclusive = ((string) $tr['mode'] === 'inclusive');
+                $taxTypeForRow = $taxIsInclusive ? 'inclusive' : 'exclusive';
             } else {
                 $taxInfo = calculateTax($subtotal, $supplier, $db);
                 $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+                $taxTypeForRow = (string) ($taxInfo['tax_type'] ?? 'exclusive');
             }
         } else {
             $taxInfo = calculateTax($subtotal, $supplier, $db);
             $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+            $taxTypeForRow = (string) ($taxInfo['tax_type'] ?? 'exclusive');
         }
 
         // PRICE INTEGRITY: tax is ALWAYS the server-computed amount on the server
@@ -903,7 +910,7 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
             'price_markup' => $finalTotalWithTaxBase,
             'agent_earning' => $agentEarning,
             'tax' => $taxAmountBase,
-            'tax_type' => $taxInfo['tax_type'],
+            'tax_type' => $taxTypeForRow,
             'first_name' => $primaryGuest['first_name'],
             'last_name' => $primaryGuest['last_name'],
             'email' => $primaryGuest['email'],

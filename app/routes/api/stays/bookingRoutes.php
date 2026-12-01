@@ -584,8 +584,34 @@ $router->post('/api/stays/booking/submit', function () use ($db) {
         // CALCULATE TAX DETAILS
         // --------------------------------------------------
         $supplierName = $bookingData['supplier'] ?? 'hotels';
-        $taxInfo = calculateTax($subtotal, $supplierName, $db);
-        $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+        // SELF-MANAGED TAX for OWN-INVENTORY stays (parity with the web booking path):
+        // use the SUPPLIER's own tax profile (per-property → org default → none=0%),
+        // honouring inclusive|exclusive — not the single admin modules.tax. Third-party/
+        // integration stays keep calculateTax(). $taxTypeForRow is ALWAYS set (every
+        // branch) so the booking INSERT (tax_type => $taxTypeForRow) can't hit an
+        // undefined variable.
+        $taxIsInclusive = false;
+        $taxTypeForRow = 'exclusive';
+        $__ownStay = in_array(strtolower(trim((string) $supplierName)), ['stays', 'hotels'], true);
+        $__taxHotelId = (int) ($input['hotel_id'] ?? ($bookingData['hotel_id'] ?? 0));
+        if ($__ownStay && $__taxHotelId > 0 && function_exists('supplier_tax_resolve')
+            && function_exists('supplier_property_org')) {
+            $__taxOrg = (int) supplier_property_org($db, $__taxHotelId);
+            if ($__taxOrg > 0) {
+                $tr = supplier_tax_resolve($db, $__taxOrg, $__taxHotelId, (float) $subtotal, 0, '');
+                $calculatedTaxAmount = round((float) $tr['tax'], 2);
+                $taxIsInclusive = ((string) $tr['mode'] === 'inclusive');
+                $taxTypeForRow = $taxIsInclusive ? 'inclusive' : 'exclusive';
+            } else {
+                $taxInfo = calculateTax($subtotal, $supplierName, $db);
+                $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+                $taxTypeForRow = (string) ($taxInfo['tax_type'] ?? 'exclusive');
+            }
+        } else {
+            $taxInfo = calculateTax($subtotal, $supplierName, $db);
+            $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
+            $taxTypeForRow = (string) ($taxInfo['tax_type'] ?? 'exclusive');
+        }
 
         // PRICE INTEGRITY: tax is ALWAYS the server-computed amount on the server
         // subtotal — never the client-supplied `tax_amount`. Previously a client
@@ -597,8 +623,12 @@ $router->post('/api/stays/booking/submit', function () use ($db) {
         // CALCULATE COMMISSION (MARKUP MINUS ACTUAL PRICE)
         $commission = round($markupPrice - $actualPrice, 2);
 
-        // CALCULATE FINAL TOTAL WITH TAX (MARKUP PRICE + TAX)
-        $finalTotalWithTax = round($markupPrice + $taxAmount, 2);
+        // CALCULATE FINAL TOTAL WITH TAX. INCLUSIVE: the markup already contains the tax
+        // → total = markup (the tax is the extracted portion, never added on top, or we'd
+        // double-charge). EXCLUSIVE: markup + tax.
+        $finalTotalWithTax = !empty($taxIsInclusive)
+            ? round($markupPrice, 2)
+            : round($markupPrice + $taxAmount, 2);
 
         // --------------------------------------------------
         // PRICES ARE ALREADY IN BASE CURRENCY (FROM DRAFT)
@@ -788,7 +818,7 @@ $router->post('/api/stays/booking/submit', function () use ($db) {
             'price_markup' => $finalTotalWithTaxBase,
             'agent_earning' => 0,
             'tax' => $taxAmountBase,
-            'tax_type' => $taxInfo['tax_type'],
+            'tax_type' => $taxTypeForRow,
             'first_name' => $firstName,
             'last_name' => $lastName,
             'email' => $email,
