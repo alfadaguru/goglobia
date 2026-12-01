@@ -879,6 +879,23 @@ $startDate    = upd_start_date();
         </div>
     </div>
 
+    <!-- Update secret (required when UPDATES_SECRET is set in .env; typed each session,
+         never stored). The install endpoint fails closed without it. -->
+    <div class="mb-6 bg-slate-50 border border-slate-200 rounded-lg p-4">
+        <label for="updSecret" class="block text-sm font-medium text-slate-700 mb-1">
+            Update secret
+        </label>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <input type="password" id="updSecret" autocomplete="off" spellcheck="false"
+                placeholder="Paste your UPDATES_SECRET to enable installs"
+                class="w-full sm:max-w-md rounded-md border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-slate-400">
+            <span class="text-xs text-slate-500">
+                Required if <code class="font-mono">UPDATES_SECRET</code> is set in
+                <code class="font-mono">.env</code>. Not stored — re-enter each session.
+            </span>
+        </div>
+    </div>
+
     <!-- Install-all progress banner (auto-driven across page reloads) -->
     <div id="installAllBanner" class="hidden mb-6 bg-orange-50 border border-orange-200 rounded-lg p-4">
         <div class="flex items-center gap-3">
@@ -1324,6 +1341,18 @@ $startDate    = upd_start_date();
 </div>
 
 <script>
+// Build the install POST body, attaching the operator's update secret when present.
+// The /updates install endpoint fails closed if UPDATES_SECRET is set in .env and no
+// matching secret is supplied. The value is read from the input on each call and never
+// persisted client-side.
+function installBody(params) {
+    var body = new URLSearchParams(params);
+    var el = document.getElementById('updSecret');
+    var secret = el ? el.value.trim() : '';
+    if (secret) { body.set('secret', secret); }
+    return body;
+}
+
 let currentCommitSha = '';
 let logEntryCount = 0;
 
@@ -1525,10 +1554,11 @@ async function startInstallation() {
         updateProgress(10, 'Fetching commit data from GitHub...');
         addLog('→ Connecting to Updates Server...', 'info');
 
-        // Make request to install endpoint
+        // Make request to install endpoint (include the operator's update secret if
+        // provided; the endpoint fails closed when UPDATES_SECRET is set in .env).
         const response = await fetch('updates.php', {
             method: 'POST',
-            body: new URLSearchParams({ action: 'install', sha: currentCommitSha })
+            body: installBody({ action: 'install', sha: currentCommitSha })
         });
 
         addLog('✓ Connected to Updates Server', 'success');
@@ -1738,7 +1768,7 @@ async function autoInstallNext(total) {
     try {
         const res = await fetch('updates.php', {
             method: 'POST',
-            body: new URLSearchParams({ action: 'install', sha: INSTALL_ALL_NEXT_SHA })
+            body: installBody({ action: 'install', sha: INSTALL_ALL_NEXT_SHA })
         });
         const result = await res.json();
 
