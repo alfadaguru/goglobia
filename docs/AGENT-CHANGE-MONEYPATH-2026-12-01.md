@@ -1,8 +1,8 @@
 # Agent Change / Reschedule Money-Path — Test Findings (2026-12-01)
 
 Testing the agent change/reschedule money paths (a go-live blocker) surfaced
-**three instances of one money-loss bug class (fixed)** and **one deeper overcharge
-bug (characterised, NOT yet fixed — needs its own workstream)**.
+**three instances of one money-loss bug class** and **one deeper overcharge bug**
+— **all four are now fixed, verified, and pushed** (`c9923a4d`, `8b22f761`).
 
 ## 1. Fixed in this pass — internal-wallet label mismatch (money-loss)
 
@@ -102,9 +102,10 @@ ledger, **not** a double charge. (Called out because it looks alarming in the ra
 
 ## Go/no-go impact
 
-- Change fare-drop refund + retry_issue auto-refund: **fixed + verified.**
-- Change-balance overcharge: **open HIGH bug** → agent booking **changes** are
-  NOT production-ready until §2 is fixed and verified. The ordinary
-  book→pay→refund path is unaffected.
-- As with every fix this session, these are committed/pushed but **not yet
-  deploy-verified on production**.
+- Change fare-drop refund + retry_issue auto-refund: **fixed + verified** (`c9923a4d`).
+- Change-balance overcharge: **fixed + verified** (`8b22f761`) — pay-the-balance now
+  charges only the outstanding delta, is idempotent, and leaves normal bookings +
+  umrah/API-cert callers unchanged.
+- The agent change/reschedule money path is now internally correct. As with every
+  fix this session, these are committed/pushed but **not yet deploy-verified on
+  production** — the remaining go-live gate.
