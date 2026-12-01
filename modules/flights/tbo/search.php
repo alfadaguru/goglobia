@@ -405,6 +405,11 @@ $router->post('flights/tbo/search', function () use ($db) {
                 if ($isMulticity && count($returnArray['segments']) !== count($segments)) {
                     continue;
                 }
+                // Offer-level total (whole trip, all pax) so the listing never
+                // falls back to a single leg's price on a round trip. $markedUpTotal
+                // is the once-marked-up Fare.TotalFare.
+                $returnArray['price']        = (float) ($markedUpTotal['price'] ?? 0);
+                $returnArray['actual_price'] = (float) ($convertedTotal['price'] ?? 0);
                 $finalArray[] = $returnArray;
             }
         }

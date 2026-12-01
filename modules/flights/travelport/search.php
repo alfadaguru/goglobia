@@ -1052,7 +1052,14 @@ $router->post('flights/travelport/search', function () use ($db) {
                     }
                 }
             }
-            $final_array[] = ['segments' => $item['segments']];
+            // Carry the offer-level total that $temp_array already computed — the
+            // old code dropped it, forcing the listing to fall back to a single
+            // leg's price on round trips.
+            $final_array[] = [
+                'segments'     => $item['segments'],
+                'price'        => (float) ($item['price'] ?? 0),
+                'actual_price' => (float) ($item['actual_price'] ?? $item['price'] ?? 0),
+            ];
         }
 
 

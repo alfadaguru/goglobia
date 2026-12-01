@@ -273,7 +273,18 @@ $router->post('flights/kiwi/search', function() use ($db) {
                 }
 
                 if (!empty($combinationSegments)) {
-                    $final_array[] = ['segments' => $combinationSegments];
+                    // Offer-level total = sum of each leg's price (multicity pairs
+                    // independent itineraries), read from each leg-group's first
+                    // segment so the card shows the whole-trip total, not one leg.
+                    $__mcPrice = 0.0; $__mcActual = 0.0;
+                    foreach ($combinationSegments as $__legGroup) {
+                        $__seg0 = is_array($__legGroup) ? ($__legGroup[0] ?? null) : null;
+                        if (is_object($__seg0)) {
+                            $__mcPrice  += (float) ($__seg0->price ?? 0);
+                            $__mcActual += (float) ($__seg0->actual_price ?? 0);
+                        }
+                    }
+                    $final_array[] = ['segments' => $combinationSegments, 'price' => $__mcPrice, 'actual_price' => $__mcActual];
                 }
             }
 
@@ -550,6 +561,12 @@ $router->post('flights/kiwi/search', function() use ($db) {
                 $return_array["segments"][] = $sub_array;
             }
 
+            // Offer-level total so the listing doesn't fall back to a leg. Kiwi
+            // prices a return itinerary as ONE whole-trip price ($value['price']),
+            // so $marked_up_total (= MARKUP of that) is the whole-trip total. The
+            // per-pax markups are parallel display fields, not additive.
+            $return_array['price']        = (float) ($marked_up_total['price'] ?? 0);
+            $return_array['actual_price'] = (float) ($converted_total['price'] ?? 0);
             $final_array[] = $return_array;
         }
 

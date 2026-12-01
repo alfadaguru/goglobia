@@ -338,6 +338,11 @@ $router->post('flights/mystifly/search', function () use ($db) {
         }
 
         if (!empty($returnArray)) {
+            // Offer-level total (whole trip, all pax) so the listing never falls
+            // back to a single leg's price on a round trip. $markedUpPrice is the
+            // once-marked-up ItinTotalFare; per-pax markups are display breakdowns.
+            $returnArray['price']        = (float) ($markedUpPrice['price'] ?? 0);
+            $returnArray['actual_price'] = (float) ($convertedPrice['price'] ?? 0);
             $finalArray[] = $returnArray;
         }
     }

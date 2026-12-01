@@ -417,6 +417,10 @@ $router->post('flights/kayak/search', function() use ($db) {
             if ($isMulticity && count($return_array['segments']) < $numLegs) continue;
 
             if (!empty($return_array['segments'])) {
+                // Offer-level total (whole trip, all pax) so the listing never
+                // falls back to a single leg's price on a round trip.
+                $return_array['price']        = (float) ($marked_up_price['price'] ?? 0);
+                $return_array['actual_price'] = (float) ($converted_price['price'] ?? 0);
                 $final_array[] = $return_array;
             }
         }

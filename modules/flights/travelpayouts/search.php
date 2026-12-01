@@ -370,6 +370,11 @@ $router->post('flights/travelpayouts/search', function() use ($db) {
                 }
                 $return_array["segments"][] = $sub_array;
             }
+            // Offer-level total (whole trip, all pax) so the listing never falls
+            // back to a single leg's price on a round trip. $marked_up_total is the
+            // once-marked-up gate price; per-pax markups are display breakdowns.
+            $return_array['price']        = (float) ($marked_up_total['price'] ?? 0);
+            $return_array['actual_price'] = (float) ($converted_total['price'] ?? 0);
             $final_array[] = $return_array;
         }
 

@@ -303,7 +303,12 @@ $router->post('flights/googleflights/search', function () use ($db) {
                 foreach ($allItins as $itin) {
                     $norm = $normalise($itin, $apiCurrency, $currency, $module, $db);
                     if (!$norm) continue;
-                    $finalArray[] = ['segments' => [[$norm]]];
+                    // Offer-level total so the listing doesn't fall back to a leg.
+                    $finalArray[] = [
+                        'segments'     => [[$norm]],
+                        'price'        => (float) $norm->price,
+                        'actual_price' => (float) $norm->actual_price,
+                    ];
                 }
             }
 
@@ -337,7 +342,12 @@ $router->post('flights/googleflights/search', function () use ($db) {
             foreach ($allItins as $itin) {
                 $norm = $normalise($itin, $apiCurrency, $currency, $module, $db);
                 if (!$norm) continue;
-                $finalArray[] = ['segments' => [[$norm]]];
+                // Offer-level total so the listing doesn't fall back to a leg.
+                $finalArray[] = [
+                    'segments'     => [[$norm]],
+                    'price'        => (float) $norm->price,
+                    'actual_price' => (float) $norm->actual_price,
+                ];
             }
 
         // ── ROUND-TRIP ────────────────────────────────────────────────────
@@ -414,6 +424,11 @@ $router->post('flights/googleflights/search', function () use ($db) {
                 if ($matched) {
                     $entry['segments'][] = [$matched];  // segments[1] = return leg
                 }
+                // Offer-level total = outbound + return leg prices (each leg is a
+                // separate one-way itinerary here), so the round-trip card shows the
+                // whole-trip total, not a single leg.
+                $entry['price']        = (float) $outNorm->price + ($matched ? (float) $matched->price : 0.0);
+                $entry['actual_price'] = (float) $outNorm->actual_price + ($matched ? (float) $matched->actual_price : 0.0);
                 $finalArray[] = $entry;
                 if (++$count >= $limit) break;
             }

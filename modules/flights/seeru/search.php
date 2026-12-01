@@ -333,7 +333,16 @@ function seeru_build_multicity_segments($pdo, $db, $module, $flight, $adults, $c
         return null;
     }
 
-    return ['segments' => $multiple_segments];
+    // Offer-level total so the listing doesn't fall back to a leg. $total_price is
+    // the whole-trip price; marked up once into the display currency.
+    $__mcTarget = strtoupper($_POST['currency'] ?? 'USD');
+    $__mcTotal  = MARKUP($total_price, $module, $db, $source_currency, $__mcTarget);
+    $__mcActual = CURRENCY_CONVERT($total_price, $db, $source_currency, $__mcTarget);
+    return [
+        'segments'     => $multiple_segments,
+        'price'        => (float) ($__mcTotal['price'] ?? 0),
+        'actual_price' => (float) ($__mcActual['price'] ?? 0),
+    ];
 }
 
 function fetch_process_flights($pdo, $db, $module, $end_point, $api_key, $data, $connectTimeout = 10, $requestTimeout = 30, $expectedMulticityLegs = 0)
@@ -477,12 +486,19 @@ function fetch_process_flights($pdo, $db, $module, $end_point, $api_key, $data, 
             } else {
                 $oneway_segments = process_segments($pdo, $db, $module, $main_leg['segments'], $main_leg, $flight, $total_duration, $total_price, $adult_price_raw, $child_price_raw, $infant_price_raw, $refundable, $source_currency, $flight_type);
 
+                // Offer-level total so the listing doesn't fall back to a leg.
+                // $total_price is the whole-trip price (the SAME value is passed to
+                // both legs' process_segments above), marked up once here.
+                $__seeruTotal  = MARKUP($total_price, $module, $db, $source_currency, $target_currency);
+                $__seeruActual = CURRENCY_CONVERT($total_price, $db, $source_currency, $target_currency);
+                $__seeruPrice  = (float) ($__seeruTotal['price'] ?? 0);
+                $__seeruActualP = (float) ($__seeruActual['price'] ?? 0);
                 if (($type == "return" || $type == 'round') && isset($flight['legs'][1])) {
                     $return_leg = $flight['legs'][1];
                     $return_segments = process_segments($pdo, $db, $module, $return_leg['segments'], $return_leg, $flight, $total_duration, $total_price, $adult_price_raw, $child_price_raw, $infant_price_raw, $refundable, $source_currency, 'return');
-                    $final_array[] = ['segments' => [$oneway_segments, $return_segments]];
+                    $final_array[] = ['segments' => [$oneway_segments, $return_segments], 'price' => $__seeruPrice, 'actual_price' => $__seeruActualP];
                 } else {
-                    $final_array[] = ['segments' => [$oneway_segments]];
+                    $final_array[] = ['segments' => [$oneway_segments], 'price' => $__seeruPrice, 'actual_price' => $__seeruActualP];
                 }
             }
         }

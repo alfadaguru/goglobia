@@ -431,7 +431,18 @@ $router->post('flights/amadeus/search', function() use ($db) {
                 array_push($object_array, $test_array) ;
 
             }
-            $main_array[]["segments"] = $object_array;
+            // Offer-level total (whole trip, all pax) so the listing never falls
+            // back to a single leg's price on a round trip. $key->price->total is
+            // the Amadeus grand total for the offer; marked up once here (same value
+            // already carried per-segment as 'price'). The per-pax *_price fields are
+            // parallel display breakdowns, not additive — the charge is this total.
+            $__amTotal        = MARKUP($key->price->total, $module, $db, $currency_code, $currency);
+            $__amActual       = CURRENCY_CONVERT($key->price->total, $db, $currency_code, $currency);
+            $main_array[] = [
+                'segments'     => $object_array,
+                'price'        => (float) ($__amTotal['price'] ?? 0),
+                'actual_price' => (float) ($__amActual['price'] ?? 0),
+            ];
             $object_array = [];
         }
 

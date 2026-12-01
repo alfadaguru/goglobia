@@ -694,6 +694,11 @@ $router->post('flights/pkfare/search', function() use ($db) {
                 $return_array["segments"][] = $sub_array;
             }
 
+            // Offer-level total so the listing doesn't fall back to a leg.
+            // $total_price is the whole-offer total (sum of marked-up per-pax fares
+            // × counts), set per-offer from the same $value across both journeys.
+            $return_array['price']        = (float) ($total_price ?? 0);
+            $return_array['actual_price'] = (float) ($actual_total_price ?? 0);
             $final_array[] = $return_array;
         }
 
