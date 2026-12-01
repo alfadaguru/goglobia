@@ -32,7 +32,7 @@ Three sites found and fixed to match every internal-wallet label
 - Change refund is **idempotent** (shares the adjustment `ref` as the wallet
   idempotency key). ✅
 
-## 2. NOT fixed — overcharge when paying a change-induced balance (⚠️ open)
+## 2. FIXED (2026-12-01) — overcharge when paying a change-induced balance
 
 **Severity: HIGH (agent overcharged).** **Trigger:** a fare-INCREASE change (which
 flips a paid booking to `partially_paid` and bumps `price_markup`), followed by
@@ -54,7 +54,19 @@ original amount is charged a second time.
 Net wallet impact **−23,500** for a booking that should cost **13,500** — the agent
 was **overcharged by 10,000**.
 
-**Why it isn't a one-line fix.** The data to do it right exists
+**THE FIX (shipped).** `agent_api_charge_wallet()` gained an optional
+`$chargeKeySuffix` param (default `''` → byte-identical for all existing callers:
+empty suffix resolves to the exact old `AGT-BOOK-{invoice}-{service}` key, verified).
+The agent `/pay` route now: when `partially_paid`, sums the un-settled `charge`
+adjustments' `payment_due`, charges ONLY that (passing the adjustment ref(s) as the
+suffix so the top-up gets its own idempotency keys), stamps the adjustments
+`settled`, flips back to `paid`, and does NOT re-fire the supplier issue (already
+issued on first payment). Verified live: a 15,000 booking +3,000 change then paid
+charged EXACTLY 3,000 (wallet net −18,000 for an 18,000 booking); idempotent
+(re-pay = no-op); a normal booking still charges full price once with the unchanged
+key; umrah/API-cert callers pass no suffix → unchanged.
+
+**Original analysis (why it needed a workstream, now resolved).** The data to do it right exists
 (`booking_data.meta.adjustments[].payment_due` records the outstanding 3,500), so
 the pay handler *could* charge only the outstanding sum. BUT
 `agent_api_charge_wallet()` hard-codes its wallet idempotency key as
