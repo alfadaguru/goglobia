@@ -1736,6 +1736,16 @@ try {
                         returnDuration = firstReturn.duration_time;
                     }
 
+                    // ROUND-TRIP PRICE: prefer the OFFER-LEVEL total (f.price). Every
+                    // adapter now sets it to the whole-trip total (tiqwa/adivaha are
+                    // single-token "package" offers where ONE price covers both sectors;
+                    // own-inventory 'flights' sums outbound+return; duffel uses total_amount).
+                    // The firstOutbound.price fallback is for legacy/edge offers only and
+                    // is used AS-IS — it must NOT be summed across legs, because for package
+                    // offers each leg already carries the whole-trip total (summing would
+                    // double it). A missing f.price previously surfaced a single leg's
+                    // figure, which read as a one-way price on a round trip (now fixed at
+                    // the adapter level).
                     const rawPrice = parseFloat(f.price || firstOutbound.price || 0);
 
                     const finalPrice = Math.round(rawPrice * 100) / 100;

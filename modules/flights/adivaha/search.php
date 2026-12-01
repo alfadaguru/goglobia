@@ -681,7 +681,8 @@ $router->post('flights/adivaha/search', function () use ($db) {
 
         if (!$isRoundSearch) {
             // One-way or multi-city: one offer, its leg group(s) as-is.
-            $final_array[] = ['segments' => $g['legs']];
+            // Surface the offer-level price so the listing never falls back to a leg price.
+            $final_array[] = ['segments' => $g['legs'], 'price' => (float) ($g['price'] ?? 0), 'actual_price' => (float) ($g['actual'] ?? 0)];
             continue;
         }
 
@@ -694,7 +695,10 @@ $router->post('flights/adivaha/search', function () use ($db) {
         // carries BOTH sectors — a package/combined offer (meta.is_package /
         // leg_count >= 2, one offer_id books the whole journey, spec L44-46).
         if ($g['leg_count'] >= 2 || $g['is_package'] || count($g['legs']) >= 2) {
-            $final_array[] = ['segments' => $g['legs']];  // one token, both legs
+            // Package round trip: ONE offer, $g['price'] is the WHOLE-trip total (both
+            // sectors). Surface it at offer level so the card shows the round-trip total,
+            // not a single leg's figure (the one-way-looking-price bug). Do NOT sum legs.
+            $final_array[] = ['segments' => $g['legs'], 'price' => (float) ($g['price'] ?? 0), 'actual_price' => (float) ($g['actual'] ?? 0)];  // one token, both legs
             $packagedRT++;
             continue;
         }
@@ -708,7 +712,9 @@ $router->post('flights/adivaha/search', function () use ($db) {
         // and the customer books each direction as a separate, correctly-priced
         // booking. (True combined 2x round trips are a deliberate future phase that
         // needs real multi-token support in the platform's revalidate/settle path.)
-        $final_array[] = ['segments' => $g['legs']];
+        // Single-sector offer surfaced as a one-way: its $g['price'] is that sector's
+        // own correct price — surface it at offer level too.
+        $final_array[] = ['segments' => $g['legs'], 'price' => (float) ($g['price'] ?? 0), 'actual_price' => (float) ($g['actual'] ?? 0)];
         $twoXsurfaced++;
     }
 

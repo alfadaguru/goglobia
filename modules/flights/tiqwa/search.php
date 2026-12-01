@@ -297,7 +297,19 @@ $router->post('flights/tiqwa/search', function () use ($db) {
             }
 
             if (!empty($segments)) {
-                $final[] = ['segments' => $segments];
+                // OFFER-LEVEL PRICE (round-trip fix): Tiqwa's offer.amount/travelers_price
+                // is the WHOLE-offer total per pax (outbound+inbound for a round trip) —
+                // $priceMarked already holds it. Previously we pushed only 'segments', so
+                // the listing (flights.php) fell back to a single leg's price and a round
+                // trip showed a one-way-looking figure. Surface the real offer total at
+                // the top level so the card shows the correct round-trip price. Do NOT sum
+                // legs — each leg already carries the whole-trip total (package offer).
+                $final[] = [
+                    'segments'     => $segments,
+                    'price'        => (float) $priceMarked,
+                    'actual_price' => (float) $priceActual,
+                    'currency'     => $currency,
+                ];
             }
         }
 
