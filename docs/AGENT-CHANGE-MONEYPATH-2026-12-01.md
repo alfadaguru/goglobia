@@ -1,0 +1,98 @@
+# Agent Change / Reschedule Money-Path — Test Findings (2026-12-01)
+
+Testing the agent change/reschedule money paths (a go-live blocker) surfaced
+**three instances of one money-loss bug class (fixed)** and **one deeper overcharge
+bug (characterised, NOT yet fixed — needs its own workstream)**.
+
+## 1. Fixed in this pass — internal-wallet label mismatch (money-loss)
+
+Same class as the refund fix (`52a7028e`): several wallet-credit paths only
+matched the literal `payment_gateway == 'Wallet'`, but the invoice-page settle
+stamps `'Wallet Balance'` (and `'Credits'` for the credits gateway). So any
+wallet-credit on a booking paid via the invoice page silently did nothing.
+
+Three sites found and fixed to match every internal-wallet label
+(`wallet / wallet balance / internal_wallet / credits`):
+
+1. **Refund** — `agentBookingCentreRoutes.php` (fixed earlier, `52a7028e`).
+2. **Change fare-DROP refund** — `booking_manager.php` `bm_apply_agent_booking_change()`.
+   A change that lowers the fare credits the agency wallet. Verified live: a
+   `fare_difference = -5000` change credited **+5,000 exact** to the wallet.
+3. **retry_issue auto-refund** — `agentBookingCentreRoutes.php`. When a paid
+   booking's supplier issue fails after a retry, the money is auto-refunded. The
+   label check would have left `'Wallet Balance'`-paid money stuck.
+
+### Change money-path behaviour verified correct (after the fix)
+- **Fare DROP** (`-5000`, fee 0) → `direction:refund`, wallet **+5,000 exact**. ✅
+- **Fare INCREASE** (`+3000` fare + `500` fee) → `direction:charge`, `payment_due:3500`,
+  booking flips to `partially_paid`, `price_markup` bumped by 3,500, **wallet not
+  credited** (correct — the increase is collected, not refunded). ✅
+- **Zero change** (`0`/`0`) → rejected ("Enter a fare difference and/or a change
+  fee"). ✅
+- Change refund is **idempotent** (shares the adjustment `ref` as the wallet
+  idempotency key). ✅
+
+## 2. NOT fixed — overcharge when paying a change-induced balance (⚠️ open)
+
+**Severity: HIGH (agent overcharged).** **Trigger:** a fare-INCREASE change (which
+flips a paid booking to `partially_paid` and bumps `price_markup`), followed by
+paying the balance via `POST /agent/booking/{inv}/pay`.
+
+**What happens.** The pay handler computes
+`$agentCost = price_markup` (`agentBookingCentreRoutes.php` ~line 387) — the FULL
+(now-bumped) price, with **no subtraction of the amount already paid**. So the
+original amount is charged a second time.
+
+**Reproduced live** (bus booking `28EDE26C`, method=wallet ledger):
+
+| # | Direction | Amount | Note |
+|---|---|---|---|
+| settle | −15,000 | | original invoice-page payment |
+| change | +5,000 | | fare-drop refund (Test 1 above) |
+| pay    | −13,500 | | paying the +3,500 change balance charged the FULL 13,500 |
+
+Net wallet impact **−23,500** for a booking that should cost **13,500** — the agent
+was **overcharged by 10,000**.
+
+**Why it isn't a one-line fix.** The data to do it right exists
+(`booking_data.meta.adjustments[].payment_due` records the outstanding 3,500), so
+the pay handler *could* charge only the outstanding sum. BUT
+`agent_api_charge_wallet()` hard-codes its wallet idempotency key as
+`AGT-BOOK-{invoice}-{service}` (per invoice, not per payment leg). A correct fix
+must:
+  1. charge only the outstanding `payment_due` when `partially_paid`;
+  2. mark those adjustments `settled` so a repeat pay is a no-op;
+  3. rework the idempotency key to be **per-payment-leg**, because the current
+     per-invoice key would make the second (change-balance) charge collide with the
+     first and either no-op (charge nothing but mark paid) or need a distinct key.
+Item 3 touches `agent_api_charge_wallet`, which is **shared by umrah + the API
+certification flow**, so it needs its own careful change + regression test — not a
+blind patch dropped into "test the change path". A placeholder comment marking the
+bug was left at the charge site.
+
+**Scope / blast radius.** This ONLY triggers on the change-then-pay sequence. A
+normal booking pays exactly `price_markup` once (re-verified: an un-changed cars
+booking netted exactly its price, then a clean refund netted 0). So it does not
+affect the ordinary book→pay→refund flow proven in the sweep — but it IS a real
+overcharge on the change path and is a **go-live blocker for agent booking
+changes**.
+
+## 3. A non-bug worth recording (double transaction ROW is NOT a double charge)
+
+Every wallet-paid booking writes **two** `money_transactions` rows:
+`GWPAY-{inv}-{gatewayId}` (`method=gateway`, the gateway-layer audit record,
+`wallet_id` null) and `WLTPAY-{inv}-…` (`method=wallet`, the real spine debit).
+Only the `method=wallet` row moves `wallets.balance` (which is what
+`wallet_balance()` reads). Confirmed by reconciliation: a clean booking's
+`method=wallet` rows net to exactly its price. So the paired rows are audit +
+ledger, **not** a double charge. (Called out because it looks alarming in the raw
+`money_transactions` dump.)
+
+## Go/no-go impact
+
+- Change fare-drop refund + retry_issue auto-refund: **fixed + verified.**
+- Change-balance overcharge: **open HIGH bug** → agent booking **changes** are
+  NOT production-ready until §2 is fixed and verified. The ordinary
+  book→pay→refund path is unaffected.
+- As with every fix this session, these are committed/pushed but **not yet
+  deploy-verified on production**.

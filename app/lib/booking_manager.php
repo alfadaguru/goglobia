@@ -1125,7 +1125,15 @@ if (!function_exists('bm_apply_agent_booking_change')) {
         if ($delta < -0.001) {
             $amt = round(abs($delta), 2);
             $refunded = 0.0; $message = '';
-            $paidFromWallet = strcasecmp((string) ($booking['payment_gateway'] ?? ''), 'Wallet') === 0;
+            // Match EVERY internal-wallet gateway label, not just the literal
+            // 'Wallet'. The agent Booking Centre settle stamps 'Wallet', but the
+            // invoice-page settle stamps 'Wallet Balance' (and 'Credits' for the
+            // credits gateway). The old 'Wallet'-only check meant a fare-DROP change
+            // on a booking paid via the invoice page never credited the wallet —
+            // the same money-loss class fixed in the refund path (agent change
+            // money-loss, 2026-12-01).
+            $__gw = strtolower(trim((string) ($booking['payment_gateway'] ?? '')));
+            $paidFromWallet = in_array($__gw, ['wallet', 'wallet balance', 'internal_wallet', 'credits'], true);
 
             if ($paidFromWallet && $owner !== '' && function_exists('wallet_refund')) {
                 try {

@@ -202,7 +202,13 @@ if (!function_exists('_agent_issue_with_recovery')) {
         $refundAmt = 0.0;
         try {
             $b = $db->get('bookings', ['payment_status','payment_gateway','price_markup','currency_markup'], ['invoice_id'=>$invoiceId]);
-            $paidFromWallet = $b && ($b['payment_gateway'] ?? '') === 'Wallet' && ($b['payment_status'] ?? '') === 'paid';
+            // Match EVERY internal-wallet gateway label (agent settle stamps
+            // 'Wallet'; invoice-page settle stamps 'Wallet Balance'; credits gateway
+            // 'Credits'). The old 'Wallet'-only check meant a booking paid via the
+            // invoice page whose supplier issue failed was NOT auto-refunded — its
+            // money stayed stuck. Same money-loss class fixed in the refund path.
+            $__gwIssue = strtolower(trim((string) ($b['payment_gateway'] ?? '')));
+            $paidFromWallet = $b && in_array($__gwIssue, ['wallet','wallet balance','internal_wallet','credits'], true) && ($b['payment_status'] ?? '') === 'paid';
             if ($paidFromWallet && function_exists('wallet_refund')) {
                 // Refund the FULL amount that was charged = booking + the SAME
                 // per-service fee agent_api_charge_wallet debited (it charged
@@ -378,6 +384,13 @@ $router->post('/agent/booking/([A-Za-z0-9]+)/pay', function ($invoiceId) use ($S
         header('Location: ' . $back); exit;
     }
 
+    // ⚠️ KNOWN BUG (NOT fixed here — needs its own workstream): for a booking that a
+    // fare-INCREASE change flipped to 'partially_paid', this charges the FULL bumped
+    // price_markup again, re-charging the already-paid amount (verified overcharge).
+    // A correct fix must charge only the outstanding change payment_due AND rework
+    // agent_api_charge_wallet's per-invoice idempotency key (AGT-BOOK-{invoice}-
+    // {service}) to be per-payment-leg, since that helper is shared by umrah + the
+    // API cert flow. Tracked in docs/AGENT-CHANGE-MONEYPATH-2026-12-01.md.
     $agentCost = round((float) ($booking['price_markup'] ?? $booking['price_original'] ?? 0), 2);
     $currency = (string) ($booking['currency_markup'] ?? (function_exists('wallet_default_currency') ? wallet_default_currency($db) : 'NGN'));
 
