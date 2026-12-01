@@ -1,0 +1,149 @@
+# Agent Portal — Go-Live Checklist (2026-12-01)
+
+**Current verdict: NO-GO** until the gates below are cleared. This checklist is the
+evidence-backed path from "code verified in dev" to "defensible production launch."
+Nothing here is a code assistant's authority to *launch* — the final GO is a human
+sign-off (whoever owns the financial/operational risk).
+
+**What IS done (verified in dev, pushed to `main` @ `6975f8e0`):**
+the agent booking money paths — book → pay → refund → change/reschedule — are
+internally correct and tested per service, tenant isolation holds under live
+attack, and 7 real bugs were found and fixed. **What is NOT done:** none of it is
+verified *on production yet*, and two supplier services can't transact.
+
+---
+
+## GATE A — Deploy & verify the fixes on PRODUCTION  *(hard blocker)*
+
+All 7 fixes are committed + pushed but exist **only in the repo**. Per this repo's
+process, the owner deploys via `/updates.php` (file updates) then the admin DB tool
+(schema). **Dev-green ≠ prod-green** — three testing passes this session each found
+a money bug the forward path hid, which is exactly why each fix must be re-smoke-
+tested *after* it is live.
+
+**Fixes to deploy (all on `main`):**
+
+| Commit | Area | Risk if not live |
+|---|---|---|
+| `fac7ce7a` | Invoice "Wallet Balance" reads the ledger (all services) | Agents can't pay — Make Payment stays disabled |
+| `142adb83` | Cars search `/modules/` prefix | Cars shows "0 results" always |
+| `2268d401` | Umrah stamps agent attribution | Agent umrah bookings invisible/uncredited |
+| `b018588c` | Rail error-leak sanitised | Customer sees internal config string |
+| `47344689` | Gitignore E2E shims | (dev hygiene — already effective) |
+| `52a7028e` | Refund recognises all wallet labels | **Refund cancels but keeps the money** |
+| `c9923a4d` | Change fare-drop refund + retry auto-refund labels | **Wallet credit silently lost** |
+| `8b22f761` | Change-balance overcharge fixed | **Agent overcharged on change-then-pay** |
+
+**Schema note:** none of the money fixes add a DB column — the change `settled`
+flag lives inside the existing `bookings.booking_data` JSON. So after the file
+deploy, the admin "Database Update" tool is only needed for *other* pending schema
+(run it anyway to be safe; it's idempotent).
+
+**Post-deploy production smoke test (must pass before opening to agents):**
+- [ ] One real agent: fund wallet → book 1 own-inventory service (bus/stays) →
+      pay from wallet → confirm `paid`/`confirmed`, wallet debited exactly once.
+- [ ] Refund that booking → money returns to the wallet, exact.
+- [ ] Apply a `+` fare change → pay the balance → wallet drops by the delta ONLY.
+- [ ] Cars search returns results; umrah booking shows in the agency Booking Centre.
+- [ ] Invoice "Wallet Balance" card shows the real balance + enables Make Payment.
+
+---
+
+## GATE B — Supplier credentials for the two blocked services  *(hard blocker for those tabs)*
+
+Both are **config, not code** — the funnels are built and correct.
+
+- [ ] **Rail** — set real credentials on the `train` module (`c1` API key, `c2`
+      base URL); they currently ship as `YOUR_RAIL_API_KEY` / `YOUR_RAIL_BASE_URL`.
+      Until then rail search can never return trains.
+- [ ] **Ferries** — the Kikoto **sandbox** rejects every reservation (`v1/bookings`
+      → HTTP 400). Needs production Kikoto creds (or a sandbox that permits
+      bookings). The app fails safe (no phantom booking, no wallet debit), so this
+      is "can't complete," not "loses money."
+- [ ] **Decision (owner):** either credential both, OR **hide the rail + ferries
+      tabs** in the agent workspace for launch so agents don't hit dead ends on a
+      real money attempt. Shipping them live-but-broken is the worst option.
+
+---
+
+## GATE C — Verified-safe, no action needed (record for the sign-off)
+
+These were the launch risks I could resolve with evidence this session:
+
+- [x] **Cross-agency tenant isolation** — PROVEN under live attack. Stood up a 2nd
+      agency; as agency A, every attempt to view / pay / cancel / refund / change
+      agency B's booking was denied ("does not belong to your agency"); 0 money
+      moved; control (B on B's own booking) allowed. (Guard:
+      `_agent_booking_for_settle`, agency-scoped, on every mutating agent route.)
+- [x] **Wallet double-submit / double-charge** — `wallet_spend` is idempotent +
+      row-locked; verified re-pay is a no-op.
+- [x] **Agents can't bypass wallet-only payment** — server-side enforced
+      (`payment_gateway_allowed_for_actor`); a POSTed card gateway is rejected.
+- [x] **The "double transaction row" is NOT a double charge** — one gateway audit
+      row + one wallet-spine debit per payment; only the spine row moves the
+      balance (reconciled).
+- [x] **Book → pay → refund → change** money math proven exact per service
+      (stays/tours/cars/esim/bus; umrah money-path proven, attribution fixed).
+
+---
+
+## GATE D — Tested-but-thin; recommend before a FULL launch  *(soft blockers)*
+
+Honest about scope: this session proved the **happy paths + tenant isolation +
+the deny side of cross-tenant**. These remain thinly tested:
+
+- [ ] **Load / concurrency** — all testing was single-agency on dev XAMPP. No
+      concurrent-booking race test, no volume test against real payment settlement.
+- [ ] **Deposit / installment money paths** (umrah PaySmallSmall, pay-later) under
+      agent ownership — the full-payment path is proven; partial schedules less so.
+- [ ] **Staff RBAC under real multi-staff concurrency** — per-area perms audited in
+      code; not stress-tested with simultaneous staff actions.
+- [ ] **Supplier timeout mid-payment** for live-supplier services (flights/
+      adivaha/tiqwa) — the recovery/auto-refund path exists; exercise it on prod.
+- [ ] **Non-NGN currency** agent bookings end-to-end (wallet is per-currency).
+- [ ] **Background jobs scheduled** — crons are centralised to one `/cron/run`
+      (`cron_registry.php`); confirm the single crontab line is installed in prod
+      and the reconcile/reminder jobs actually fire.
+
+---
+
+## GATE E — Security review of the standing platform findings  *(owner call)*
+
+These are pre-existing, platform-wide (not agent-specific), documented in
+`CLAUDE.md §11`. Confirm current status before launch — some are already fixed
+(JWT secret is now env-driven), others may still be open:
+
+- [ ] API key check permits all when the server key is unset (`modules/helpers.php`).
+- [ ] Public unauthenticated file updater (`updates.php`) — trust rests on
+      phptravels.com + GitHub + TLS.
+- [ ] `/license-update` not admin-guarded (CSRF-only).
+- [ ] Installer directory not self-removed after install.
+- [ ] File-upload MIME verification on customer uploads.
+
+(None of these block the *agent* money path specifically, but a prudent launch
+reviews them.)
+
+---
+
+## Recommended launch shape (owner decision)
+
+1. Clear **Gate A** (deploy + prod smoke test) and **Gate B** (credential or hide
+   rail/ferries). These two are the hard blockers.
+2. **Staged rollout, not big-bang:** enable the agent portal for a small set of
+   trusted pilot agencies first, with wallet top-up caps, and watch the money
+   ledger (`money_transactions`) for a week before widening.
+3. Keep **Gate D** items as fast-follows during the pilot — they're real, but a
+   controlled pilot surfaces them safely rather than blocking a limited launch.
+4. **Human sign-off** on the financial risk before widening beyond pilot.
+
+---
+
+## Bottom line
+
+- **Agent money correctness (dev):** ✅ verified — book/pay/refund/change all exact,
+  tenant-isolated, 7 bugs fixed.
+- **Production readiness:** ❌ not yet — nothing is deploy-verified live, rail/ferries
+  can't transact.
+- **Verdict:** **NO-GO** until Gates A + B are closed and a human signs a staged
+  rollout. After that, a *conditional, piloted* GO is defensible; a full big-bang
+  launch is not recommended until Gate D is worked down.
