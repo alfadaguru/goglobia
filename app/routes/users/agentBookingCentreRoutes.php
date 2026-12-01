@@ -649,15 +649,25 @@ $router->post('/agent/booking/([A-Za-z0-9]+)/action', function ($invoiceId) use 
         //    double-refunds). Refund the FULL amount charged = price_markup + the
         //    SAME per-service fee agent_api_charge_wallet debited (recomputed), not
         //    price_markup alone — else the fee is stranded (audit HIGH).
-        //    The payment_gateway==='Wallet' assertion is REQUIRED: without it a
+        //    The "paid from an internal wallet" assertion is REQUIRED: without it a
         //    booking marked 'paid' by any non-wallet means (admin mark-paid, a
         //    legacy/mixed-gateway settlement) would mint wallet credit that was
-        //    never debited. The agent settle path stamps payment_gateway='Wallet'
-        //    (this file, line ~208), so a genuine wallet-paid booking matches.
-        //    Shares the SAME idempotency key as auto-refund so the two never
-        //    double-refund the same invoice.
+        //    never debited.
+        //    ⚠️ MONEY-CORRECTNESS: there are TWO wallet-settle paths that stamp
+        //    DIFFERENT gateway labels — the agent Booking Centre settle stamps
+        //    'Wallet' (this file ~line 432), while the invoice-page internal_wallet
+        //    gateway stamps its gateway NAME 'Wallet Balance' (payment-gateways/
+        //    wallet_balance.php) and 'Credits' for the credits gateway. The old
+        //    check matched only the literal 'Wallet', so a tour/car/esim/bus/umrah
+        //    booking the agent paid via the INVOICE page (stamped 'Wallet Balance')
+        //    was CANCELLED on refund but the money was NEVER returned to the wallet
+        //    (verified: bus refund said "No wallet refund was due", wallet unchanged).
+        //    Match every internal-wallet label so a genuine wallet-paid booking on
+        //    ANY service refunds correctly. Shares the SAME idempotency key as
+        //    auto-refund so the two never double-refund the same invoice.
         $refunded = false;
-        $paidFromWallet = strcasecmp((string) ($b['payment_gateway'] ?? ''), 'Wallet') === 0;
+        $gwLabel = strtolower(trim((string) ($b['payment_gateway'] ?? '')));
+        $paidFromWallet = in_array($gwLabel, ['wallet', 'wallet balance', 'internal_wallet', 'credits'], true);
         if ($action === 'refund' && ($b['payment_status'] ?? '') === 'paid' && $paidFromWallet) {
             $bookingAmt = round((float)($b['price_markup'] ?? 0), 2);
             $fee = function_exists('agent_api_service_fee')
