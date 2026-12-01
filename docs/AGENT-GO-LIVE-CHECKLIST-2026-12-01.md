@@ -40,6 +40,8 @@ deploy, the admin "Database Update" tool is only needed for *other* pending sche
 (run it anyway to be safe; it's idempotent).
 
 **Post-deploy production smoke test (must pass before opening to agents):**
+Full step-by-step with the exact SQL pass/fail checks is in
+**`docs/AGENT-PROD-DEPLOY-RUNBOOK-2026-12-01.md` §4**. In brief:
 - [ ] One real agent: fund wallet → book 1 own-inventory service (bus/stays) →
       pay from wallet → confirm `paid`/`confirmed`, wallet debited exactly once.
 - [ ] Refund that booking → money returns to the wallet, exact.
@@ -63,6 +65,16 @@ Both are **config, not code** — the funnels are built and correct.
 - [ ] **Decision (owner):** either credential both, OR **hide the rail + ferries
       tabs** in the agent workspace for launch so agents don't hit dead ends on a
       real money attempt. Shipping them live-but-broken is the worst option.
+
+**STATUS (2026-12-01): HIDE chosen + implemented.** `install/db.sql` now seeds both
+modules `status='0'` (fresh installs ship them hidden). Verified in dev: setting
+`modules.status='0'` for `train`+`kikoto` removes them from the agent Booking
+Centre AND the public nav (the module list is filtered on `status='1' AND
+active='1'`), bus/other services unaffected — fully reversible. **On PROD this is
+one manual SQL** (existing DBs don't pick up a seed change) — see step 3 of
+`docs/AGENT-PROD-DEPLOY-RUNBOOK-2026-12-01.md`:
+`UPDATE modules SET status='0' WHERE name IN ('train','kikoto');`
+Reverse when creds arrive: set the real creds + `status='1'`.
 
 ---
 
