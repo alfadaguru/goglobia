@@ -452,6 +452,23 @@ $router->post('/api/flights/booking/submit', function () use ($db) {
                 }
 
                 if (!empty($revalidateResult['data']['price_changed'])) {
+                    // PRICE-TRUST (parity with pay-time guard, payment-gateway.php:498):
+                    // a BEYOND-TOLERANCE rise must BLOCK and ask the customer to review
+                    // — never silently move them to a higher fare at submit. A drop or a
+                    // move within 2% is honoured silently. (Matches the owner policy the
+                    // pay-time revalidate already enforces, so the two paths agree.)
+                    $oldNetTrust = (float)($flightData['actual_price'] ?? $flightData['price'] ?? $oldPrice);
+                    $newNetTrust = (float)($revalidateResult['data']['actual_price']
+                        ?? $revalidateResult['data']['new_price'] ?? 0);
+                    if ($oldNetTrust > 0 && $newNetTrust > 0
+                        && (($newNetTrust - $oldNetTrust) / $oldNetTrust) * 100.0 > 2.0) {
+                        error_log(sprintf(
+                            'FLIGHT FARE CHANGED (api submit) — blocked for review | supplier=%s old=%.2f new=%.2f %s',
+                            $supplierName, $oldNetTrust, $newNetTrust, $currency
+                        ));
+                        throw new Exception('The fare for this flight has changed since you selected it. Please search again to see the current price before booking.');
+                    }
+                    // Within tolerance (or a drop): adopt the fresh live net.
                     if (!empty($revalidateResult['data']['actual_price'])) {
                         $flightData['actual_price'] = (float)$revalidateResult['data']['actual_price'];
                     }
@@ -579,6 +596,63 @@ $router->post('/api/flights/booking/submit', function () use ($db) {
         // SECURITY (H3): reject a client base_price below the trusted supplier
         // price from the server-side draft (10% tolerance). See web submit path.
         $trustedBaseApi = (float)($flightData['actual_price'] ?? $flightData['price'] ?? 0);
+
+        // ─────────────────────────────────────────────────────────────────────
+        // OWN-INVENTORY RE-PIN (parity with the web submit path,
+        // app/routes/flights/bookingRoutes.php:1187). For internal 'flights'
+        // there is NO supplier revalidate/reconcile (modules/flights/flights has
+        // no revalidate.php), so the draft price here is wholly client-supplied.
+        // Re-derive the authoritative fare from our own `flights` table
+        // (adult/child/infant price × pax for the selected class, converted into
+        // the base currency — mirrors modules/flights/flights/search.php) and pin
+        // BOTH the floor reference and the fare the sell price is derived from, so
+        // a crafted draft cannot undercut even within the 10% floor tolerance.
+        // Live suppliers (tiqwa/adivaha) are untouched — they revalidate above.
+        // ─────────────────────────────────────────────────────────────────────
+        if (strtolower((string) $supplierName) === 'flights') {
+            $fltBd    = is_array($flightData['booking_data'] ?? null) ? $flightData['booking_data'] : [];
+            $fltId    = (int) ($fltBd['flight_id'] ?? $flightData['flight_id'] ?? 0);
+            $fltClass = strtolower((string) ($fltBd['class'] ?? $flightData['class'] ?? 'economy'));
+            if ($fltId > 0) {
+                $prefix = match ($fltClass) {
+                    'business' => 'business_',
+                    'first' => 'first_',
+                    'premium_economy' => 'premium_economy_',
+                    default => 'economy_',
+                };
+                $fltRow = $db->get('flights', [
+                    $prefix . 'adult_price(ad)',
+                    $prefix . 'child_price(ch)',
+                    $prefix . 'infant_price(inf)',
+                    'currency',
+                ], ['id' => $fltId, 'status' => 1]);
+                if (is_array($fltRow)) {
+                    if (!function_exists('CURRENCY_CONVERT')) {
+                        require_once dirname(__DIR__, 4) . '/modules/helpers.php';
+                    }
+                    $fltCur = !empty($fltRow['currency']) ? (string) $fltRow['currency'] : 'USD';
+                    $toCur  = (string) ($input['base_currency'] ?? $flightData['currency'] ?? 'USD');
+                    $cvA = CURRENCY_CONVERT((float) $fltRow['ad'], $db, $fltCur, $toCur);
+                    $cvC = CURRENCY_CONVERT((float) $fltRow['ch'], $db, $fltCur, $toCur);
+                    $cvI = CURRENCY_CONVERT((float) $fltRow['inf'], $db, $fltCur, $toCur);
+                    $netA = is_array($cvA) ? (float) ($cvA['price'] ?? 0) : (float) $cvA;
+                    $netC = is_array($cvC) ? (float) ($cvC['price'] ?? 0) : (float) $cvC;
+                    $netI = is_array($cvI) ? (float) ($cvI['price'] ?? 0) : (float) $cvI;
+                    $serverNet = round(($netA * $adultsCount) + ($netC * $childrenCount) + ($netI * $infantsCount), 2);
+                    if ($serverNet > 0) {
+                        if (abs($serverNet - $actualPriceBase) > 0.01) {
+                            error_log(sprintf(
+                                'FLIGHTS PRICE-TRUST (api) | flight_id=%d class=%s | client_base=%.2f server_net=%.2f',
+                                $fltId, $fltClass, $actualPriceBase, $serverNet
+                            ));
+                        }
+                        $trustedBaseApi  = $serverNet;
+                        $actualPriceBase = $serverNet;
+                    }
+                }
+            }
+        }
+
         if ($trustedBaseApi > 0 && ($actualPriceBase + 0.01) < ($trustedBaseApi * 0.90)) {
             error_log(sprintf('PRICE TAMPER BLOCKED (api) | client_base=%.2f trusted_base=%.2f', $actualPriceBase, $trustedBaseApi));
             throw new Exception('The fare price could not be verified. Please search again and retry your booking.');
