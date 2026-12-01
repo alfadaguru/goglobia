@@ -20,6 +20,42 @@ RewriteRule ^(.+)$ index.php?url=$1 [QSA,L]
 # secure GIT files
 RedirectMatch 404 /\.git
 
+# ---------------------------------------------------------------------------
+# SECURITY: never serve sensitive config / data files over the web.
+# The rewrite above only routes NON-existent paths to index.php, so real files
+# like .env or a stray *.sql dump are otherwise served verbatim by Apache.
+# These are read server-side by PHP (or should not be on a web host at all),
+# so denying direct HTTP access is pure upside.
+# ---------------------------------------------------------------------------
+
+# 1) Any dotfile (.env, .env.*, .gitignore, .htpasswd, .DS_Store, etc.).
+<FilesMatch "^\.">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 2) Sensitive config, dependency, log, and DB-dump / backup / archive files
+#    by extension or well-known name. Scoped to names that are never a public
+#    asset; uploaded media under uploads/ is unaffected.
+#    NOTE: .yaml/.yml are intentionally NOT denied — the app serves OpenAPI
+#    specs (openapi-*.yaml, docs/swagger.yaml) to Swagger UI (see AddType above).
+#    .json is NOT blanket-denied either (theme/lang/manifest JSON may be fetched);
+#    only the dependency manifests are named explicitly.
+<FilesMatch "(?i)(^(error_log|_error\.log)$|\.(env|sql|sqlite|db|log|ini|lock|bak|backup|old|orig|swp|dist|sh)|composer\.(json|lock)|package(-lock)?\.json|\.(zip|tar|gz|tgz|rar|7z)|\.(docx?|xlsx?))$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 # One year for image files
 <filesMatch ".(jpg|jpeg|png|gif|ico)$">
 Header set Cache-Control "max-age=31536000, public"
