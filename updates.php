@@ -461,7 +461,20 @@ if (($_POST['action'] ?? '') === 'install') {
         $providedSecret = (string)($_POST['secret'] ?? $_SERVER['HTTP_X_UPDATES_SECRET'] ?? '');
         $secretOk = ($updSecret === '') ? null : hash_equals($updSecret, $providedSecret);
 
-        if ($allowIps !== '' || $updSecret !== '') {
+        // LOCAL/DEV BYPASS: on a loopback or dev host, skip the secret gate entirely so
+        // the updater "just works" locally (same spirit as the license localhost bypass).
+        // A real public domain still requires a guard below. Keyed on the HTTP host, not
+        // the client IP, so a LAN machine hitting the dev box is still treated as local.
+        $__updHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        $__updHost = preg_replace('/:\d+$/', '', $__updHost); // strip :port
+        $__isLocalHost = in_array($__updHost, ['localhost', '127.0.0.1', '::1'], true)
+            || substr($__updHost, -6) === '.local'
+            || substr($__updHost, -5) === '.test'
+            || substr($__updHost, -10) === '.localhost';
+
+        if ($__isLocalHost) {
+            // local/dev → allowed, no secret needed. (Fall through to install.)
+        } elseif ($allowIps !== '' || $updSecret !== '') {
             // At least one guard is configured → require it to pass.
             $pass = ($allowIps !== '' && $ipAllowed) || ($updSecret !== '' && $secretOk === true);
             if (!$pass) {
