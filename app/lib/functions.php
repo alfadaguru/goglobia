@@ -9843,11 +9843,32 @@ if (!function_exists('agent_api_charge_wallet')) {
         // Pre-check combined affordability (balance + optional credit line) so we
         // never post the booking debit and then fail the fee — mirrors the old
         // all-or-nothing guarantee.
-        $balanceBefore = agent_api_wallet_balance($db, $userId);
+        // ⚠️ CURRENCY: use the PER-CURRENCY wallet balance in the charge currency,
+        // NOT agent_api_wallet_balance() which sums the `credits` ledger across ALL
+        // currencies. The blended sum wrongly PASSED a non-NGN charge when the agent
+        // held funds in a DIFFERENT currency (e.g. a 300 USD charge "afforded" by a
+        // 737k NGN balance). wallet_spend() below is currency-scoped and caught it,
+        // so money never leaked — but the pre-check gave a false pass and a confusing
+        // cross-currency error ("need USD 300, balance 737030"). Mirror what
+        // wallet_spend will actually lock: the user's wallet IN THIS currency.
+        $balanceBefore = function_exists('wallet_balance')
+            ? (float) wallet_balance($db, $userId, $currency)
+            : (float) agent_api_wallet_balance($db, $userId);
+        // users.credit_limits is stored in the BASE currency (admin usersRoutes.php
+        // converts the input to base on save). It is only meaningful as headroom
+        // against a base-currency balance — adding an NGN credit line to a USD
+        // balance would be a currency mix. So only extend the credit line when this
+        // charge is in the base currency. (A separate, pre-existing issue in
+        // wallet_spend applies the same base-currency headroom to any-currency
+        // debits; tracked in docs/AGENT-NONNGN-CURRENCY-2026-12-03.md — not widened
+        // here.)
         $creditLimit = 0.0;
-        try { $creditLimit = (float) ($db->get('users', 'credit_limits', ['user_id' => $userId]) ?: 0); } catch (\Throwable $e) {}
+        $baseCcy = function_exists('wallet_default_currency') ? strtoupper(trim((string) wallet_default_currency($db))) : 'NGN';
+        if (strtoupper($currency) === $baseCcy) {
+            try { $creditLimit = (float) ($db->get('users', 'credit_limits', ['user_id' => $userId]) ?: 0); } catch (\Throwable $e) {}
+        }
         if (($balanceBefore + $creditLimit) < $total) {
-            return ['ok' => false, 'message' => 'Insufficient wallet balance.', 'balance' => $balanceBefore, 'fee' => $fee, 'required' => $total];
+            return ['ok' => false, 'message' => 'Insufficient wallet balance.', 'balance' => $balanceBefore, 'currency' => $currency, 'fee' => $fee, 'required' => $total];
         }
 
         if (!function_exists('wallet_spend')) {
