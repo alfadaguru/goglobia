@@ -124,7 +124,14 @@ the deny side of cross-tenant**. These remain thinly tested:
       code; not stress-tested with simultaneous staff actions.
 - [ ] **Supplier timeout mid-payment** for live-supplier services (flights/
       adivaha/tiqwa) — the recovery/auto-refund path exists; exercise it on prod.
-- [ ] **Non-NGN currency** agent bookings end-to-end (wallet is per-currency).
+- [x] **Non-NGN currency** — **VERIFIED + fixed (2026-12-03, `7f13482f`).** The
+      agent wallet is per-currency; a USD booking charges/refunds the USD wallet
+      exactly, never NGN, no FX at spend time. Fixed a currency-blind affordability
+      pre-check (it compared a non-NGN requirement against the blended all-currency
+      balance → false pass + confusing error; `wallet_spend` always caught it so no
+      money leaked). Known narrow follow-up: `wallet_spend` applies the base-currency
+      credit line to any-currency debits — only bites with credit-line + non-base
+      booking; tracked in `docs/AGENT-NONNGN-CURRENCY-2026-12-03.md`.
 - [ ] **Background jobs scheduled** — crons are centralised to one `/cron/run`
       (`cron_registry.php`); confirm the single crontab line is installed in prod
       and the reconcile/reminder jobs actually fire.
