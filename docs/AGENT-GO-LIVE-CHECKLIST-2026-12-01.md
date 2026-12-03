@@ -155,19 +155,22 @@ the deny side of cross-tenant**. These remain thinly tested:
 
 ## GATE E — Security review of the standing platform findings  *(owner call)*
 
-These are pre-existing, platform-wide (not agent-specific), documented in
-`CLAUDE.md §11`. Confirm current status before launch — some are already fixed
-(JWT secret is now env-driven), others may still be open:
+**STATUS PASS done (2026-12-03) — full table in `docs/AGENT-GATE-E-SECURITY-2026-12-03.md`.**
+Re-audited all 10 CLAUDE.md §11 findings against current code. **7 are fixed/addressed:**
+JWT secret (env), `/admin` bounce, `verifyFormToken` (fail-closed), `/license-update`
+(now admin-credential + CSRF), captcha secret + mailer EHLO, `eval()` (values
+base64-encoded = injection-proof), file-upload (weak `uploadFile` unused; live paths
+verify real MIME via finfo).
 
-- [ ] API key check permits all when the server key is unset (`modules/helpers.php`).
-- [ ] Public unauthenticated file updater (`updates.php`) — trust rests on
-      phptravels.com + GitHub + TLS.
-- [ ] `/license-update` not admin-guarded (CSRF-only).
-- [ ] Installer directory not self-removed after install.
-- [ ] File-upload MIME verification on customer uploads.
+**3 remain — all config/ops, no code defect, none agent-money-path. Owner to close
+at cutover (secrets already in `.env`):**
+- [ ] **11.3** — set the mobile-API key (`settings.app_settings.api_key`) on prod;
+      until set, `/api/*` is open (website JS exempt via `is_web_client`).
+- [ ] **11.8** — delete / web-block the `/install` directory on prod.
+- [ ] **11.9** — set the updater IP allow-list and/or `UPDATES_SECRET` on prod so a
+      random visitor can't force-advance official updates.
 
-(None of these block the *agent* money path specifically, but a prudent launch
-reviews them.)
+(None block the *agent* money path — verified independently this session.)
 
 ---
 
