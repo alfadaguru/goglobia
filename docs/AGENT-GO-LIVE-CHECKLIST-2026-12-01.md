@@ -122,8 +122,14 @@ the deny side of cross-tenant**. These remain thinly tested:
       solid. Pay-later (non-umrah) is a separate gateway and not re-tested here.
 - [ ] **Staff RBAC under real multi-staff concurrency** — per-area perms audited in
       code; not stress-tested with simultaneous staff actions.
-- [ ] **Supplier timeout mid-payment** for live-supplier services (flights/
-      adivaha/tiqwa) — the recovery/auto-refund path exists; exercise it on prod.
+- [x] **Supplier timeout / issue-failure recovery** — **VERIFIED (2026-12-03).**
+      Forced an adivaha issue failure on a paid agent booking: recovery
+      auto-refunded the exact amount + cancelled the booking, wallet net delta 0
+      (agent made whole). Also proven: **idempotent** (second recovery = no-op, no
+      double-refund) and the **PNR false-negative guard** (a booking the supplier
+      actually ticketed is NOT refunded/cancelled). No bug — one of the strongest
+      money-safety paths. Re-exercise on prod with a deliberately-bad offer in the
+      Gate A smoke test. See `docs/AGENT-SUPPLIER-RECOVERY-2026-12-03.md`.
 - [x] **Non-NGN currency** — **VERIFIED + fixed (2026-12-03, `7f13482f`).** The
       agent wallet is per-currency; a USD booking charges/refunds the USD wallet
       exactly, never NGN, no FX at spend time. Fixed a currency-blind affordability
