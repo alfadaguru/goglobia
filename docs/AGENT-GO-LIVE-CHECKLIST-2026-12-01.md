@@ -132,9 +132,18 @@ the deny side of cross-tenant**. These remain thinly tested:
       money leaked). Known narrow follow-up: `wallet_spend` applies the base-currency
       credit line to any-currency debits — only bites with credit-line + non-base
       booking; tracked in `docs/AGENT-NONNGN-CURRENCY-2026-12-03.md`.
-- [ ] **Background jobs scheduled** — crons are centralised to one `/cron/run`
-      (`cron_registry.php`); confirm the single crontab line is installed in prod
-      and the reconcile/reminder jobs actually fire.
+- [~] **Background jobs scheduled** — **VERIFIED in dev (2026-12-03).** 23 jobs in
+      `cron_registry()`, dispatched by `cron_dispatch()` with per-job heartbeat
+      due-tracking; `/cron/run` returns `{ran,skipped,errors}` HTTP 200; all 8
+      money-safety jobs (pay_later/umrah_holds/supplier_earnings/refund_retry/
+      bm_stranded_issue/adivaha_reconcile/tiqwa_complete/currency_rates) ran within
+      minutes; two rapid calls proved **no double-run** (just-run job = `not_due`);
+      0 errors. The 4 non-running jobs are `enabled:false` (opt-in PMS) or daily-
+      interval — not defects. **REMAINING PROD ACTION (ops):** the self-tick fires on
+      page loads, so a LOW-TRAFFIC prod site needs the crontab line installed:
+      `* * * * * curl -s "https://<host>/cron/run" >/dev/null 2>&1` — then confirm
+      the money jobs advance with zero traffic. See
+      `docs/AGENT-CRON-VERIFY-2026-12-03.md`.
 
 ---
 
