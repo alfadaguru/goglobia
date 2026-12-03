@@ -443,55 +443,22 @@ if (($_POST['action'] ?? '') === 'install') {
             }
         }
 
-        // 1) Optional IP allow-list.
-        $ipAllowed = true;
+        // OPTIONAL IP allow-list only. The updater runs by default (no secret needed,
+        // local or online). If — and only if — the operator explicitly sets
+        // UPDATES_ALLOWED_IPS in .env, installs are limited to those IPs. An optional
+        // UPDATES_SECRET is still honoured as an ALTERNATIVE way to pass an IP-restricted
+        // gate, but nothing is required when neither is configured. The content still
+        // comes only from the pinned official repo commit (it cannot inject arbitrary
+        // files), and the per-IP/global rate limit below prevents hammering.
         if ($allowIps !== '') {
             $list = array_filter(array_map('trim', explode(',', $allowIps)));
             $ipAllowed = in_array($clientIp, $list, true);
-        }
-
-        // 1b) SECURITY (F-07): shared-secret gate. This installer is bootstrap-
-        // independent (it must run even when the app fatals), so it cannot use the
-        // normal admin session. When the operator sets UPDATES_SECRET in .env, an
-        // install MUST present it (POST `secret` field or X-Updates-Secret header),
-        // compared constant-time. Set UPDATES_SECRET (and/or UPDATES_ALLOWED_IPS) in
-        // production to stop an anonymous visitor from force-advancing updates /
-        // triggering file deletions + migrations. With neither configured, behaviour
-        // is unchanged (back-compat) but the gap is logged.
-        $providedSecret = (string)($_POST['secret'] ?? $_SERVER['HTTP_X_UPDATES_SECRET'] ?? '');
-        $secretOk = ($updSecret === '') ? null : hash_equals($updSecret, $providedSecret);
-
-        // LOCAL/DEV BYPASS: on a loopback or dev host, skip the secret gate entirely so
-        // the updater "just works" locally (same spirit as the license localhost bypass).
-        // A real public domain still requires a guard below. Keyed on the HTTP host, not
-        // the client IP, so a LAN machine hitting the dev box is still treated as local.
-        $__updHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
-        $__updHost = preg_replace('/:\d+$/', '', $__updHost); // strip :port
-        $__isLocalHost = in_array($__updHost, ['localhost', '127.0.0.1', '::1'], true)
-            || substr($__updHost, -6) === '.local'
-            || substr($__updHost, -5) === '.test'
-            || substr($__updHost, -10) === '.localhost';
-
-        if ($__isLocalHost) {
-            // local/dev → allowed, no secret needed. (Fall through to install.)
-        } elseif ($allowIps !== '' || $updSecret !== '') {
-            // At least one guard is configured → require it to pass.
-            $pass = ($allowIps !== '' && $ipAllowed) || ($updSecret !== '' && $secretOk === true);
-            if (!$pass) {
+            $providedSecret = (string)($_POST['secret'] ?? $_SERVER['HTTP_X_UPDATES_SECRET'] ?? '');
+            $secretOk = ($updSecret !== '' && hash_equals($updSecret, $providedSecret));
+            if (!$ipAllowed && !$secretOk) {
                 http_response_code(403);
-                upd_json(['success' => false, 'message' => 'Updates are restricted. Provide an authorised IP or the update secret.']);
+                upd_json(['success' => false, 'message' => 'Updates are restricted to authorised IPs.']);
             }
-        } else {
-            // SECURITY (F-07, hardened 2026-12-01): FAIL CLOSED. This installer is
-            // public-by-design (bootstrap-independent, no admin session), so with
-            // NO guard configured an anonymous visitor could force-advance official
-            // commits, delete 'removed' files, and run migrations. Rather than
-            // proceed (the old back-compat behaviour), block the install until the
-            // operator configures at least one guard in .env. Listing/status GETs
-            // are unaffected — only the install action reaches here.
-            error_log('SECURITY (F-07): /updates install BLOCKED — neither UPDATES_SECRET nor UPDATES_ALLOWED_IPS is set in .env. clientIp=' . $clientIp);
-            http_response_code(403);
-            upd_json(['success' => false, 'message' => 'Updates are locked. Set UPDATES_SECRET (or UPDATES_ALLOWED_IPS) in your .env to enable the updater.']);
         }
 
         // 2) Rate limit: max 5 install requests per 60s per IP, and 15 global.
@@ -889,23 +856,6 @@ $startDate    = upd_start_date();
                 Install All Updates (<?= $pendingCount ?>)
             </button>
             <?php endif; ?>
-        </div>
-    </div>
-
-    <!-- Update secret (required when UPDATES_SECRET is set in .env; typed each session,
-         never stored). The install endpoint fails closed without it. -->
-    <div class="mb-6 bg-slate-50 border border-slate-200 rounded-lg p-4">
-        <label for="updSecret" class="block text-sm font-medium text-slate-700 mb-1">
-            Update secret
-        </label>
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-            <input type="password" id="updSecret" autocomplete="off" spellcheck="false"
-                placeholder="Paste your UPDATES_SECRET to enable installs"
-                class="w-full sm:max-w-md rounded-md border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-slate-400">
-            <span class="text-xs text-slate-500">
-                Required if <code class="font-mono">UPDATES_SECRET</code> is set in
-                <code class="font-mono">.env</code>. Not stored — re-enter each session.
-            </span>
         </div>
     </div>
 
