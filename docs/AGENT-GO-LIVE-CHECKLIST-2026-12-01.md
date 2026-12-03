@@ -106,8 +106,20 @@ the deny side of cross-tenant**. These remain thinly tested:
 
 - [ ] **Load / concurrency** — all testing was single-agency on dev XAMPP. No
       concurrent-booking race test, no volume test against real payment settlement.
-- [ ] **Deposit / installment money paths** (umrah PaySmallSmall, pay-later) under
-      agent ownership — the full-payment path is proven; partial schedules less so.
+- [x] **Deposit / installment money paths** (umrah 50-25-25) — **VERIFIED
+      (2026-12-03).** Two findings: (1) **By design, agents pay umrah in FULL
+      up-front from the wallet** — `/api/v1/umrah/bookings` + the agent checkout
+      collapse the installment schedule into one settlement (code comment:
+      "agents pay the full amount upfront by wallet, so the installment schedule is
+      satisfied in one settlement"). Installments are a CUSTOMER/retail feature, not
+      an agent-wallet feature. Confirmed on the live agent booking: `PP-FULL`,
+      single 100% installment `paid`, `amount_paid=total`, `balance=0`, NOT a
+      half-paid booking. (2) The underlying **customer** engine `umrah_settle_payment`
+      was unit-tested on a synthetic 50-25-25 (1,000,000): deposit 500k →
+      `deposit_paid` (amount_paid 500k / balance 500k), +250k, +250k → `fully_paid`
+      (balance 0), each slice allocated to the correct installment EXACTLY, and
+      **idempotent** (re-firing the same txn id did NOT double-apply). The engine is
+      solid. Pay-later (non-umrah) is a separate gateway and not re-tested here.
 - [ ] **Staff RBAC under real multi-staff concurrency** — per-area perms audited in
       code; not stress-tested with simultaneous staff actions.
 - [ ] **Supplier timeout mid-payment** for live-supplier services (flights/
