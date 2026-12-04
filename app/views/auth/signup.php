@@ -332,7 +332,18 @@
 </div>
 
 <script>
-$(document).ready(() => $('#first_name').focus());
+// Vanilla JS (jQuery is loaded with `defer`, so `$` is NOT available to an inline
+// script that runs during parse — using it here threw "$ is not defined", which
+// aborted inline init and left the signup form unable to submit). Focus the first
+// field without any library dependency.
+(function () {
+  var focusFirst = function () { var el = document.getElementById('first_name'); if (el) el.focus(); };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', focusFirst);
+  } else {
+    focusFirst();
+  }
+})();
 </script>
 
 <style>[x-cloak]{display:none!important}</style>

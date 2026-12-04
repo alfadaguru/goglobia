@@ -18,7 +18,7 @@ $statusChip = static function ($s) {
 };
 ?>
 
-<div class="bg" x-data="priceAlerts(<?= htmlspecialchars(json_encode($__alerts), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($__watchable), ENT_QUOTES) ?>, <?= json_encode($alertsData['currency'] ?? 'USD') ?>)">
+<div class="bg" x-data="priceAlerts(<?= htmlspecialchars(json_encode($__alerts), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($__watchable), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($alertsData['currency'] ?? 'USD'), ENT_QUOTES) ?>)">
    <div class="flex gap-5 container mb-8">
 
       <div class="flex-shrink-0">

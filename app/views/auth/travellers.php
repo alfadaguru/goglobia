@@ -188,7 +188,7 @@ $__travellers = $travellersData['travellers'] ?? [];
          <p class="text-sm text-red-600 mt-3" x-show="err" x-text="err"></p>
          <div class="flex justify-end gap-2 mt-5">
             <button type="button" class="btn light" @click="modal=false">Cancel</button>
-            <button type="button" class="btn primary inline-flex items-center gap-2" :disabled="busy || !form.first_name.trim()" @click="save()">
+            <button type="button" class="btn primary inline-flex items-center gap-2" :disabled="busy || !(form.first_name || '').trim()" @click="save()">
                <span class="material-symbols-outlined text-lg" x-show="!busy">save</span>
                <span x-text="busy ? 'Saving…' : 'Save traveller'"></span>
             </button>
@@ -222,7 +222,7 @@ function savedTravellers(initial) {
          this.err=''; this.modal = true;
       },
       async save() {
-         if (!this.form.first_name.trim()) return;
+         if (!(this.form.first_name || '').trim()) return;
          this.busy = true; this.err='';
          try {
             const res = await fetch('<?= root ?>travellers/save', {
