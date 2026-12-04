@@ -1290,8 +1290,10 @@ function visaBookingForm() {
             try {
                 const fd = new FormData();
                 fd.append('file', file); fd.append('field_type', 'passport_copy'); fd.append('traveler_index', index);
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
+                fd.append('csrf_token', csrf);
                 // reuse the existing visa upload endpoint; store under visa_photo
-                const r = await fetch('<?= root ?>api/visa/upload-document', { method: 'POST', body: fd });
+                const r = await fetch('<?= root ?>api/visa/upload-document', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf } });
                 const d = await r.json();
                 if (d.success) {
                     this.travelers[index].visa_photo = d.file_path;
@@ -1415,11 +1417,14 @@ function visaBookingForm() {
             formData.append('file', file);
             formData.append('field_type', fieldType);
             formData.append('traveler_index', travelerIndex);
+            const uploadCsrf = document.querySelector('meta[name="csrf-token"]')?.content || '<?= CSRF::getToken() ?>';
+            formData.append('csrf_token', uploadCsrf);
 
             try {
                 const response = await fetch('<?= root ?>api/visa/upload-document', {
                     method: 'POST',
-                    body: formData
+                    body: formData,
+                    headers: { 'X-CSRF-Token': uploadCsrf }
                 });
 
                 const data = await response.json();

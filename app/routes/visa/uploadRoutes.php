@@ -11,8 +11,19 @@
 // ============================================================================
 $router->post('/api/visa/upload-document', function () use ($SECURE) {
     header('Content-Type: application/json');
-    
+
     try {
+        // CSRF: this is a state-changing, customer-facing upload (writes a file to disk
+        // and records a session grant). Validate the token for parity with the peer
+        // /api/visa/booking/save-draft endpoint and defense-in-depth. The token arrives
+        // as a multipart field or the X-CSRF-TOKEN header.
+        $csrfToken = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if (!CSRF::validateToken($csrfToken)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid security token']);
+            exit;
+        }
+
         // Check if file was uploaded
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             throw new Exception('No file uploaded or upload error occurred');
