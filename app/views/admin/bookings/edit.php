@@ -2061,7 +2061,19 @@ $countries = $db->select('countries', ['iso', 'nicename'], ['ORDER' => ['nicenam
                             <div class="flex items-center gap-3 bg-slate-50 border-b border-slate-200 px-4 py-2.5">
                                 <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-100 text-blue-700 text-xs font-bold"><?= $paxNum ?></span>
                                 <span class="text-sm font-semibold text-slate-700"><?= $paxLabel ?> <?= $paxNum ?></span>
-                                <span class="ml-auto inline-flex items-center px-2 py-0.5 rounded text-xs font-medium <?= $badgeCls ?>"><?= $paxLabel ?></span>
+                                <!-- PASSENGER TYPE (editable): lets an admin correct a mislabeled
+                                     passenger — e.g. a child booked into an adult slot, which the
+                                     airline rejects ("adults must be 12+") no matter the DOB. The
+                                     serialiser re-keys the traveller to the chosen type on Save. -->
+                                <label class="ml-auto flex items-center gap-1 text-xs text-slate-500">
+                                    <span>Type</span>
+                                    <select class="select select-sm py-1 h-auto text-xs font-medium"
+                                            x-model="pax['<?= $jsPaxKey ?>']._type">
+                                        <option value="adult">Adult (12+)</option>
+                                        <option value="child">Child (2–11)</option>
+                                        <option value="infant">Infant (under 2)</option>
+                                    </select>
+                                </label>
                             </div>
 
                             <div class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -2461,26 +2473,41 @@ function ferriesTravellersEditor(initial) {
 }
 
 function flightTravellersEditor(initial) {
+    // Seed each passenger with a `_type` derived from its stored key so the admin can
+    // CORRECT a mislabeled passenger (e.g. a child that was booked into an adult_ slot,
+    // which makes the airline reject "adults must be 12+" no matter the DOB). The
+    // serialiser re-keys passengers by their chosen type on Save.
+    const seeded = JSON.parse(JSON.stringify(initial));
+    for (const k in seeded) {
+        if (k === 'primary_guest') continue;
+        if (!seeded[k] || typeof seeded[k] !== 'object') continue;
+        seeded[k]._type = /^child/.test(k) ? 'child' : /^infant/.test(k) ? 'infant' : 'adult';
+    }
     return {
-        pax: JSON.parse(JSON.stringify(initial)),
+        pax: seeded,
         get serialised() {
-            // Rebuild computed dob / passport_expiry from day/month/year selects.
-            // Pass the 'primary_guest' contact entry through UNTOUCHED — it is not a
-            // passenger (it has no DOB/passport inputs), so it must be preserved exactly
-            // as stored rather than recomputed or dropped. Only real passenger entries
-            // get the date recompute.
+            // Rebuild computed dob / passport_expiry from day/month/year selects AND
+            // re-key each passenger by its chosen _type (adult_0, child_0, infant_0, …),
+            // renumbering within each type. 'primary_guest' is passed through untouched.
             const out = {};
+            const counts = { adult: 0, child: 0, infant: 0 };
+            // deterministic order: keep the original iteration order
             for (const key in this.pax) {
-                const p = { ...this.pax[key] };
-                if (key !== 'primary_guest') {
-                    if (p.dob_day && p.dob_month && p.dob_year) {
-                        p.dob = p.dob_year + '-' + p.dob_month + '-' + p.dob_day;
-                    }
-                    if (p.passport_expiry_day && p.passport_expiry_month && p.passport_expiry_year) {
-                        p.passport_expiry = p.passport_expiry_year + '-' + p.passport_expiry_month + '-' + p.passport_expiry_day;
-                    }
+                if (key === 'primary_guest') { out[key] = { ...this.pax[key] }; continue; }
+                const src = this.pax[key];
+                if (!src || typeof src !== 'object') { continue; }
+                const p = { ...src };
+                if (p.dob_day && p.dob_month && p.dob_year) {
+                    p.dob = p.dob_year + '-' + p.dob_month + '-' + p.dob_day;
                 }
-                out[key] = p;
+                if (p.passport_expiry_day && p.passport_expiry_month && p.passport_expiry_year) {
+                    p.passport_expiry = p.passport_expiry_year + '-' + p.passport_expiry_month + '-' + p.passport_expiry_day;
+                }
+                const type = (p._type === 'child' || p._type === 'infant') ? p._type : 'adult';
+                delete p._type; // not stored on the passenger itself
+                const newKey = type + '_' + counts[type];
+                counts[type]++;
+                out[newKey] = p;
             }
             return JSON.stringify(out);
         }

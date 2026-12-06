@@ -184,6 +184,28 @@ $router->post(admin.'/bookings/edit/(.*)', function ($invoice_id) use ($SECURE,$
     // Update travellers if provided
     if (isset($_POST['travellers'])) {
         $data['travellers'] = $_POST['travellers'];
+
+        // RECOUNT adult/child/infant from the (possibly re-keyed) travellers, so a
+        // passenger whose TYPE was corrected on this screen (e.g. a child moved out of
+        // an adult_ slot) is reflected in the stored counts the supplier issue reads.
+        // Flights only — other services don't carry these per-type passenger counts.
+        if (strtolower((string) ($booking['module_type'] ?? '')) === 'flights') {
+            $__trav = json_decode((string) $_POST['travellers'], true);
+            if (is_array($__trav)) {
+                $__a = 0; $__c = 0; $__i = 0;
+                foreach ($__trav as $__k => $__v) {
+                    if (!is_array($__v) || $__k === 'primary_guest') { continue; }
+                    if (strpos((string) $__k, 'adult') === 0)      { $__a++; }
+                    elseif (strpos((string) $__k, 'child') === 0)  { $__c++; }
+                    elseif (strpos((string) $__k, 'infant') === 0) { $__i++; }
+                }
+                if (($__a + $__c + $__i) > 0) {
+                    $data['adults']  = $__a;
+                    $data['childs']  = $__c;
+                    $data['infants'] = (string) $__i;
+                }
+            }
+        }
     }
 
     // Update the booking
