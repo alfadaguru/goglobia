@@ -313,6 +313,45 @@ $router->post('flights/adivaha/issue', function () use ($db) {
         $travellers   = json_decode((string) $booking['travellers'], true);
         if (!is_array($travellers)) $travellers = [];
 
+        // PASSENGER AGE-BAND GUARD (before the live /book): Adivaha's airlines reject a
+        // passenger whose DOB doesn't match its category band (adult >= 12, child 2..11,
+        // infant < 2 ON THE TRAVEL DATE) — the key (child_0/infant_0) sets the type but
+        // the DOB is independent. Catch a genuine mismatch here with a CLEAR, actionable
+        // message instead of letting the supplier return a confusing cascade (which
+        // historically surfaced "children must be between 2 and 11" even when the real
+        // blocker was an expired trace). A name/DOB problem is likewise reported plainly.
+        // Resolve the travel date from the stored flight segments (ISO preferred).
+        $__travelIso = '';
+        $__fdForDate = is_array($booking_data['flight_data'] ?? null) ? $booking_data['flight_data'] : $booking_data;
+        $__findDate = function ($node) use (&$__findDate) {
+            if (!is_array($node)) return '';
+            if (!empty($node['departure_iso']) && strtotime((string) $node['departure_iso']) !== false) {
+                return date('Y-m-d', strtotime((string) $node['departure_iso']));
+            }
+            if (!empty($node['departure_date']) && strtotime((string) $node['departure_date']) !== false) {
+                return date('Y-m-d', strtotime((string) $node['departure_date']));
+            }
+            foreach ($node as $v) { if (is_array($v)) { $d = $__findDate($v); if ($d !== '') return $d; } }
+            return '';
+        };
+        $__travelIso = $__findDate($__fdForDate);
+        if (function_exists('flight_validate_pax_age_band')) {
+            $__ageVp = flight_validate_pax_age_band($travellers, $__travelIso);
+        } elseif (function_exists('adivaha_validate_pax_dob')) {
+            $__ageVp = adivaha_validate_pax_dob($travellers, $__travelIso);
+        } else {
+            $__ageVp = ['ok' => true, 'message' => ''];
+        }
+        if (empty($__ageVp['ok'])) {
+            echo json_encode([
+                'status'      => false,
+                'age_invalid' => true,
+                'message'     => (string) ($__ageVp['message'] ?? 'A passenger age does not match its fare type.'),
+                'invoice_id'  => $invoice_id,
+            ]);
+            exit;
+        }
+
         // Collect the (trace_id, offer_id) pair(s) for the book call, IN TRIP
         // ORDER. For a round trip Adivaha may price the sectors separately (2x) —
         // the outbound and the return each carry their OWN offer_id, and we must

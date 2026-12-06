@@ -3385,6 +3385,45 @@ function bookingEdit() {
                     const isAmadeusEnterpriseIssue = moduleType === 'flights' && module === 'amadeus_enterprise' && action === 'Issue Booking';
                     const debugLog = data.debug_log || data.support_log || '';
 
+                    // FARE/TRACE EXPIRED on Issue — the airline fare is permanently gone
+                    // (flight traces live ~15 min). The supplier returns a confusing
+                    // cascade (e.g. "search older than 15 minutes" followed by a bogus
+                    // "children must be between 2 and 11" that is NOT the real cause).
+                    // Show the real, actionable reason so staff don't chase a DOB that is
+                    // actually fine: this booking cannot be issued — refund + re-book.
+                    const traceExpired = data.trace_expired === true
+                        || /older than 15 minutes|search again to get live|fare (has )?expired|trace[_ ]?expired/i.test(errorMsg);
+                    if (action === 'Issue Booking' && traceExpired) {
+                        alert(
+                            'This fare has EXPIRED and can no longer be issued.\n\n'
+                            + 'Flight fares are held by the airline for only ~15 minutes, and this '
+                            + "booking's fare window has passed. The exact fare is gone — no amount of "
+                            + 'editing (including passenger dates of birth) can re-issue it.\n\n'
+                            + 'What to do:\n'
+                            + '  1. REFUND this booking (use Refund Request), then\n'
+                            + '  2. Create a NEW booking with a fresh live search at the current price.\n\n'
+                            + (/children must be between|infants must be|adults must be/i.test(errorMsg)
+                                ? 'Note: any "age" message in the supplier reply is noise from the expired '
+                                  + 'fare — it is NOT the reason this failed.'
+                                : '')
+                        );
+                        return;
+                    }
+
+                    // GENUINE passenger age-band problem (our pre-/book guard) — the DOB
+                    // really does not match the fare type. Clear, standalone message.
+                    if (action === 'Issue Booking' && (data.age_invalid === true
+                        || /must be between \d+ and \d+ years|must be under 2 years|adults must be 12/i.test(errorMsg))) {
+                        alert(
+                            'A passenger\'s date of birth does not match their fare type:\n\n'
+                            + errorMsg + '\n\n'
+                            + 'Correct the passenger\'s date of birth (child = 2–11, infant = under 2, '
+                            + 'adult = 12+ on the travel date) in the Travellers section and Save, '
+                            + 'or re-book with the correct passenger mix.'
+                        );
+                        return;
+                    }
+
                     if (isAmadeusEnterpriseIssue && debugLog) {
                         this.openErrorModal(errorMsg, debugLog);
                         return;

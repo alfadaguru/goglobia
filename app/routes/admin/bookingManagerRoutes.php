@@ -1097,6 +1097,30 @@ $router->post(admin . '/booking-manager/retry-issue', function () use ($SECURE, 
         }
     }
 
+    // AGE-BAND VALIDATION (flights only) — the DOB merge above checked FORMAT only. An
+    // airline rejects a passenger whose DOB doesn't match its fare type (adult >= 12,
+    // child 2..11, infant < 2 on the travel date), so re-firing issue with a still-wrong
+    // DOB just reproduces the supplier error. Catch it here with a clear message BEFORE
+    // the slow supplier loopback. (issue.php also guards this; this is the fast path.)
+    if (strtolower((string) ($booking['module_type'] ?? '')) === 'flights'
+        && function_exists('flight_validate_pax_age_band')) {
+        $__bd = json_decode((string) ($booking['booking_data'] ?? '{}'), true);
+        $__fd = is_array(($__bd['flight_data'] ?? null)) ? $__bd['flight_data'] : (is_array($__bd) ? $__bd : []);
+        $__travelIso = '';
+        $__scanDate = function ($node) use (&$__scanDate) {
+            if (!is_array($node)) return '';
+            if (!empty($node['departure_iso']) && strtotime((string) $node['departure_iso']) !== false) return date('Y-m-d', strtotime((string) $node['departure_iso']));
+            if (!empty($node['departure_date']) && strtotime((string) $node['departure_date']) !== false) return date('Y-m-d', strtotime((string) $node['departure_date']));
+            foreach ($node as $v) { if (is_array($v)) { $d = $__scanDate($v); if ($d !== '') return $d; } }
+            return '';
+        };
+        $__travelIso = $__scanDate($__fd);
+        $__ageVp = flight_validate_pax_age_band(json_decode((string) $booking['travellers'], true) ?: [], $__travelIso);
+        if (empty($__ageVp['ok'])) {
+            bmAdminJson(['status' => false, 'age_invalid' => true, 'message' => (string) ($__ageVp['message'] ?? 'A passenger age does not match its fare type.')], 422);
+        }
+    }
+
     // method is cosmetic here — bm_settle takes the issue-only recovery path for a
     // paid live booking with no PNR, and never re-charges / re-audits.
     // refund_if_fail=1 = the senior's explicit "give up and refund if it fails
