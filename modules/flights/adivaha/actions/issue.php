@@ -75,15 +75,26 @@ if (!function_exists('adivaha_validate_pax_dob')) {
      * @param array|string $travellers the booking's travellers (array or JSON string)
      * @return array{ok:bool,message:string}
      */
-    function adivaha_validate_pax_dob($travellers): array
+    function adivaha_validate_pax_dob($travellers, string $travelIso = ''): array
     {
         if (is_string($travellers)) { $travellers = json_decode($travellers, true); }
         if (!is_array($travellers)) { $travellers = []; }
 
+        // Prefer the shared helper (main-app route) when it is loaded, so the issue
+        // path, the web submit, and the API submit all enforce the SAME age bands.
+        if (function_exists('flight_validate_pax_age_band')) {
+            return flight_validate_pax_age_band($travellers, $travelIso);
+        }
+
+        // Standalone fallback (issue.php can run at the gateway without the main-app
+        // route loaded): name + DOB + the airline age band (adult >= 12, child 2..11,
+        // infant < 2) computed ON THE TRAVEL DATE (today if the travel date is absent).
+        $travelTs = ($travelIso !== '' && strtotime($travelIso) !== false) ? strtotime($travelIso) : time();
         $n = 0;
         foreach ($travellers as $paxKey => $p) {
-            if (!is_array($p) || !preg_match('/^(adult|child|infant)_\d+$/', (string) $paxKey)) { continue; }
+            if (!is_array($p) || !preg_match('/^(adult|child|infant)_\d+$/', (string) $paxKey, $cat)) { continue; }
             $n++;
+            $category = $cat[1];
             $who = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? '')) ?: ('Passenger ' . $n);
 
             if (trim((string) ($p['first_name'] ?? '')) === '' || trim((string) ($p['last_name'] ?? '')) === '') {
@@ -101,9 +112,24 @@ if (!function_exists('adivaha_validate_pax_dob')) {
             if ($dob === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dob) || strtotime($dob) === false) {
                 return ['ok' => false, 'message' => $who . ': a valid date of birth (YYYY-MM-DD) is required for this flight.'];
             }
-            // Not in the future.
             if (strtotime($dob) > time()) {
                 return ['ok' => false, 'message' => $who . ': the date of birth cannot be in the future.'];
+            }
+
+            // Age on the travel date.
+            $dobTs = strtotime($dob);
+            if ($dobTs > $travelTs) {
+                return ['ok' => false, 'message' => $who . ': the date of birth is not valid for the travel date.'];
+            }
+            $age = (int) (new DateTime('@' . $dobTs))->diff(new DateTime('@' . $travelTs))->y;
+            if ($category === 'child' && ($age < 2 || $age > 11)) {
+                return ['ok' => false, 'message' => $who . ': children must be between 2 and 11 years old on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type (adult / child / infant).'];
+            }
+            if ($category === 'infant' && $age >= 2) {
+                return ['ok' => false, 'message' => $who . ': infants must be under 2 years old on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type.'];
+            }
+            if ($category === 'adult' && $age < 12) {
+                return ['ok' => false, 'message' => $who . ': adults must be 12 or older on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type.'];
             }
         }
 

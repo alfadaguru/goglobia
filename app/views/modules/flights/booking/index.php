@@ -66,6 +66,19 @@ $children = (int) ($searchParams['childrens'] ?? 0);
 $infants = (int) ($searchParams['infants'] ?? 0);
 $cabinClass = $searchParams['cabin_class'] ?? 'economy';
 
+// AGE-BAND YEARS FOR THE DOB DROPDOWNS (airlines require child = 2..11, infant = 0..2
+// on the TRAVEL date). Compute the valid birth-year window against the departure date
+// (fall back to today if the date is missing/unparseable) so the form can only offer a
+// DOB that resolves to the correct age category. This matches the server-side guard that
+// rejects an out-of-band DOB before payment.
+$__travelYear = ($departureDate !== '' && strtotime($departureDate) !== false)
+    ? (int) date('Y', strtotime($departureDate))
+    : (int) date('Y');
+$childMaxYear = $__travelYear - 2;    // youngest child (turns 2 by travel) -> latest birth year
+$childMinYear = $__travelYear - 11;   // oldest child (11 at travel)        -> earliest birth year
+$infantMaxYear = $__travelYear;       // youngest infant (newborn)
+$infantMinYear = $__travelYear - 2;   // oldest infant (under 2 at travel)
+
 // ============================================================================
 // PRICE CALCULATIONS - EXTRACT ORIGINAL AND MARKUP PRICES (BASE CURRENCY)
 // ============================================================================
@@ -886,7 +899,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                                 </select>
                                                                 <select x-model="formData.passengers.child_<?= $childIndex ?>.dob_year"
                                                                     class="select w-[35%]" required>
-                                                                    <?php for ($y = date('Y') - 2; $y >= date('Y') - 18; $y--): ?>
+                                                                    <?php for ($y = $childMaxYear; $y >= $childMinYear; $y--): ?>
                                                                             <option value="<?= $y ?>"><?= $y ?></option>
                                                                     <?php endfor; ?>
                                                                 </select>
@@ -1038,7 +1051,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                                 <select
                                                                     x-model="formData.passengers.infant_<?= $infantIndex ?>.dob_year"
                                                                     class="select w-[35%]" required>
-                                                                    <?php for ($y = date('Y'); $y >= date('Y') - 2; $y--): ?>
+                                                                    <?php for ($y = $infantMaxYear; $y >= $infantMinYear; $y--): ?>
                                                                             <option value="<?= $y ?>"><?= $y ?></option>
                                                                     <?php endfor; ?>
                                                                 </select>

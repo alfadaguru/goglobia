@@ -581,6 +581,19 @@ $router->post('/api/flights/booking/submit', function () use ($db) {
             $passengers = $newPassengers;
         }
 
+        // PRE-PAYMENT PASSENGER AGE-BAND VALIDATION (mirror the web submit path).
+        // Reject a DOB that puts a passenger outside its category's airline age band
+        // (adult >= 12, child 2..11, infant < 2 ON THE TRAVEL DATE) BEFORE charging,
+        // so the supplier never refuses it post-payment (pay-then-refund). Shared
+        // helper defined in app/routes/flights/bookingRoutes.php (loaded before this).
+        if (function_exists('flight_validate_pax_age_band')) {
+            $__travelIso = (string) ($departureDate ?? '');
+            $__ageVp = flight_validate_pax_age_band($passengers, $__travelIso);
+            if (empty($__ageVp['ok'])) {
+                throw new Exception($__ageVp['message']);
+            }
+        }
+
         // ============================================================================
         // PRICING
         // ============================================================================

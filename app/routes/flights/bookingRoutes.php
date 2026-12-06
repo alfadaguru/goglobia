@@ -40,6 +40,107 @@ if (!function_exists('flightExtractOfferToken')) {
     }
 }
 
+if (!function_exists('flight_pax_age_on_date')) {
+    /**
+     * Whole-years age that a passenger born on $dobIso (YYYY-MM-DD) will be on the
+     * travel date $travelIso. Returns null if either date is unusable.
+     */
+    function flight_pax_age_on_date(string $dobIso, string $travelIso): ?int
+    {
+        $dobTs = strtotime($dobIso);
+        $travelTs = ($travelIso !== '' && strtotime($travelIso) !== false) ? strtotime($travelIso) : time();
+        if ($dobTs === false || $dobTs > $travelTs) { return null; }
+        $d = new DateTime('@' . $dobTs);
+        $t = new DateTime('@' . $travelTs);
+        return (int) $d->diff($t)->y;
+    }
+}
+
+if (!function_exists('flight_resolve_pax_dob')) {
+    /**
+     * Resolve a passenger's DOB to YYYY-MM-DD from the shapes the booking stores
+     * (ISO `dob`/`date_of_birth`, or split `dob_year`/`dob_month`/`dob_day`).
+     * Returns '' when no valid DOB is present.
+     */
+    function flight_resolve_pax_dob(array $p): string
+    {
+        $iso = trim((string) ($p['dob'] ?? $p['date_of_birth'] ?? ''));
+        if ($iso !== '' && preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $iso, $m)) {
+            return $m[1] . '-' . $m[2] . '-' . $m[3];
+        }
+        if (!empty($p['dob_year']) && !empty($p['dob_month']) && !empty($p['dob_day'])) {
+            $y = (string) $p['dob_year'];
+            $mo = str_pad((string) $p['dob_month'], 2, '0', STR_PAD_LEFT);
+            $da = str_pad((string) $p['dob_day'], 2, '0', STR_PAD_LEFT);
+            $dob = "$y-$mo-$da";
+            return preg_match('/^\d{4}-\d{2}-\d{2}$/', $dob) && strtotime($dob) !== false ? $dob : '';
+        }
+        return '';
+    }
+}
+
+if (!function_exists('flight_validate_pax_age_band')) {
+    /**
+     * REJECT-ON-MISMATCH age-band guard for flights. Each passenger is keyed
+     * adult_N / child_N / infant_N; the airline (and Adivaha/Tiqwa) require, ON THE
+     * TRAVEL DATE: adult >= 12, child 2..11, infant 0..1 (under 2). A DOB that puts a
+     * passenger outside their category's band is rejected BEFORE payment so the
+     * customer is never charged for a booking the supplier will refuse at /book.
+     *
+     * Validates name + DOB presence/format/not-future as well (superset of the older
+     * per-supplier checks). Returns ['ok'=>bool,'message'=>string].
+     *
+     * @param array|string $travellers keyed passengers
+     * @param string       $travelIso  departure date YYYY-MM-DD (age computed against it)
+     */
+    function flight_validate_pax_age_band($travellers, string $travelIso = ''): array
+    {
+        if (is_string($travellers)) { $travellers = json_decode($travellers, true); }
+        if (!is_array($travellers)) { $travellers = []; }
+
+        $n = 0;
+        foreach ($travellers as $paxKey => $p) {
+            if (!is_array($p) || !preg_match('/^(adult|child|infant)_\d+$/', (string) $paxKey, $cat)) { continue; }
+            $n++;
+            $category = $cat[1]; // adult | child | infant
+            $who = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? '')) ?: ('Traveller ' . $n);
+
+            if (trim((string) ($p['first_name'] ?? '')) === '' || trim((string) ($p['last_name'] ?? '')) === '') {
+                return ['ok' => false, 'message' => $who . ': first and last name are required.'];
+            }
+
+            $dob = flight_resolve_pax_dob($p);
+            if ($dob === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dob) || strtotime($dob) === false) {
+                return ['ok' => false, 'message' => $who . ': a valid date of birth (YYYY-MM-DD) is required for this flight.'];
+            }
+            if (strtotime($dob) > time()) {
+                return ['ok' => false, 'message' => $who . ': the date of birth cannot be in the future.'];
+            }
+
+            $age = flight_pax_age_on_date($dob, $travelIso);
+            if ($age === null) {
+                return ['ok' => false, 'message' => $who . ': the date of birth is not valid for the travel date.'];
+            }
+
+            // Airline age bands on the travel date.
+            if ($category === 'child' && ($age < 2 || $age > 11)) {
+                return ['ok' => false, 'message' => $who . ': children must be between 2 and 11 years old on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type (adult / child / infant).'];
+            }
+            if ($category === 'infant' && $age >= 2) {
+                return ['ok' => false, 'message' => $who . ': infants must be under 2 years old on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type.'];
+            }
+            if ($category === 'adult' && $age < 12) {
+                return ['ok' => false, 'message' => $who . ': adults must be 12 or older on the travel date. This passenger would be ' . $age . '. Please search again with the correct passenger type.'];
+            }
+        }
+
+        if ($n === 0) {
+            return ['ok' => false, 'message' => 'No passengers found for this booking.'];
+        }
+        return ['ok' => true, 'message' => ''];
+    }
+}
+
 if (!function_exists('flightResolveBookingData')) {
     /**
      * Prefer top-level flight_data.booking_data; fall back to first segment booking_data.
@@ -1050,6 +1151,23 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             }
         }
 
+        // PRE-PAYMENT PASSENGER AGE-BAND VALIDATION (all suppliers). Run this BEFORE the
+        // supplier revalidate call so a wrong DOB (e.g. a "child" whose DOB makes them an
+        // adult) is rejected INSTANTLY with a clear message, instead of after a slow live
+        // re-quote and — worse — after payment at the supplier /book (pay-then-refund).
+        // Airlines require, on the TRAVEL date: adult >= 12, child 2..11, infant < 2.
+        // Shared helper keeps this in sync with the API path + adivaha issue.php.
+        if (function_exists('flight_validate_pax_age_band')) {
+            $__travelIso = (string) (
+                ($draftData['search_params']['departure_date'] ?? null)
+                ?? ($flightData['departure_date'] ?? '')
+            );
+            $__ageVp = flight_validate_pax_age_band($passengers, $__travelIso);
+            if (empty($__ageVp['ok'])) {
+                throw new Exception($__ageVp['message']);
+            }
+        }
+
         $alreadyRevalidated = !empty($flightData['revalidated']);
         $revalidateFile = __DIR__ . '/../../../modules/flights/' . strtolower($supplierName) . '/revalidate.php';
 
@@ -1416,40 +1534,7 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             }
         }
 
-        // PRE-PAYMENT PASSENGER VALIDATION (Adivaha, A-03) — Adivaha's airlines ALWAYS
-        // require a valid DOB per passenger; a missing DOB only fails at the
-        // post-payment /book 422 → auto-refund (pay, then refunded). Validate DOB here
-        // BEFORE charging. Passport/PAN are route-dependent and filled accurately at
-        // issue from the live `compliance` flag, so they do NOT block checkout.
-        //
-        // The validation is inline (not a require of the adivaha module) because both
-        // adivaha module files register routes / `global $router` at top level and are
-        // unsafe to lazy-load from this main-app route. The same logic lives in
-        // adivaha_validate_pax_dob() (issue.php) for the issue path; keep them in sync.
-        if (strtolower((string) $supplierName) === 'adivaha') {
-            $__adN = 0;
-            foreach ((array) $passengers as $__pxKey => $__px) {
-                if (!is_array($__px) || !preg_match('/^(adult|child|infant)_\d+$/', (string) $__pxKey)) { continue; }
-                $__adN++;
-                $__who = trim((string) ($__px['first_name'] ?? '') . ' ' . (string) ($__px['last_name'] ?? '')) ?: ('Passenger ' . $__adN);
-                if (trim((string) ($__px['first_name'] ?? '')) === '' || trim((string) ($__px['last_name'] ?? '')) === '') {
-                    throw new Exception($__who . ': first and last name are required.');
-                }
-                $__dob = '';
-                $__isoDob = trim((string) ($__px['dob'] ?? $__px['date_of_birth'] ?? ''));
-                if ($__isoDob !== '' && preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $__isoDob, $__m)) {
-                    $__dob = $__m[1] . '-' . $__m[2] . '-' . $__m[3];
-                } elseif (!empty($__px['dob_year']) && !empty($__px['dob_month']) && !empty($__px['dob_day'])) {
-                    $__dob = $__px['dob_year'] . '-' . str_pad((string) $__px['dob_month'], 2, '0', STR_PAD_LEFT) . '-' . str_pad((string) $__px['dob_day'], 2, '0', STR_PAD_LEFT);
-                }
-                if ($__dob === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $__dob) || strtotime($__dob) === false) {
-                    throw new Exception($__who . ': a valid date of birth (YYYY-MM-DD) is required for this flight.');
-                }
-                if (strtotime($__dob) > time()) {
-                    throw new Exception($__who . ': the date of birth cannot be in the future.');
-                }
-            }
-        }
+        // (Age-band validation already ran earlier, before the supplier revalidate.)
 
         // Insert into bookings table
         $db->insert('bookings', [
