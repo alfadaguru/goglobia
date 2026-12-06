@@ -122,11 +122,14 @@ $svcIcons = [
           </label>
           <?php elseif (!$isHotel): ?>
           <label class="form-control"><span class="form-label">Trip type</span>
-            <select class="select input" x-model="live.type">
-              <option value="oneway">One way</option><option value="return">Round trip</option>
+            <select class="select input" x-model="live.type" @change="if(live.type==='multicity'&&(!live.legs||!live.legs.length)) initLegs()">
+              <option value="oneway">One way</option><option value="return">Round trip</option><option value="multicity">Multi-city</option>
             </select>
           </label>
           <div></div>
+          <!-- ONEWAY / RETURN: single From/To/Depart(/Return) -->
+          <template x-if="live.type!=='multicity'">
+            <div class="contents">
           <!-- From airport (autocomplete against flights_airports) -->
           <div class="form-control relative">
             <span class="form-label">From</span>
@@ -155,6 +158,24 @@ $svcIcons = [
           </div>
           <label class="form-control"><span class="form-label">Depart</span><input type="date" class="input" x-model="live.departure_date"></label>
           <label class="form-control" x-show="live.type==='return'"><span class="form-label">Return</span><input type="date" class="input" x-model="live.return_date"></label>
+            </div>
+          </template>
+          <!-- MULTI-CITY: N legs, each From(code)/To(code)/Date. Codes are typed
+               directly (3-letter IATA) to keep the dynamic builder simple; the
+               supplier search reads routes=[{from,to,date},...]. -->
+          <template x-if="live.type==='multicity'">
+            <div class="sm:col-span-2 lg:col-span-3 space-y-2">
+              <template x-for="(leg,li) in (live.legs||[])" :key="li">
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end border border-slate-200 rounded-lg p-2">
+                  <label class="form-control"><span class="form-label" x-text="'Leg '+(li+1)+' From'"></span><input class="input uppercase" maxlength="3" x-model="leg.from" placeholder="LOS"></label>
+                  <label class="form-control"><span class="form-label">To</span><input class="input uppercase" maxlength="3" x-model="leg.to" placeholder="ABV"></label>
+                  <label class="form-control"><span class="form-label">Date</span><input type="date" class="input" x-model="leg.date"></label>
+                  <div class="flex gap-1"><button type="button" class="btn outline sm" @click="live.legs.splice(li,1)" x-show="live.legs.length>2"><span class="material-symbols-outlined">delete</span></button></div>
+                </div>
+              </template>
+              <button type="button" class="btn outline sm" @click="live.legs.push({from:'',to:'',date:''})" x-show="(live.legs||[]).length<6"><span class="material-symbols-outlined">add</span>Add leg</button>
+            </div>
+          </template>
           <label class="form-control"><span class="form-label">Adults</span><input type="number" min="1" class="input" x-model.number="live.adults"></label>
           <label class="form-control"><span class="form-label">Children</span><input type="number" min="0" class="input" x-model.number="live.children"></label>
           <label class="form-control"><span class="form-label">Infants</span><input type="number" min="0" class="input" x-model.number="live.infants"></label>
@@ -930,7 +951,7 @@ function bookingMgr() {
     isSenior: <?= !empty($bm['is_senior']) ? 'true' : 'false' ?>,
 
     mode: 'manual',
-    live: { type:'oneway', origin:'', destination:'', destination_country:'', origin_country_flt:'', destination_country_flt:'', departure_date:'', return_date:'', adults:1, children:0, infants:0, class:'economy', rooms:1, checkin:'', checkout:'', nationality:'', currency:'',
+    live: { type:'oneway', origin:'', destination:'', destination_country:'', origin_country_flt:'', destination_country_flt:'', departure_date:'', return_date:'', legs:[], adults:1, children:0, infants:0, class:'economy', rooms:1, checkin:'', checkout:'', nationality:'', currency:'',
             car_pickup_location:'', car_dropoff_location:'', car_pickup_date:'', car_pickup_time:'10:00', car_dropoff_date:'', car_dropoff_time:'10:00', car_driver_age:30, car_driver_country:'',
             esim_country:'', esim_type:'global' },
     // Per-room occupancy for HOTEL live search (mirrors the customer stays widget).
@@ -1175,6 +1196,9 @@ function bookingMgr() {
     fmtDate(d){ if(!d) return ''; const p=String(d).split('-'); return (p.length===3)?`${p[2]}-${p[1]}-${p[0]}`:d; },
 
     searchErr(msg){ this.searchMsg=msg; return false; },
+    // Seed two blank legs when the staff first switches to Multi-city, prefilling
+    // the first leg's From from a one-way origin already typed (small convenience).
+    initLegs(){ this.live.legs=[{from:(this.live.origin||'').toUpperCase(),to:(this.live.destination||'').toUpperCase(),date:this.live.departure_date||''},{from:'',to:'',date:''}]; },
     async runSearch(){
       this.searchMsg='';  // clear any prior inline search message
       if(this.service==='esim'){
@@ -1188,9 +1212,14 @@ function bookingMgr() {
       } else if(this.isHotel){
         if(!this.live.destination){ return this.searchErr('Pick a destination city.'); }
         if(!this.live.checkin||!this.live.checkout){ return this.searchErr('Pick check-in and check-out dates.'); }
+      } else if(this.live.type==='multicity'){
+        const legs=(this.live.legs||[]).filter(l=>(l.from||'').trim()&&(l.to||'').trim()&&(l.date||'').trim());
+        if(legs.length<2){ return this.searchErr('Multi-city needs at least 2 complete legs (From, To, Date each).'); }
+        if(legs.some(l=>(l.from||'').toUpperCase()===(l.to||'').toUpperCase())){ return this.searchErr('A leg cannot have the same From and To.'); }
       } else {
         if(!this.live.origin||!this.live.destination){ return this.searchErr('Pick a From and To airport.'); }
         if(!this.live.departure_date){ return this.searchErr('Pick a departure date.'); }
+        if(this.live.type==='return'&&!this.live.return_date){ return this.searchErr('Pick a return date for a round trip.'); }
       }
       if(!this.suppliers.length){ return this.searchErr('No live suppliers are enabled.'); }
       this.searching=true; this.searched=false; this.results=[]; this.searchErrors=[]; this.selectedOffer=null; this.selectedRaw=null; this.selectedGroup=null; this.selectedRoom=null; this.selectedOption=null;
@@ -1232,6 +1261,18 @@ function bookingMgr() {
             children:roomsData.reduce((s,r)=>s+r.children,0),
             rooms_data:JSON.stringify(roomsData),
             nationality:(this.live.nationality||'').toUpperCase(), currency:this.live.currency||this.baseCurrency };
+      } else if(this.live.type==='multicity'){
+        // Multi-city: suppliers (adivaha/tiqwa) read routes=[{from,to,date},...].
+        // The BM gateway has its own session so we MUST send routes as a POST
+        // param (the website relies on $_SESSION['multicity_routes'], unavailable
+        // here). Dates are DD-MM-YYYY like every other flight param.
+        const legs=(this.live.legs||[]).filter(l=>(l.from||'').trim()&&(l.to||'').trim()&&(l.date||'').trim())
+                     .map(l=>({ from:(l.from||'').toUpperCase().trim(), to:(l.to||'').toUpperCase().trim(), date:this.fmtDate(l.date) }));
+        base = { service:this.service, type:'multicity', class:this.live.class,
+            origin:legs[0].from, destination:legs[legs.length-1].to,
+            departure_date:legs[0].date, routes:JSON.stringify(legs),
+            adults:this.live.adults, childrens:this.live.children, infants:(this.live.infants||0),
+            currency:this.live.currency||this.baseCurrency };
       } else {
         base = { service:this.service, origin:this.live.origin, destination:this.live.destination, type:this.live.type,
             class:this.live.class, departure_date:this.fmtDate(this.live.departure_date),
