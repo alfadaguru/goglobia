@@ -130,8 +130,15 @@ $router->post('flights/tiqwa/issue', function () use ($db) {
         $flightId = trim((string) (
             $booking_data['flight_id'] ?? $booking_data['offer_id'] ?? $booking_data['booking_token'] ?? ''
         ));
+        // Admin Booking Manager (LIVE) stores the raw offer card AS flight_data, so
+        // the handle sits DIRECTLY on flight_data.{flight_id|offer_id|booking_token}
+        // (one level, no nested booking_data). Without this the BM-created live Tiqwa
+        // booking paid-then-failed to issue with "Flight offer not found".
+        if ($flightId === '') {
+            $flightId = trim((string) ($fd['flight_id'] ?? $fd['offer_id'] ?? $fd['booking_token'] ?? ''));
+        }
         // The real booking-page draft nests the offer id one level deeper, at
-        // flight_data.booking_data.{flight_id|offer_id|booking_token} — check that FIRST
+        // flight_data.booking_data.{flight_id|offer_id|booking_token} — check that too
         // (this is where the web funnel actually stores it; the top-level keys above are
         // empty for a normal web booking, which caused "Flight offer not found" -> a
         // paid-then-auto-refunded booking with no ticket).
