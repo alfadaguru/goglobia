@@ -758,8 +758,27 @@ $svcIcons = [
         <div class="space-y-2">
           <template x-for="(p,i) in pax" :key="i">
             <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 items-end border border-slate-200 rounded-lg p-2">
+              <?php if ($svc === 'flights'): ?>
+              <!-- PASSENGER TYPE is editable: the airline fare band is derived from
+                   this (adult >= 12, child 2..11, infant < 2 on the travel date). A
+                   child mistakenly left as "Adult" is rejected at issue AFTER payment
+                   ("adults must be 12 or older … would be N"), so make it a one-click
+                   fix here. Changing it resets Title to a sensible default. -->
+              <label class="form-control"><span class="form-label">Type</span>
+                <select class="select input font-semibold"
+                        :class="p.type==='child'?'border-amber-400 text-amber-700':(p.type==='infant'?'border-sky-400 text-sky-700':'')"
+                        x-model="p.type"
+                        @change="p.title=(p.type==='child'||p.type==='infant')?'Mstr':'Mr'">
+                  <option value="adult">Adult (12+)</option>
+                  <option value="child">Child (2–11)</option>
+                  <option value="infant">Infant (under 2)</option>
+                </select></label>
+              <label class="form-control"><span class="form-label">Title</span>
+                <select class="select input" x-model="p.title"><option>Mr</option><option>Mrs</option><option>Ms</option><option>Miss</option><option>Mstr</option></select></label>
+              <?php else: ?>
               <label class="form-control"><span class="form-label" x-text="p.type==='infant'?'Infant':(p.type==='child'?'Child':'Adult')"></span>
                 <select class="select input" x-model="p.title"><option>Mr</option><option>Mrs</option><option>Ms</option><option>Miss</option><option>Mstr</option></select></label>
+              <?php endif; ?>
               <label class="form-control"><span class="form-label">First</span><input class="input" x-model="p.first_name"></label>
               <label class="form-control"><span class="form-label">Last</span><input class="input" x-model="p.last_name"></label>
               <div class="flex gap-1 items-end">
@@ -1722,6 +1741,20 @@ function bookingMgr() {
         const noDob=this.pax.filter(p=>p.type!=='infant' && !((p.dob||'').trim()))
                             .map(p=>((p.first_name||'')+' '+(p.last_name||'')).trim()||'a passenger');
         if(noDob.length){ return this.formErr('Add a date of birth for: '+noDob.join(', ')+' — the airline needs it to issue the ticket.'); }
+        // AGE-BAND vs TYPE: the airline derives the fare band from the passenger's
+        // Type (adult 12+, child 2–11, infant <2 on the travel date). A child left
+        // in an "Adult" row is rejected at issue AFTER payment. Catch the mismatch
+        // here with a message that names the real fix (change the Type).
+        const travIso=(this.live.departure_date||'').trim();  // <input type=date> is already YYYY-MM-DD
+        const ageOn=(dob,iso)=>{ if(!dob) return null; const b=new Date(dob+'T00:00:00'); const t=(iso?new Date(iso+'T00:00:00'):new Date()); if(isNaN(b)||isNaN(t)) return null; let a=t.getFullYear()-b.getFullYear(); const m=t.getMonth()-b.getMonth(); if(m<0||(m===0&&t.getDate()<b.getDate())) a--; return a; };
+        for(const p of this.pax){
+          const who=((p.first_name||'')+' '+(p.last_name||'')).trim()||'a passenger';
+          const age=ageOn((p.dob||'').trim(), travIso);
+          if(age===null) continue;
+          if(p.type==='adult'  && age<12){ return this.formErr(who+': this passenger is '+age+' on the travel date — too young for an Adult. Change their Type to Child (2–11) or Infant (under 2).'); }
+          if(p.type==='child'  && (age<2||age>11)){ return this.formErr(who+': a Child must be 2–11 on the travel date (this one is '+age+'). Change their Type to '+(age<2?'Infant':'Adult')+'.'); }
+          if(p.type==='infant' && age>=2){ return this.formErr(who+': an Infant must be under 2 on the travel date (this one is '+age+'). Change their Type to Child.'); }
+        }
       }
       if(this.mode==='live' && this.isHotel){
         if(!this.hotelPicksComplete()){

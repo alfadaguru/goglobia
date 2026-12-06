@@ -535,6 +535,40 @@ $router->post(admin . '/booking-manager/create', function () use ($SECURE, $db) 
                     ], 422);
                 }
             }
+            // AGE-BAND gate (flights, live) — a passenger's DOB must match the slot
+            // it was entered in (adult >= 12, child 2..11, infant < 2 on the travel
+            // date). If the admin typed a child into an ADULT row, the supplier
+            // rejects the ticket AFTER payment ("adults must be 12 or older … would
+            // be N"). Catch it HERE, before any payment, with a message that names
+            // the real fix: change that passenger's Type. (issue.php also guards
+            // this as a backstop; this is the no-money-at-risk fast path.)
+            if (function_exists('flight_validate_pax_age_band')) {
+                $__travelIso = '';
+                $__scanBmDate = function ($node) use (&$__scanBmDate) {
+                    if (!is_array($node)) { return ''; }
+                    foreach (['departure_iso', 'departure_date', 'depart', 'date'] as $k) {
+                        if (!empty($node[$k]) && strtotime((string) $node[$k]) !== false) {
+                            return date('Y-m-d', strtotime((string) $node[$k]));
+                        }
+                    }
+                    foreach ($node as $v) { if (is_array($v)) { $d = $__scanBmDate($v); if ($d !== '') { return $d; } } }
+                    return '';
+                };
+                $__travelIso = $__scanBmDate($offerBd);
+                if ($__travelIso === '') {
+                    $__dd = trim((string) ($_POST['departure_date'] ?? ''));
+                    if ($__dd !== '' && strtotime($__dd) !== false) { $__travelIso = date('Y-m-d', strtotime($__dd)); }
+                }
+                $__ageVp = flight_validate_pax_age_band($travellers, $__travelIso);
+                if (empty($__ageVp['ok'])) {
+                    bmAdminJson([
+                        'status'     => false,
+                        'age_invalid' => true,
+                        'message'    => (string) ($__ageVp['message'] ?? 'A passenger age does not match its fare type.')
+                                      . ' — fix the passenger\'s Type (Adult / Child / Infant) above and create again.',
+                    ], 422);
+                }
+            }
         }
         $moduleName  = $supplier;
         $bookingChannel = 'admin_live';
