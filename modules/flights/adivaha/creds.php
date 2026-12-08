@@ -132,6 +132,13 @@ if (!function_exists('adivahaApiRequest')) {
             CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
             CURLOPT_HTTPHEADER     => $headers,
         ];
+        // DNS-pin to dodge this box's non-AsynchDNS cURL timing out under the
+        // concurrent search fan-out (see supplier_curl_resolve). No-op on hosts we
+        // don't know or when an IP can't be obtained.
+        if (function_exists('supplier_curl_resolve')) {
+            $rsv = supplier_curl_resolve($url);
+            if (!empty($rsv)) { $opts[CURLOPT_RESOLVE] = $rsv; }
+        }
         if (strtoupper($method) === 'POST') {
             $opts[CURLOPT_POST] = true;
             $opts[CURLOPT_POSTFIELDS] = $payload !== null ? json_encode($payload) : '';

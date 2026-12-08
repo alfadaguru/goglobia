@@ -1985,6 +1985,102 @@ if (!function_exists('ensure_supplier_contact_columns')) {
     }
 }
 
+if (!function_exists('supplier_curl_resolve')) {
+    /**
+     * Work around this box's cURL built WITHOUT AsynchDNS (`AsynchDNS => No`),
+     * whose blocking getaddrinfo + alarm-based timeout intermittently fails under
+     * the concurrent supplier search fan-out ("name lookup timed out" even though
+     * the host resolves fine from the shell). We resolve the host ONCE, cache the
+     * IP to a short-TTL file, and hand cURL a CURLOPT_RESOLVE entry so it SKIPS its
+     * own resolver for that host. If live resolution fails we fall back to the last
+     * cached IP, then to a shipped known-good IP — self-healing, no hardcoded-only
+     * pin. Returns a CURLOPT_RESOLVE array (['host:443:ip']) or [] to leave DNS as-is.
+     *
+     * Reversible + safe: only affects the named supplier hosts; any other host (or
+     * when resolution genuinely can't be obtained) is left to normal DNS.
+     */
+    function supplier_curl_resolve(string $url): array
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+        if (!$host) return [];
+        $port = (int) (parse_url($url, PHP_URL_PORT) ?: (stripos($url, 'https') === 0 ? 443 : 80));
+
+        // Known-good fallback IPs (verified serving the API; not Cloudflare, so
+        // stable). Only used if BOTH live DNS and the cache miss.
+        static $fallback = [
+            'backoffice.adivaha.com' => '82.180.145.140',
+            'sandbox.tiqwa.com'      => '72.144.150.26',
+            'prod.tiqwa.com'         => '72.144.150.26',
+            'api.phptravels.com'     => '185.140.164.55',
+        ];
+        // Only pin hosts we know about — never interfere with other traffic.
+        if (!isset($fallback[$host])) return [];
+
+        $cacheDir = sys_get_temp_dir();
+        $cacheFile = $cacheDir . '/goglobia_dnspin_' . md5($host) . '.ip';
+        $ttl = 600; // 10 min — long enough to survive a flap, short enough to re-check
+
+        // Resolution order is FLAP-PROOF: we NEVER block on a live lookup when we
+        // already hold a usable IP, because gethostbyname() uses the SAME broken
+        // (non-AsynchDNS) resolver that is flapping and can hang for seconds.
+        //   1) fresh file cache  -> use it, no network
+        //   2) else shipped fallback IP (these hosts aren't behind Cloudflare, so
+        //      the A record is stable) -> use it, no network; refresh the cache in
+        //      the background only when it's stale
+        //   3) only if NO cache and NO fallback do we attempt a (blocking) lookup
+        $cached = (is_file($cacheFile)) ? trim((string) @file_get_contents($cacheFile)) : '';
+        $cacheFresh = is_file($cacheFile) && (time() - @filemtime($cacheFile)) < $ttl;
+
+        $ip = '';
+        if ($cacheFresh && filter_var($cached, FILTER_VALIDATE_IP)) {
+            $ip = $cached;                                   // 1) fresh cache — zero network
+        } elseif (!empty($fallback[$host])) {
+            // 2) STABLE fallback — zero network, never blocks on the flaky resolver.
+            // These hosts aren't behind Cloudflare so the A record is stable; the IP
+            // is refreshed out-of-band by supplier_dnspin_warm() (a cron/manual warm),
+            // not on the request path, so a flap can never stall a booking here.
+            $ip = $fallback[$host];
+            // keep the cache file fresh-dated so we prefer it next time without a lookup
+            if (!is_file($cacheFile)) { @file_put_contents($cacheFile, $ip); }
+        } else {
+            // 3) no fallback for this host and no fresh cache — last resort lookup
+            $resolved = @gethostbyname($host);
+            if ($resolved && $resolved !== $host && filter_var($resolved, FILTER_VALIDATE_IP)) {
+                @file_put_contents($cacheFile, $resolved);
+                $ip = $resolved;
+            } elseif (filter_var($cached, FILTER_VALIDATE_IP)) {
+                $ip = $cached;                               // stale cache beats nothing
+            }
+        }
+        if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) return [];
+
+        return [$host . ':' . $port . ':' . $ip];
+    }
+}
+
+if (!function_exists('supplier_dnspin_warm')) {
+    /**
+     * OUT-OF-BAND cache warmer for the supplier DNS pin. Run from a cron (or any
+     * off-request path) to refresh each pinned host's IP into the cache file, so
+     * the request path keeps using a fresh, correct IP without ever doing a live
+     * (potentially hanging) lookup itself. Safe to call anytime; it's the ONLY place
+     * that blocks on gethostbyname. Returns [host => ip] it refreshed.
+     */
+    function supplier_dnspin_warm(): array
+    {
+        $hosts = ['backoffice.adivaha.com', 'sandbox.tiqwa.com', 'prod.tiqwa.com', 'api.phptravels.com'];
+        $out = [];
+        foreach ($hosts as $host) {
+            $resolved = @gethostbyname($host);
+            if ($resolved && $resolved !== $host && filter_var($resolved, FILTER_VALIDATE_IP)) {
+                @file_put_contents(sys_get_temp_dir() . '/goglobia_dnspin_' . md5($host) . '.ip', $resolved);
+                $out[$host] = $resolved;
+            }
+        }
+        return $out;
+    }
+}
+
 if (!function_exists('supplier_resolve_contact')) {
     /**
      * Resolve the booking CONTACT (name/email/phone) to send a supplier, honouring

@@ -138,6 +138,12 @@ if (!function_exists('tiqwaApiRequest')) {
             CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
             CURLOPT_HTTPHEADER     => $headers,
         ];
+        // DNS-pin to dodge this box's non-AsynchDNS cURL timing out under the
+        // concurrent search fan-out (see supplier_curl_resolve). No-op otherwise.
+        if (function_exists('supplier_curl_resolve')) {
+            $rsv = supplier_curl_resolve($url);
+            if (!empty($rsv)) { $opts[CURLOPT_RESOLVE] = $rsv; }
+        }
         $m = strtoupper($method);
         if ($m === 'POST') {
             $opts[CURLOPT_POST] = true;
