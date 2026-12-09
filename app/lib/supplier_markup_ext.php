@@ -87,16 +87,17 @@ if (!function_exists('stays_own_markup_apply')) {
         $net = round($net, 2);
         $pct = stays_own_markup_pct($db, $stayId);
         if ($pct !== null) {
-            // Explicit per-property rule wins. 0 ⇒ waived (sell == net).
+            // Explicit per-property rule set by admin. 0 ⇒ no markup (sell == net); N ⇒ +N%.
             return round($net + ($net * $pct / 100.0), 2);
         }
-        // No per-property rule → platform default (preserves pre-12.1 behaviour exactly).
-        if (function_exists('MARKUP')) {
-            $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
-            if (!empty($mk['price']) && (float) $mk['price'] > 0) {
-                return round((float) $mk['price'], 2);
-            }
-        }
+        // DEFAULT (owner decision, Report 12.7): own-inventory has NO platform markup. A
+        // supplier selling their OWN room charges exactly their listed rate — the platform
+        // does NOT silently add the hotels-module markup (that is the resale margin for
+        // THIRD-PARTY inventory, which never routes through here). The platform still earns
+        // via the commission withheld at payout. An admin may ADD a per-property markup by
+        // setting own_inventory_markup_pct; until then the guest pays the listed net.
+        // (This was the repeated "+N16,200 with no explanation" complaint: NULL used to
+        // fall through to MARKUP() and apply 3%. It no longer does.)
         return $net;
     }
 }
