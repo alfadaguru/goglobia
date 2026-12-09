@@ -322,8 +322,15 @@ if (!function_exists('resv_create_walkin')) {
         if ($custId > 0 && $taxAmount > 0 && $orgForContacts > 0 && function_exists('tax_ext_customer_exemption')) {
             $ex = tax_ext_customer_exemption($db, $orgForContacts, $custId, 0);
             if (!empty($ex['exempt'])) {
+                // The exempt customer must PAY LESS, not just see a zeroed tax line
+                // (Report 12.9 #1). EXCLUSIVE: tax was added on top → total drops to the
+                // bare markup. INCLUSIVE: the markup ALREADY contains the tax → the exempt
+                // price is markup MINUS the baked-in tax (the net). Previously this always
+                // set the total to $markup, so an inclusive-exempt customer paid the same.
+                $finalTotal = $taxMode === 'inclusive'
+                    ? round($markup - $taxAmount, 2)
+                    : round($markup, 2);
                 $taxAmount = 0.0;
-                $finalTotal = round($markup, 2);
                 $taxExemptReason = (string) ($ex['reason'] ?: 'Tax-exempt customer');
                 $bookingData['tax_exempt'] = true;
                 $bookingData['tax_exempt_reason'] = $taxExemptReason;

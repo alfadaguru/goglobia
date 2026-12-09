@@ -59,7 +59,16 @@
   <tbody>
     <?php if (empty($items)): ?><tr><td colspan="3" class="muted">No folio items.</td></tr>
     <?php else: foreach ($items as $it): ?>
-      <tr><td><?= htmlspecialchars((string) ($it['description'] ?? '')) ?></td><td><?= htmlspecialchars((string) $it['type']) ?></td><td class="r"><?= $money($it['amount']) ?></td></tr>
+      <tr>
+        <td>
+          <?= htmlspecialchars((string) ($it['description'] ?? '')) ?>
+          <?php if (array_key_exists('paid', $it)): ?>
+            <span class="muted" style="font-size:11px;color:<?= !empty($it['paid']) ? '#15803d' : '#b45309' ?>"> · <?= !empty($it['paid']) ? 'Paid' : 'Unpaid' ?></span>
+          <?php endif; ?>
+        </td>
+        <td><?= htmlspecialchars((string) $it['type']) ?></td>
+        <td class="r"><?= $money($it['amount']) ?></td>
+      </tr>
     <?php endforeach; endif; ?>
   </tbody>
 </table>

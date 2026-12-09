@@ -467,25 +467,15 @@ if (!function_exists('group_member_book')) {
                 $mk = MARKUP($net, $moduleRow ?: null, $db, $currency, $currency);
                 if (!empty($mk['price']) && (float) $mk['price'] > 0) { $markup = round((float) $mk['price'], 2); }
             }
-            // SELF-MANAGED TAX (own-inventory group block): supplier's profile drives the
-            // rate + inclusive|exclusive (per-property → org default → none=0%).
-            $taxAmount = 0.0; $finalTotal = round($markup, 2);
-            $__grpOrg = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
-            if (function_exists('supplier_tax_resolve') && $__grpOrg > 0) {
-                $tr = supplier_tax_resolve($db, $__grpOrg, (int) $stayId, $markup, 0, '');
-                $taxAmount = round((float) $tr['tax'], 2);
-                $finalTotal = ((string) $tr['mode'] === 'inclusive') ? round($markup, 2) : round($markup + $taxAmount, 2);
-            } elseif (function_exists('calculateTax')) {
-                $taxAmount = round((float) (calculateTax($markup, 'hotels', $db)['tax_amount'] ?? 0), 2);
-                $finalTotal = round($markup + $taxAmount, 2);
-            }
-
             $invoiceId = function_exists('resv_generate_invoice_id') ? resv_generate_invoice_id() : ('GRPB-' . bin2hex(random_bytes(6)));
             $now = date('Y-m-d H:i:s');
             [$firstName, $lastName] = array_pad(explode(' ', $guestName, 2), 2, '');
 
             // Resolve the payer (customer) + stayer (guest) from the MEMBER's own details —
             // NOT auto-attached (report 11.13 #3a). customer_id on the member wins if set.
+            // MUST resolve the payer BEFORE computing tax, so a tax-EXEMPT customer in a group
+            // is exempted exactly like a single walk-in (Report 12.9 #2 — group had no
+            // exemption at all).
             $orgId = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
             $custId = (int) ($m['customer_id'] ?? 0);
             $guestId = 0;
@@ -494,6 +484,27 @@ if (!function_exists('group_member_book')) {
                     'customer_id' => $custId, 'first_name' => $firstName, 'last_name' => $lastName,
                     'email' => (string) ($m['email'] ?? ''), 'phone' => (string) ($m['phone'] ?? ''),
                 ]);
+            }
+
+            // SELF-MANAGED TAX (own-inventory group block): supplier's profile drives the
+            // rate + inclusive|exclusive (per-property → org default → none=0%). Passing
+            // $custId lets the resolver zero the tax for a tax-EXEMPT customer — and it now
+            // returns the correct exempt price (for inclusive: the net, not the gross).
+            $taxAmount = 0.0; $finalTotal = round($markup, 2);
+            $__grpOrg = $orgId > 0 ? $orgId : (function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0);
+            if (function_exists('supplier_tax_resolve') && $__grpOrg > 0) {
+                $tr = supplier_tax_resolve($db, $__grpOrg, (int) $stayId, $markup, $custId, '');
+                $taxAmount = round((float) $tr['tax'], 2);
+                if (!empty($tr['exempt'])) {
+                    // Exempt: the resolver already computed the price the customer actually
+                    // pays (net for inclusive, bare markup for exclusive).
+                    $finalTotal = round((float) $tr['net'], 2);
+                } else {
+                    $finalTotal = ((string) $tr['mode'] === 'inclusive') ? round($markup, 2) : round($markup + $taxAmount, 2);
+                }
+            } elseif (function_exists('calculateTax')) {
+                $taxAmount = round((float) (calculateTax($markup, 'hotels', $db)['tax_amount'] ?? 0), 2);
+                $finalTotal = round($markup + $taxAmount, 2);
             }
             if ($orgId > 0 && function_exists('guests_resolve_for_booking')) {
                 $guestId = (int) guests_resolve_for_booking($db, $orgId, [
@@ -898,8 +909,59 @@ if (!function_exists('group_invoice_data')) {
             $g = $db->get('stays_groups', '*', ['id' => $groupId, 'stay_id' => $stayId]);
             if (!$g) { return null; }
             $blocks = $db->select('stays_group_blocks', '*', ['group_id' => $groupId]) ?: [];
-            $items = $db->select('stays_group_items', '*', ['group_id' => $groupId, 'ORDER' => ['id' => 'ASC']]) ?: [];
-            $totals = function_exists('group_totals') ? group_totals($db, $groupId) : ['charges' => 0, 'payments' => 0, 'balance' => 0];
+
+            // PER-MEMBER LINES (Report 12.9 #3): the group invoice used to read ONLY the
+            // stays_group_items folio, but group_member_book() creates real `bookings` rows
+            // and never writes a folio 'room' line — so a group with booked (even paid)
+            // members showed "No folio items" and a 0.00 balance. Build the invoice from the
+            // actual member bookings: one line per booked member (guest — what they pay),
+            // plus whatever payments have been taken, so the invoice reflects reality.
+            $items = [];
+            $charges = 0.0; $payments = 0.0;
+            $members = $db->select('stays_group_members',
+                ['id', 'guest_name', 'invoice_id'],
+                ['group_id' => $groupId, 'ORDER' => ['id' => 'ASC']]) ?: [];
+            $invIds = [];
+            foreach ($members as $mm) { $iv = trim((string) ($mm['invoice_id'] ?? '')); if ($iv !== '') { $invIds[] = $iv; } }
+            $bookingByInv = [];
+            if ($invIds) {
+                foreach ($db->select('bookings',
+                    ['invoice_id', 'price_markup', 'tax', 'payment_status', 'booking_status'],
+                    ['invoice_id' => $invIds]) ?: [] as $br) {
+                    $bookingByInv[(string) $br['invoice_id']] = $br;
+                }
+            }
+            foreach ($members as $mm) {
+                $iv = trim((string) ($mm['invoice_id'] ?? ''));
+                if ($iv === '' || !isset($bookingByInv[$iv])) { continue; } // only BOOKED members bill
+                $b = $bookingByInv[$iv];
+                if (strtolower((string) ($b['booking_status'] ?? '')) === 'cancelled') { continue; }
+                $amt = round((float) ($b['price_markup'] ?? 0), 2);
+                $paid = strtolower((string) ($b['payment_status'] ?? '')) === 'paid';
+                $items[] = [
+                    'description' => trim((string) ($mm['guest_name'] ?? 'Guest')) . ' — ' . $iv,
+                    'type'        => 'room',
+                    'amount'      => $amt,
+                    'paid'        => $paid,
+                ];
+                $charges += $amt;
+                if ($paid) { $payments += $amt; }
+            }
+
+            // Also fold in any MANUAL master-folio lines (extras, discounts, manual payments)
+            // the desk added directly on the group — these are real and must still show.
+            foreach ($db->select('stays_group_items', '*', ['group_id' => $groupId, 'ORDER' => ['id' => 'ASC']]) ?: [] as $it) {
+                $amt = round((float) ($it['amount'] ?? 0), 2);
+                $type = (string) $it['type'];
+                $items[] = ['description' => (string) ($it['description'] ?? ucfirst($type)), 'type' => $type, 'amount' => $amt];
+                if ($type === 'payment') { $payments += $amt; }
+                elseif ($type === 'refund') { $payments -= $amt; }
+                elseif ($type === 'credit_note') { $charges -= $amt; }
+                else { $charges += $amt; }
+            }
+
+            $charges = round($charges, 2); $payments = round($payments, 2);
+            $totals = ['charges' => $charges, 'payments' => $payments, 'balance' => round($charges - $payments, 2)];
             return ['group' => $g, 'blocks' => $blocks, 'items' => $items, 'totals' => $totals];
         } catch (\Throwable $e) { error_log('group_invoice_data: ' . $e->getMessage()); return null; }
     }

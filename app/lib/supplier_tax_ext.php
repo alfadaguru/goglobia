@@ -683,8 +683,17 @@ if (!function_exists('supplier_tax_resolve')) {
             : ['net' => $amount, 'tax' => 0.0, 'gross' => $amount, 'rate_pct' => $rate, 'mode' => $mode];
 
         if ($exempt) {
-            // Exempt: no tax. For inclusive, the whole amount is net; for exclusive, net=amount.
-            return ['tax' => 0.0, 'net' => $amount, 'gross' => $amount, 'rate_pct' => $rate,
+            // Exempt: no tax. The exempt customer must actually PAY LESS, not just see a
+            // zeroed tax line (Report 12.9 #1). For EXCLUSIVE tax the tax was added on top,
+            // so removing it already lowers the bill (net = gross = amount). For INCLUSIVE
+            // tax the amount ALREADY CONTAINS the tax, so the exempt price is the net
+            // portion — amount / (1 + rate) — not the full gross. Returning the gross as
+            // 'net' (the old bug) left inclusive-exempt customers paying the same total.
+            $exemptNet = $amount;
+            if ($mode === 'inclusive' && $rate > 0) {
+                $exemptNet = round($amount / (1 + ($rate / 100.0)), 2);
+            }
+            return ['tax' => 0.0, 'net' => $exemptNet, 'gross' => $exemptNet, 'rate_pct' => $rate,
                     'mode' => $mode, 'profile_id' => $profileId, 'exempt' => true,
                     'exempt_reason' => $reason, 'has_profile' => true];
         }
