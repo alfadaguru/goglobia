@@ -42,10 +42,17 @@
   <thead><tr><th>Room block</th><th>Dates</th><th class="r">Rooms</th><th class="r">Rate/night</th><th>State</th></tr></thead>
   <tbody>
     <?php foreach ($blocks as $b): ?>
+      <?php
+        // Rooms: show the TOTAL block size, with how many have been picked up (booked).
+        // $b['qty'] alone is the REMAINING unbooked count and reads 0 once fully booked.
+        $__total  = array_key_exists('total', $b) ? (int) $b['total'] : (int) ($b['qty'] ?? 0);
+        $__booked = array_key_exists('booked', $b) ? (int) $b['booked'] : 0;
+        $__roomsLabel = $__total . ($__booked > 0 ? ' (' . $__booked . ' booked)' : '');
+      ?>
       <tr>
         <td>#<?= (int) $b['id'] ?></td>
         <td><?= htmlspecialchars((string) $b['date_from']) ?> → <?= htmlspecialchars((string) $b['date_to']) ?></td>
-        <td class="r"><?= (int) $b['qty'] ?></td>
+        <td class="r"><?= htmlspecialchars($__roomsLabel) ?></td>
         <td class="r"><?= $b['rate'] !== null ? $money($b['rate']) : '—' ?></td>
         <td><?= htmlspecialchars((string) $b['state']) ?></td>
       </tr>

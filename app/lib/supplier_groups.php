@@ -910,6 +910,27 @@ if (!function_exists('group_invoice_data')) {
             if (!$g) { return null; }
             $blocks = $db->select('stays_group_blocks', '*', ['group_id' => $groupId]) ?: [];
 
+            // Enrich each block with BOOKED + TOTAL room counts. blocks.qty is the REMAINING
+            // unbooked rooms (group_member_book decrements it on each pickup), so after the
+            // block is fully booked it reads 0 — which showed as "0 rooms" on the invoice
+            // (Report 12.9 follow-up). The meaningful figures are: booked = members of this
+            // block that have a live booking; total = booked + remaining. Rooms is displayed
+            // as "total (booked picked up)".
+            foreach ($blocks as &$__b) {
+                $bid = (int) ($__b['id'] ?? 0);
+                $remaining = (int) ($__b['qty'] ?? 0);
+                $booked = 0;
+                foreach ($db->select('stays_group_members', ['invoice_id'], ['block_id' => $bid]) ?: [] as $__mm) {
+                    $iv = trim((string) ($__mm['invoice_id'] ?? ''));
+                    if ($iv === '') { continue; }
+                    $st = $db->get('bookings', ['booking_status'], ['invoice_id' => $iv]);
+                    if ($st && strtolower((string) ($st['booking_status'] ?? '')) !== 'cancelled') { $booked++; }
+                }
+                $__b['booked'] = $booked;
+                $__b['total']  = $booked + $remaining;
+            }
+            unset($__b);
+
             // PER-MEMBER LINES (Report 12.9 #3): the group invoice used to read ONLY the
             // stays_group_items folio, but group_member_book() creates real `bookings` rows
             // and never writes a folio 'room' line — so a group with booked (even paid)
