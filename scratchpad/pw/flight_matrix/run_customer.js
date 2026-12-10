@@ -27,10 +27,10 @@ const SCENARIOS = [
   {id:'C-MC-A',   trip:'multicity', pax:'A'},
 ];
 
-async function runOne(page, sc){
+async function runOne(page, sc, attempt){
   const mix = L.PAX[sc.pax];
   const url = L.customerSearchUrl(sc.trip, mix);
-  const res = {id:sc.id, trip:sc.trip, pax:sc.pax, url, outcome:'', detail:'', invoice:'', supplier:'', keys:''};
+  const res = {id:sc.id, trip:sc.trip, pax:sc.pax, url, outcome:'', detail:'', invoice:'', supplier:'', keys:'', attempt:(attempt||0)};
   try {
     // search — wait for Adivaha to populate (slower than Tiqwa)
     let n=0, adv=0;
@@ -42,14 +42,18 @@ async function runOne(page, sc){
     res.detail=`results=${n} adivaha=${adv}`;
     if(n===0){ res.outcome='NO_RESULTS'; res.retryable=true; return res; }
 
-    // Book Now — prefer an Adivaha offer
-    const pick = await page.evaluate(({rc})=>{
-      const d=eval(rc)(); const f=d.filteredFlights||[]; const pf=d.paginatedFlights?d.paginatedFlights():f;
+    // Book Now — prefer an Adivaha offer, ROTATING which one by attempt so a
+    // "fare no longer available" (409) on one offer doesn't block the scenario:
+    // each retry picks the Nth bookable Adivaha offer.
+    const pick = await page.evaluate(({rc,skip})=>{
+      const d=eval(rc)(); const f=d.filteredFlights||[];
       const S=(x)=>{const seg=(x.segments&&x.segments[0]&&x.segments[0][0])?x.segments[0][0]:(x.segments&&x.segments[0])?x.segments[0]:x;const bd=(seg&&seg.booking_data)||x.booking_data||{};return String(bd.supplier||x.supplier||'');};
-      let idx=f.findIndex(x=>/adivaha/i.test(S(x))); if(idx<0) idx=0;
-      const chosen=f[idx]; if(chosen) d.bookNow(chosen, idx);
-      return {supplier:chosen?S(chosen):'none'};
-    },{rc});
+      const adv=f.map((x,i)=>({x,i})).filter(o=>/adivaha/i.test(S(o.x)));
+      const pool=adv.length?adv:f.map((x,i)=>({x,i}));
+      const choice=pool[skip % pool.length] || pool[0];
+      if(choice&&choice.x) d.bookNow(choice.x, choice.i);
+      return {supplier:choice?S(choice.x):'none', advCount:adv.length};
+    },{rc, skip:(res.attempt||0)});
     res.supplier=pick.supplier;
     await page.waitForURL(/flights\/booking|flight\/booking/,{timeout:25000}).catch(()=>{});
     await page.waitForTimeout(6000);
@@ -114,7 +118,7 @@ async function runWithRetry(makePage, sc, maxTries, log){
     // ERROR, not an infinite hang. Race the whole attempt against a 150s timer.
     try {
       r = await Promise.race([
-        (async()=>{ await L.login(page, BASE, EMAIL, PASS); return await runOne(page, sc); })(),
+        (async()=>{ await L.login(page, BASE, EMAIL, PASS); return await runOne(page, sc, t-1); })(),
         new Promise((_,rej)=>setTimeout(()=>rej(new Error('attempt timed out')),240000))
       ]);
     } catch(e){ r={id:sc.id,trip:sc.trip,pax:sc.pax,outcome:'ERROR',detail:e.message.slice(0,100),retryable:true}; }
