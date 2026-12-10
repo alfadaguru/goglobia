@@ -89,6 +89,18 @@ $router->get('/supplier/customers/search', function () use ($SECURE, $db) {
         ? contacts_list($db, $orgId, ['q' => $q, 'type' => $type, 'limit' => 12]) : [];
     $out = [];
     foreach ($rows as $r) {
+        // TAX-EXEMPT (Report 12.10): a customer can be exempt TWO ways — the per-customer
+        // flag (stays_contacts.tax_exempt) OR a registry entry keyed on their phone/name
+        // (tax_exemptions, set from the Tax screen's exemption list). The booking engine
+        // honours BOTH (tax_ext_customer_exemption), but this badge used to read only the
+        // flag — so a customer exempted via the REGISTRY showed as not-exempt and the desk
+        // (single AND group) never saw the badge. Use the same resolver the engine uses so
+        // the badge matches what actually gets charged.
+        $isExempt = !empty($r['tax_exempt']);
+        if (!$isExempt && $orgId > 0 && function_exists('tax_ext_customer_exemption')) {
+            $ex = tax_ext_customer_exemption($db, $orgId, (int) $r['id'], 0);
+            if (!empty($ex['exempt'])) { $isExempt = true; }
+        }
         $out[] = [
             'id'    => (int) $r['id'],
             'name'  => (string) ($r['display_name'] ?? ''),
@@ -97,7 +109,7 @@ $router->get('/supplier/customers/search', function () use ($SECURE, $db) {
             'type'  => (string) ($r['type'] ?? 'individual'),
             // Surfaced so the booking form can badge a tax-exempt customer at pick time
             // (Report 11.25 #3 — the desk couldn't tell a customer was exempt).
-            'tax_exempt' => !empty($r['tax_exempt']) ? 1 : 0,
+            'tax_exempt' => $isExempt ? 1 : 0,
         ];
     }
     echo json_encode(['ok' => true, 'results' => $out]); exit;

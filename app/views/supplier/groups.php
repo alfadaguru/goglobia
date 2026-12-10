@@ -146,9 +146,22 @@ foreach ($rooms as $r) {
           <button type="button" id="gcfAddRoom" class="btn secondary text-xs"><span class="flex items-center gap-1"><span class="material-symbols-outlined text-sm">add</span> Add another room</span></button>
         </div>
         <div id="gcfRooms" class="space-y-3"><!-- room rows injected by JS (one to start) --></div>
-        <div class="text-xs text-gray-600 bg-gray-50 rounded px-2 py-1.5 flex justify-between">
-          <span class="gcf-breakdown">— rooms</span>
-          <span class="font-semibold text-gray-900">Est. total: <span class="gcf-total"><?= $cur ?> 0.00</span></span>
+        <div class="text-xs text-gray-600 bg-gray-50 rounded px-2 py-1.5 space-y-1">
+          <div class="flex justify-between">
+            <span class="gcf-breakdown">— rooms</span>
+            <span class="font-semibold text-gray-900">Est. room total: <span class="gcf-total"><?= $cur ?> 0.00</span></span>
+          </div>
+          <!-- Parity with the single-booking desk (Report 12.9/12.10): the estimate is
+               ROOMS ONLY — the server adds your tax profile (inclusive/exclusive) and any
+               markup authoritatively at booking. Say so, and surface a Tax-exempt badge
+               when the picked customer is exempt, so the group screen "sees" tax the same
+               way single booking does. -->
+          <div class="flex justify-between items-center">
+            <span class="text-gray-500">Taxes &amp; markup are added by your pricing rules at booking</span>
+            <span id="gcfExemptBadge" class="hidden items-center gap-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold px-2 py-0.5">
+              <span class="material-symbols-outlined text-xs">verified</span>Customer is tax exempt
+            </span>
+          </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div class="form-control"><label class="block text-xs text-gray-600 mb-0.5">Cutoff <span class="text-gray-400">(unsold rooms auto-release)</span></label><input type="date" name="cutoff_date" class="input text-sm" title="Unsold rooms auto-release after this date"></div>
@@ -533,10 +546,19 @@ document.querySelectorAll('form[data-group-block]').forEach(function (f) { gbEst
       if (c.phone) bits.push(c.phone);
       pickedMeta.textContent = bits.join(' · ');
     }
+    // Tax-exempt badge: the customer-search endpoint returns tax_exempt; surface it so the
+    // desk sees that the server will zero this group's tax for this payer (parity with the
+    // single-booking desk). The actual exemption is applied server-side at booking.
+    var exBadge = document.getElementById('gcfExemptBadge');
+    if (exBadge) {
+      if (c.tax_exempt == 1 || c.tax_exempt === true) { exBadge.classList.remove('hidden'); exBadge.classList.add('inline-flex'); }
+      else { exBadge.classList.add('hidden'); exBadge.classList.remove('inline-flex'); }
+    }
   }
   function clearCustomer() {
     hidden.value = ''; if (fCompany) fCompany.value = ''; if (fEmail) fEmail.value = '';
     if (pickedMeta) pickedMeta.textContent = '';
+    var exBadge = document.getElementById('gcfExemptBadge'); if (exBadge) { exBadge.classList.add('hidden'); exBadge.classList.remove('inline-flex'); }
     picked.classList.add('hidden'); picked.classList.remove('flex'); wrap.classList.remove('hidden'); search.value = ''; results.innerHTML = ''; results.classList.add('hidden');
   }
   clearBtn && clearBtn.addEventListener('click', clearCustomer);
