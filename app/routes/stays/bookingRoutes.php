@@ -711,16 +711,47 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
         // inventory, else from calculateTax(). ALWAYS set (every branch) so the booking
         // INSERT (tax_type => $taxTypeForRow) can never hit an undefined variable.
         $taxTypeForRow = 'exclusive';
+        $webTaxExemptReason = '';
+        $webExemptInclusiveRate = 0.0; // >0 only when an INCLUSIVE-tax customer is exempt
         $__ownStay = in_array(strtolower(trim((string) $supplier)), ['stays', 'hotels'], true);
         $__taxHotelId = (int) ($bookingData['hotel_id'] ?? ($input['hotel_id'] ?? 0));
         if ($__ownStay && $__taxHotelId > 0 && function_exists('supplier_tax_resolve')
             && function_exists('supplier_property_org')) {
             $__taxOrg = (int) supplier_property_org($db, $__taxHotelId);
             if ($__taxOrg > 0) {
-                $tr = supplier_tax_resolve($db, $__taxOrg, $__taxHotelId, (float) $subtotal, 0, '');
-                $calculatedTaxAmount = round((float) $tr['tax'], 2);
+                // CUSTOMER TAX EXEMPTION (Report 12.10 — the website path never applied it).
+                // The front-desk/group paths exempt the booker; the public site booking must
+                // too. Resolve the booker to an org customer from the primary guest's details
+                // (same keys the exemption registry matches), then pass that custId to the
+                // resolver so an exempt customer gets tax zeroed — inclusive OR exclusive.
+                $__webCustId = 0;
+                if (function_exists('contacts_resolve_for_booking') && !empty($primaryGuest)) {
+                    try {
+                        $__webCustId = (int) contacts_resolve_for_booking($db, $__taxOrg, [
+                            'customer_id' => 0,
+                            'first_name'  => (string) ($primaryGuest['first_name'] ?? ''),
+                            'last_name'   => (string) ($primaryGuest['last_name'] ?? ''),
+                            'email'       => (string) ($primaryGuest['email'] ?? ''),
+                            'phone'       => (string) ($primaryGuest['phone'] ?? ''),
+                        ]);
+                    } catch (\Throwable $e) { $__webCustId = 0; }
+                }
+                $tr = supplier_tax_resolve($db, $__taxOrg, $__taxHotelId, (float) $subtotal, $__webCustId, '');
                 $taxIsInclusive = ((string) $tr['mode'] === 'inclusive');
                 $taxTypeForRow = $taxIsInclusive ? 'inclusive' : 'exclusive';
+                if (!empty($tr['exempt'])) {
+                    // EXEMPT: no tax charged. EXCLUSIVE — tax was added on top, so zeroing it
+                    // already lowers the bill (handled by the finalTotal calc below, since
+                    // tax=0). INCLUSIVE — the markup ALREADY contains the tax, so the exempt
+                    // customer must drop to the NET; we record the baked-in tax rate so the
+                    // finalTotal calc can subtract it from the markup. Record the reason.
+                    $calculatedTaxAmount = 0.0;
+                    $webTaxExemptReason = (string) ($tr['exempt_reason'] ?: 'Tax-exempt customer');
+                    // Rate used to strip the inclusive tax out of the marked-up price below.
+                    $webExemptInclusiveRate = (float) ($tr['rate_pct'] ?? 0);
+                } else {
+                    $calculatedTaxAmount = round((float) $tr['tax'], 2);
+                }
             } else {
                 $taxInfo = calculateTax($subtotal, $supplier, $db);
                 $calculatedTaxAmount = $taxInfo['tax_amount'] ?? 0;
@@ -746,9 +777,18 @@ $router->post('/api/stay/booking/submit', function () use ($SECURE, $db) {
         // INCLUSIVE tax: the markup price ALREADY contains the tax, so the total is the
         // markup itself (the tax is just the extracted portion shown on the line), not
         // markup+tax — adding it would double-charge. EXCLUSIVE: markup + tax as before.
-        $finalTotalWithTax = !empty($taxIsInclusive)
-            ? round($markupPrice, 2)
-            : round($markupPrice + $taxAmount, 2);
+        if (!empty($taxIsInclusive) && $webExemptInclusiveRate > 0) {
+            // INCLUSIVE + EXEMPT customer (Report 12.10): the markup contains the tax, so an
+            // exempt customer must pay the NET — strip the baked-in tax out of the markup
+            // (markup / (1 + rate)) rather than leave them paying the tax-inclusive price.
+            $finalTotalWithTax = round($markupPrice / (1 + ($webExemptInclusiveRate / 100.0)), 2);
+        } elseif (!empty($taxIsInclusive)) {
+            $finalTotalWithTax = round($markupPrice, 2);
+        } else {
+            // EXCLUSIVE: markup + tax. For an exempt customer $taxAmount is 0, so the total
+            // is just the markup (no tax added) — exactly the exclusive-exempt behaviour.
+            $finalTotalWithTax = round($markupPrice + $taxAmount, 2);
+        }
 
         // ============================================================================
         // PRICES ARE ALREADY IN BASE CURRENCY (FROM FRONTEND/DRAFT)
