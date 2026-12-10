@@ -952,6 +952,26 @@ $startDate    = upd_start_date();
 
     <!-- Updates List -->
     <div class="card p-4">
+        <?php if (!empty($commits)): ?>
+        <!-- Search box — filter the visible list by update message, author or commit id.
+             Useful when the list is long (hundreds of installed updates) and you need to
+             confirm whether a specific fix is installed or still pending. -->
+        <div class="mb-4">
+            <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xl">search</span>
+                <input type="text" id="updSearch" autocomplete="off"
+                       oninput="filterUpdates()"
+                       placeholder="Search updates by name, author or commit id…"
+                       class="w-full pl-10 pr-10 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400">
+                <button type="button" id="updSearchClear" onclick="clearUpdSearch()"
+                        class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                    <span class="material-symbols-outlined text-xl">close</span>
+                </button>
+            </div>
+            <p id="updSearchCount" class="hidden text-xs text-slate-500 mt-1.5"></p>
+        </div>
+        <?php endif; ?>
+
         <!-- Tabs -->
         <div class="flex items-center justify-between border-b border-slate-200 mb-4">
             <nav class="flex -mb-px" aria-label="Tabs">
@@ -992,9 +1012,12 @@ $startDate    = upd_start_date();
                 $date = $commit['commit']['author']['date'] ?? '';
                 $isInstalled = in_array($sha, $installed, true);
                 $canInstall = !$isInstalled && $sha === $firstPendingSha;
+                // Lowercased haystack for the client-side search box (message + author + sha).
+                $searchHay = strtolower(trim($message . ' ' . $author . ' ' . $sha . ' ' . $shortSha));
                 ob_start();
             ?>
-            <div class="flex gap-4 p-4 border border-slate-200 rounded-lg hover:border-blue-300 hover:bg-blue-50/50 transition-all <?= $isInstalled ? 'bg-green-50 border-green-200' : '' ?> <?= !$canInstall && !$isInstalled ? 'opacity-60' : '' ?>">
+            <div class="upd-row flex gap-4 p-4 border border-slate-200 rounded-lg hover:border-blue-300 hover:bg-blue-50/50 transition-all <?= $isInstalled ? 'bg-green-50 border-green-200' : '' ?> <?= !$canInstall && !$isInstalled ? 'opacity-60' : '' ?>"
+                 data-search="<?= htmlspecialchars($searchHay) ?>">
                 <!-- Icon -->
                 <div class="flex-shrink-0">
                     <div class="w-10 h-10 rounded-lg flex items-center justify-center <?= $isInstalled ? 'bg-green-500' : ($canInstall ? 'bg-blue-500' : 'bg-gray-400') ?>">
@@ -1100,7 +1123,9 @@ $startDate    = upd_start_date();
             <?php endif; ?>
         </div>
 
-        <!-- Installed Tab -->
+        <!-- Installed Tab — newest-installed FIRST (the list is built oldest-first; reverse it
+             so the most recently installed update is at the top, which is what you want when
+             checking "did my latest update land?"). -->
         <div id="tabPanelInstalled" class="space-y-3 hidden">
             <?php if (empty($installedRows)): ?>
             <div class="text-center py-16">
@@ -1108,7 +1133,7 @@ $startDate    = upd_start_date();
                 <p class="text-slate-500 text-sm">No updates installed yet.</p>
             </div>
             <?php else: ?>
-                <?= implode("\n", $installedRows) ?>
+                <?= implode("\n", array_reverse($installedRows)) ?>
             <?php endif; ?>
         </div>
 
@@ -1338,6 +1363,43 @@ function switchUpdatesTab(tab) {
         active.forEach(c => btn.classList.toggle(c, on));
         inactive.forEach(c => btn.classList.toggle(c, !on));
     });
+    // Re-apply any active search to the newly-shown tab.
+    filterUpdates();
+}
+
+// Filter the CURRENTLY-VISIBLE tab's rows by the search box (message / author / commit id).
+// Each row carries a lowercased data-search haystack. Matching is substring, case-insensitive.
+function filterUpdates() {
+    const box = document.getElementById('updSearch');
+    const q = (box ? box.value : '').trim().toLowerCase();
+    const clearBtn = document.getElementById('updSearchClear');
+    const countEl = document.getElementById('updSearchCount');
+    if (clearBtn) clearBtn.classList.toggle('hidden', q === '');
+
+    // Only filter rows in the visible tab panel.
+    const visiblePanel = document.querySelector('#tabPanelNew:not(.hidden), #tabPanelInstalled:not(.hidden)');
+    const rows = visiblePanel ? visiblePanel.querySelectorAll('.upd-row') : [];
+    let shown = 0;
+    rows.forEach(function (row) {
+        const hay = row.getAttribute('data-search') || '';
+        const match = q === '' || hay.indexOf(q) !== -1;
+        row.style.display = match ? '' : 'none';
+        if (match) shown++;
+    });
+    if (countEl) {
+        if (q === '') { countEl.classList.add('hidden'); }
+        else {
+            countEl.classList.remove('hidden');
+            countEl.textContent = shown + ' match' + (shown === 1 ? '' : 'es') + ' in this tab for “' + box.value.trim() + '”';
+        }
+    }
+}
+
+function clearUpdSearch() {
+    const box = document.getElementById('updSearch');
+    if (box) { box.value = ''; }
+    filterUpdates();
+    if (box) box.focus();
 }
 
 // Confirm install update
