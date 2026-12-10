@@ -23,11 +23,11 @@ code; the only thing missing is installing it where you test.
 
 ---
 
-## What needs to be installed (6 commits, in this exact order)
+## What needs to be installed (8 commits, in this exact order)
 
 The updater installs the **oldest pending commit first**, one at a time, and will
 not let you skip or reorder — so you simply click Install once per commit, in the
-order they appear. All six are listed below for completeness.
+order they appear. All eight are listed below for completeness.
 
 | # | Commit  | What it fixes |
 |---|---------|---------------|
@@ -37,8 +37,11 @@ order they appear. All six are listed below for completeness.
 | 4 | `bcd6986b` | *(Not a fix — an internal flight-booking test harness from another change. Harmless; it installs in sequence because the updater is strictly in-order. No action, nothing to test.)* |
 | 5 | `044b6928` | **Report 12.10** — the group create screen now shows tax ("Taxes & markup are added by your pricing rules") + a "Customer is tax exempt" badge; and the exempt badge now recognises customers exempted via the **Tax-screen exemption list** (the registry), not just the per-customer flag (this affected single booking too). |
 | 6 | `f6d12ac8` | **Report 12.10** — group tax exemption now **follows the group payer/organiser**: a tax-exempt organiser makes the whole group's rooms exempt, regardless of each guest. A normal organiser's group is still charged. |
+| 7 | `12e1bd9c` | **Updates page usability** — adds a **search box** (find any update by name/author/commit id) and sorts the **Installed tab newest-first**, so you can quickly confirm whether a specific fix is installed or still pending. |
+| 8 | `eca803fd` | **Report 12.10 — the WEBSITE booking gap.** The public customer-site stays booking never applied tax exemption at all (it ignored the customer). Now an exempt customer booking on the website is exempted too — **inclusive AND exclusive** — matching front-desk and group. |
 
-> After #6 shows installed, the tax/exemption work for 12.7 → 12.10 is fully live.
+> After #8 shows installed, the tax/exemption work for 12.7 → 12.10 is fully live on
+> **all three booking surfaces** (front desk, group, and the public website).
 
 ---
 
@@ -50,10 +53,10 @@ order they appear. All six are listed below for completeness.
    should be **`26ca24c0`** ("Own-inventory markup: default to ZERO…").
 3. Click **Install** on it. Wait for it to complete.
 4. The next pending commit becomes installable. Click **Install**.
-5. Repeat until all six (through `f6d12ac8`) show as installed.
+5. Repeat until all eight (through `eca803fd`) show as installed.
 
 > The updater only lets you install the **next** pending commit in order, so you
-> cannot skip or reorder — just install six times, top to bottom.
+> cannot skip or reorder — just install eight times, top to bottom.
 
 ---
 
@@ -105,7 +108,15 @@ Each of these was verified working against a server that **has** the fix
    - Book a room at the front desk with taxes off and no custom markup.
    - **Expect:** the charge equals the listed rate — **no unexplained +3%**.
 
-If any of these still fails **after** all six commits (through `f6d12ac8`) show
+6. **WEBSITE booking, exempt customer (new — commit `eca803fd`).**
+   - On the public customer site, book a room as a customer whose phone/email is
+     in the exemption list, under an inclusive OR exclusive tax profile.
+   - **Expect:** the tax is **0**; for inclusive the total is the net
+     (54,000 incl 7.5% → **50,232.56**); for exclusive the total is the listed
+     rate (**54,000**, no tax added). A non-exempt customer still pays full tax.
+   - (Before this commit the website path ignored exemption entirely.)
+
+If any of these still fails **after** all eight commits (through `eca803fd`) show
 installed in the updater, that is a genuine environment-specific issue to
 investigate further. Based on the code and real-browser UI verification on a server
 that has the fix, they should pass.
@@ -115,7 +126,7 @@ that has the fix, they should pass.
 ## One-line summary for the owner
 
 > The fixes for Reports 12.7, 12.9 and 12.10 are done and on GitHub, but the
-> **server hasn't pulled them in yet**. Run `/updates` and install the six pending
+> **server hasn't pulled them in yet**. Run `/updates` and install the eight pending
 > commits in order (26ca24c0 → 25171cab → 944ddbcb → bcd6986b → 044b6928 →
-> f6d12ac8), **no database tool needed**, then re-test. The bugs keep reappearing
-> only because the server is still on the old code.
+> f6d12ac8 → 12e1bd9c → eca803fd), **no database tool needed**, then re-test. The
+> bugs keep reappearing only because the server is still on the old code.
