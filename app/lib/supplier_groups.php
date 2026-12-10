@@ -487,13 +487,23 @@ if (!function_exists('group_member_book')) {
             }
 
             // SELF-MANAGED TAX (own-inventory group block): supplier's profile drives the
-            // rate + inclusive|exclusive (per-property → org default → none=0%). Passing
-            // $custId lets the resolver zero the tax for a tax-EXEMPT customer — and it now
-            // returns the correct exempt price (for inclusive: the net, not the gross).
+            // rate + inclusive|exclusive (per-property → org default → none=0%).
+            //
+            // EXEMPTION FOLLOWS THE GROUP PAYER (Report 12.10 follow-up): a group is billed
+            // to ONE account — the payer/organiser picked for the whole group (its master
+            // folio). So if THAT customer is tax-exempt, every room in the group is exempt,
+            // regardless of each individual guest. We resolve the group's payer customer_id
+            // and use it for the exemption check; it falls back to the member's own customer
+            // only when the group has no payer on file (older/partial groups).
+            $payerCustId = $custId;
+            $grpRow = $db->get('stays_groups', ['customer_id'], ['id' => (int) $m['group_id']]);
+            if ($grpRow && (int) ($grpRow['customer_id'] ?? 0) > 0) {
+                $payerCustId = (int) $grpRow['customer_id'];
+            }
             $taxAmount = 0.0; $finalTotal = round($markup, 2);
             $__grpOrg = $orgId > 0 ? $orgId : (function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0);
             if (function_exists('supplier_tax_resolve') && $__grpOrg > 0) {
-                $tr = supplier_tax_resolve($db, $__grpOrg, (int) $stayId, $markup, $custId, '');
+                $tr = supplier_tax_resolve($db, $__grpOrg, (int) $stayId, $markup, $payerCustId, '');
                 $taxAmount = round((float) $tr['tax'], 2);
                 if (!empty($tr['exempt'])) {
                     // Exempt: the resolver already computed the price the customer actually
