@@ -62,7 +62,7 @@ order they appear. All eight are listed below for completeness.
 
 ## Do I need to run the "Database Update" admin tool?
 
-**No.** All six commits are **PHP logic only — no new database columns.** The schema
+**No.** All eight commits are **PHP logic only — no new database columns.** The schema
 columns they rely on (`stays.own_inventory_markup_pct` and the tax columns) were
 added by earlier commits that are **already deployed** (`72d499d6`, `f988a564`), so
 the database is already in the right shape. Nothing to migrate. (Verified: none of
