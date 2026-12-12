@@ -1,6 +1,6 @@
 # Deploy instruction — fixes for Reports 12.7, 12.9, 12.10
 
-**Date prepared:** 2026-12-10 · **Last updated:** 2026-12-10 (added the two 12.10 commits)
+**Date prepared:** 2026-12-10 · **Last updated:** 2026-12-12 (now 13 commits — incl. 2 owner features)
 **Who runs this:** whoever operates the production/Infinity server (deploy is owner-handled).
 
 ---
@@ -23,25 +23,30 @@ code; the only thing missing is installing it where you test.
 
 ---
 
-## What needs to be installed (8 commits, in this exact order)
+## What needs to be installed (13 commits, in this exact order)
 
 The updater installs the **oldest pending commit first**, one at a time, and will
 not let you skip or reorder — so you simply click Install once per commit, in the
-order they appear. All eight are listed below for completeness.
+order they appear. All thirteen are listed below for completeness (the doc-only and
+internal-test ones are harmless and just install in sequence).
 
-| # | Commit  | What it fixes |
-|---|---------|---------------|
+| # | Commit  | What it is |
+|---|---------|-----------|
 | 1 | `26ca24c0` | **Report 12.7** — own-inventory rooms no longer get a silent 3% markup by default (supplier's listed rate = guest's charge). |
 | 2 | `25171cab` | **Report 12.9** — (a) inclusive-tax exemption now actually lowers the bill; (b) group booking now applies tax exemption; (c) group invoice shows per-member bills instead of "No folio items". |
 | 3 | `944ddbcb` | **Report 12.9 follow-up** — group invoice room-block shows the real count ("2 (2 booked)") instead of "0". |
-| 4 | `bcd6986b` | *(Not a fix — an internal flight-booking test harness from another change. Harmless; it installs in sequence because the updater is strictly in-order. No action, nothing to test.)* |
-| 5 | `044b6928` | **Report 12.10** — the group create screen now shows tax ("Taxes & markup are added by your pricing rules") + a "Customer is tax exempt" badge; and the exempt badge now recognises customers exempted via the **Tax-screen exemption list** (the registry), not just the per-customer flag (this affected single booking too). |
-| 6 | `f6d12ac8` | **Report 12.10** — group tax exemption now **follows the group payer/organiser**: a tax-exempt organiser makes the whole group's rooms exempt, regardless of each guest. A normal organiser's group is still charged. |
-| 7 | `12e1bd9c` | **Updates page usability** — adds a **search box** (find any update by name/author/commit id) and sorts the **Installed tab newest-first**, so you can quickly confirm whether a specific fix is installed or still pending. |
-| 8 | `eca803fd` | **Report 12.10 — the WEBSITE booking gap.** The public customer-site stays booking never applied tax exemption at all (it ignored the customer). Now an exempt customer booking on the website is exempted too — **inclusive AND exclusive** — matching front-desk and group. |
+| 4 | `bcd6986b` | *(Internal flight-booking test harness — not a fix. Harmless; installs in sequence. No action.)* |
+| 5 | `044b6928` | **Report 12.10** — group create screen shows tax + a "Customer is tax exempt" badge; the badge now recognises customers exempted via the **Tax-screen exemption list**, not just the per-customer flag (affected single booking too). |
+| 6 | `f6d12ac8` | **Report 12.10** — group tax exemption now **follows the group payer/organiser**: a tax-exempt organiser exempts the whole group; a normal organiser's group is still charged. |
+| 7 | `68e77235` | *(Docs only — this deploy instruction. Harmless.)* |
+| 8 | `12e1bd9c` | **Updates-page usability** — a **search box** (find any update by name/author/commit id) + the **Installed tab sorted newest-first**. |
+| 9 | `eca803fd` | **Report 12.10** — the **WEBSITE** booking path now applies tax exemption too (it never did) — inclusive AND exclusive — matching front desk and group. |
+| 10 | `e3c2d97b` | *(Docs only. Harmless.)* |
+| 11 | `0765297e` | *(Docs only. Harmless.)* |
+| 12 | `1bc85dde` | **Owner feature — one room per guest.** A guest can only be checked into one room at a time; a second check-in is refused (naming the room they're in). The payer/customer can still hold many rooms. |
+| 13 | `b8d9bb9f` | **Owner feature — referee commissions.** Register referees, attach one to a booking, and they earn a fixed or % commission on checkout; settle it via a referee statement. New screen under Finance → **Referees**. |
 
-> After #8 shows installed, the tax/exemption work for 12.7 → 12.10 is fully live on
-> **all three booking surfaces** (front desk, group, and the public website).
+> After #13 shows installed, everything through the two new owner features is live.
 
 ---
 
@@ -53,20 +58,21 @@ order they appear. All eight are listed below for completeness.
    should be **`26ca24c0`** ("Own-inventory markup: default to ZERO…").
 3. Click **Install** on it. Wait for it to complete.
 4. The next pending commit becomes installable. Click **Install**.
-5. Repeat until all eight (through `eca803fd`) show as installed.
+5. Repeat until all thirteen (through `b8d9bb9f`) show as installed.
 
 > The updater only lets you install the **next** pending commit in order, so you
-> cannot skip or reorder — just install eight times, top to bottom.
+> cannot skip or reorder — just install thirteen times, top to bottom.
 
 ---
 
 ## Do I need to run the "Database Update" admin tool?
 
-**No.** All eight commits are **PHP logic only — no new database columns.** The schema
-columns they rely on (`stays.own_inventory_markup_pct` and the tax columns) were
-added by earlier commits that are **already deployed** (`72d499d6`, `f988a564`), so
-the database is already in the right shape. Nothing to migrate. (Verified: none of
-these commits touch `config.php` or `install/db.sql`.)
+**No.** None of these commits needs the admin DB tool. The tax/markup columns were
+added by earlier commits already deployed (`72d499d6`, `f988a564`). The referee
+feature (#13) adds its own three tables (`supplier_referees`, `supplier_referee_bookings`,
+`supplier_referee_statements`) — but it **self-heals**: the tables are created
+automatically on the first page load after install (an idempotent `CREATE TABLE IF
+NOT EXISTS` wired into `config.php`), so there is still **nothing to run manually**.
 
 ---
 
@@ -108,15 +114,19 @@ Each of these was verified working against a server that **has** the fix
    - Book a room at the front desk with taxes off and no custom markup.
    - **Expect:** the charge equals the listed rate — **no unexplained +3%**.
 
-6. **WEBSITE booking, exempt customer (new — commit `eca803fd`).**
-   - On the public customer site, book a room as a customer whose phone/email is
-     in the exemption list, under an inclusive OR exclusive tax profile.
-   - **Expect:** the tax is **0**; for inclusive the total is the net
-     (54,000 incl 7.5% → **50,232.56**); for exclusive the total is the listed
-     rate (**54,000**, no tax added). A non-exempt customer still pays full tax.
-   - (Before this commit the website path ignored exemption entirely.)
+6. **One room per guest (owner feature, #12).**
+   - Check a guest into room A, then try to check the SAME guest into room B.
+   - **Expect:** refused, naming room A ("already checked into another room…").
+     Check them out of A and B then succeeds. A different guest is unaffected, and
+     the payer/customer can still hold many rooms.
 
-If any of these still fails **after** all eight commits (through `eca803fd`) show
+7. **Referee commissions (owner feature, #13).**
+   - Under **Finance → Referees**, register a referee (e.g. 10% or a flat amount).
+   - On a front-desk reservation, pick that referee; book and check the guest out.
+   - **Expect:** the referee's commission (e.g. 10% of the room) appears as *earned*
+     on the Referees screen; **Statement** → **Mark paid** settles it.
+
+If any of these still fails **after** all thirteen commits (through `b8d9bb9f`) show
 installed in the updater, that is a genuine environment-specific issue to
 investigate further. Based on the code and real-browser UI verification on a server
 that has the fix, they should pass.
@@ -125,8 +135,10 @@ that has the fix, they should pass.
 
 ## One-line summary for the owner
 
-> The fixes for Reports 12.7, 12.9 and 12.10 are done and on GitHub, but the
-> **server hasn't pulled them in yet**. Run `/updates` and install the eight pending
-> commits in order (26ca24c0 → 25171cab → 944ddbcb → bcd6986b → 044b6928 →
-> f6d12ac8 → 12e1bd9c → eca803fd), **no database tool needed**, then re-test. The
-> bugs keep reappearing only because the server is still on the old code.
+> The fixes for Reports 12.7 / 12.9 / 12.10 — plus two new owner features (one room
+> per guest, and referee commissions) — are done and on GitHub, but the **server
+> hasn't pulled them in yet**. Run `/updates` and install the **13 pending commits
+> in order** (26ca24c0 → 25171cab → 944ddbcb → bcd6986b → 044b6928 → f6d12ac8 →
+> 68e77235 → 12e1bd9c → eca803fd → e3c2d97b → 0765297e → 1bc85dde → b8d9bb9f),
+> **no database tool needed** (the referee tables self-create on first load), then
+> re-test. The bugs keep reappearing only because the server is still on the old code.
