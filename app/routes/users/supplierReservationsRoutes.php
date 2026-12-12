@@ -1165,6 +1165,17 @@ $router->get('/supplier/stays/([0-9]+)/reservations/new', function ($id) use ($S
     $paymentMethods = function_exists('stays_payment_methods_list') ? stays_payment_methods_list($db, $stayId, true) : [];
     // The property's book-on-hold window (hours) — shown on the "Put on hold" button.
     $holdHours = function_exists('stays_hold_hours') ? stays_hold_hours($db, $stayId) : 24;
+    // Referees (owner feature 2026-12-12): the desk can attach an introducer to this
+    // booking so they earn commission on checkout. ACTIVE referees only; owner-managed.
+    $referees = [];
+    if (function_exists('referee_list') && function_exists('supplier_property_org')) {
+        $__refOrg = (int) supplier_property_org($db, $stayId);
+        if ($__refOrg > 0) {
+            foreach (referee_list($db, $__refOrg) as $__r) {
+                if (($__r['status'] ?? '') === 'active') { $referees[] = $__r; }
+            }
+        }
+    }
     // Whether to show the discount field: the owner always, or a staffer whose role has a
     // discount cap configured (the server re-checks the exact % against the cap on submit).
     $canDiscount = false;
@@ -1313,6 +1324,26 @@ $router->post('/supplier/stays/([0-9]+)/reservations/new', function ($id) use ($
         // pay_type is given, which the new form always sends).
         'mark_paid'  => !empty($_POST['mark_paid']),
     ]);
+    // REFEREE (owner feature 2026-12-12): if the desk picked an introducer, attach them to
+    // the new booking with the referee's default rate, or a per-booking override if the
+    // desk typed one. Commission computes at CHECKOUT (referee_accrue_on_checkout).
+    $refereeNote = '';
+    if (!empty($res['ok']) && !empty($res['invoice_id']) && function_exists('referee_attach_to_booking')) {
+        $__refId = (int) ($_POST['referee_id'] ?? 0);
+        if ($__refId > 0) {
+            $__refOrg = function_exists('supplier_property_org') ? (int) supplier_property_org($db, $stayId) : 0;
+            $__override = [];
+            // An explicit per-booking rate override (both fields filled) wins over the default.
+            if (isset($_POST['referee_rate_value']) && trim((string) $_POST['referee_rate_value']) !== '') {
+                $__override = [
+                    'rate_type'  => (($_POST['referee_rate_type'] ?? 'percent') === 'fixed') ? 'fixed' : 'percent',
+                    'rate_value' => (float) $_POST['referee_rate_value'],
+                ];
+            }
+            $__ra = referee_attach_to_booking($db, $__refOrg, $__refId, (string) $res['invoice_id'], $stayId, $__override);
+            $refereeNote = !empty($__ra['ok']) ? ' Referee attached.' : '';
+        }
+    }
     $assignNote = '';
     // Assign the booking to the (already-validated) physical room via the canonical
     // helper — it re-checks the room is this property's, active, assignable + not in use,
@@ -1353,7 +1384,7 @@ $router->post('/supplier/stays/([0-9]+)/reservations/new', function ($id) use ($
     if ($isHold && !empty($res['ok']) && !empty($res['hold_expires_at'])) {
         $holdNote = ' Holds until ' . date('D j M, H:i', strtotime((string) $res['hold_expires_at'])) . ' — confirm & take payment before then.';
     }
-    $_SESSION['message'] = ['type' => !empty($res['ok']) ? 'success' : 'error', 'text' => ($res['message'] ?? 'Could not create the reservation.') . $assignNote . $checkinNote . $holdNote];
+    $_SESSION['message'] = ['type' => !empty($res['ok']) ? 'success' : 'error', 'text' => ($res['message'] ?? 'Could not create the reservation.') . $assignNote . $checkinNote . $holdNote . $refereeNote];
     if (!empty($res['ok']) && !empty($res['invoice_id'])) {
         // Booking succeeded → NOW record the nonce so a double-click/retry of THIS exact
         // render is refused. A failed attempt above never reaches here, so the clerk can

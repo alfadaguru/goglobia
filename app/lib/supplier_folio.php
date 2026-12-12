@@ -534,6 +534,13 @@ if (!function_exists('folio_checkout')) {
             try { loyalty_accrue_for_booking($db, $orgId, $invoiceId); }
             catch (\Throwable $e) { error_log('folio_checkout loyalty: ' . $e->getMessage()); }
         }
+        // Referee commission (owner feature 2026-12-12): if a referee is attached to this
+        // booking, the stay has now COMPLETED → qualify + compute their commission from the
+        // room gross. Idempotent; no-op when no referee is attached. Non-fatal.
+        if (function_exists('referee_accrue_on_checkout')) {
+            try { referee_accrue_on_checkout($db, $invoiceId); }
+            catch (\Throwable $e) { error_log('folio_checkout referee: ' . $e->getMessage()); }
+        }
         if (function_exists('emit_event')) {
             emit_event($db, 'checkout.completed',
                 ['invoice_id' => $invoiceId, 'balance' => $totals['balance']],

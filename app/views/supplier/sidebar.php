@@ -217,6 +217,7 @@ if ($activeStay > 0) {
             ['name' => 'Cashier',         'icon' => 'point_of_sale',    'url' => 'supplier/cashier', 'show' => $can('cashier', 'view')],
             // Money-OUT stays owner-only.
             ['name' => 'Payouts & wallet','icon' => 'wallet',           'url' => 'supplier/payouts', 'show' => $isOwner],
+            ['name' => 'Referees',        'icon' => 'handshake',        'url' => 'supplier/referees', 'show' => $isOwner],
             ['name' => 'Settlement',      'icon' => 'account_balance',  'url' => 'supplier/settlement', 'show' => $canOrg('settlement', 'view')],
         ]],
         ['label' => 'Procurement & stores', 'items' => [

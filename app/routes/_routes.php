@@ -61,6 +61,7 @@ require_once 'app/routes/users/supplierWalletRoutes.php'; // supplier wallet sur
 require_once 'app/routes/users/supplierHousekeepingRoutes.php'; // housekeeping board + physical rooms (inc S22) + maintenance (S23)
 require_once 'app/routes/users/supplierPosRoutes.php'; // F&B / POS — outlets, menu, orders, charge-to-room (inc S24)
 require_once 'app/routes/users/supplierOwnersRoutes.php'; // property owners + agreements + owner statements (inc S26)
+require_once 'app/routes/users/supplierRefereesRoutes.php'; // referee commissions (owner feature 2026-12-12)
 require_once 'app/routes/users/supplierGuestsRoutes.php'; // guest CRM — profiles + history + notes (inc S29)
 require_once 'app/routes/users/supplierContactsRoutes.php'; // Front-desk overhaul Phase 1: Customer Book (individual/company/ngo/agent, phone/type search)
 require_once 'app/routes/users/supplierReviewsRoutes.php'; // reviews — public capture + owner moderation (inc S31)

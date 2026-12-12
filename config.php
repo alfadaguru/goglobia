@@ -181,6 +181,7 @@ require_once 'app/lib/supplier_pos.php';
 require_once 'app/lib/supplier_night_audit.php';
 require_once 'app/lib/supplier_nightaudit_ext.php'; // MODULE 10: daily revenue + reconciliation + reopen
 require_once 'app/lib/supplier_owners.php';
+require_once 'app/lib/supplier_referees.php'; // referee commissions (owner feature 2026-12-12)
 require_once 'app/lib/supplier_direct_booking.php';
 require_once 'app/lib/supplier_bi.php';
 require_once 'app/lib/supplier_guests.php';
@@ -650,6 +651,10 @@ try {
     // Per-property own-inventory markup column (Report 12.1 #1).
     if (function_exists('stays_markup_ext_ensure_schema')) {
         stays_markup_ext_ensure_schema($db);
+    }
+    // Referee commissions: create the referee tables idempotently (owner feature).
+    if (function_exists('referee_ensure_schema')) {
+        referee_ensure_schema($db);
     }
     // Brand/legal content self-heal — replaces shipped PHPTRAVELS boilerplate in
     // the CMS legal pages with GoGlobia content (only while still tainted; never

@@ -142,6 +142,59 @@
           <input type="hidden" name="phone" id="gPhone" value="">
         </div>
 
+        <?php /* REFEREE picker (owner feature 2026-12-12): attach an introducer who earns a
+                 commission on this booking when it checks out. Only shown if the owner has
+                 registered referees. The rate defaults to the referee's default; the desk may
+                 override it just for this booking. */ ?>
+        <?php if (!empty($referees)): ?>
+        <div class="card p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-gray-900">Referee <span class="text-gray-400 font-normal text-xs">(optional)</span></h2>
+            <a href="<?= root ?>supplier/referees" class="text-xs text-violet-600 hover:underline">Manage referees →</a>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="form-control sm:col-span-1">
+              <label class="block text-xs text-gray-600 mb-1">Who introduced this booking?</label>
+              <select name="referee_id" id="refereeSelect" class="input text-sm" onchange="refRateToggle()">
+                <option value="">No referee</option>
+                <?php foreach ($referees as $rf): ?>
+                  <option value="<?= (int) $rf['id'] ?>"
+                          data-rate-type="<?= htmlspecialchars((string) $rf['default_rate_type']) ?>"
+                          data-rate-value="<?= htmlspecialchars((string) (0 + $rf['default_rate_value'])) ?>">
+                    <?= htmlspecialchars((string) $rf['name']) ?>
+                    — <?= ((string) $rf['default_rate_type'] === 'percent') ? (number_format((float) $rf['default_rate_value'], 2) . '%') : ('flat ' . number_format((float) $rf['default_rate_value'], 2)) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="form-control" id="refRateTypeWrap" style="display:none">
+              <label class="block text-xs text-gray-600 mb-1">Override rate type</label>
+              <select name="referee_rate_type" class="input text-sm">
+                <option value="percent">Percentage of room</option>
+                <option value="fixed">Fixed flat amount</option>
+              </select>
+            </div>
+            <div class="form-control" id="refRateValWrap" style="display:none">
+              <label class="block text-xs text-gray-600 mb-1">Override rate <span class="text-gray-400">(blank = default)</span></label>
+              <input type="number" name="referee_rate_value" step="0.01" min="0" class="input text-sm" placeholder="use default">
+            </div>
+          </div>
+          <p class="text-xs text-gray-400">The referee's commission is calculated from the room total and becomes payable when the guest checks out. Settle it later under Referees.</p>
+        </div>
+        <script>
+        function refRateToggle(){
+          var sel=document.getElementById('refereeSelect');
+          var show=sel && sel.value;
+          var t=document.getElementById('refRateTypeWrap'), v=document.getElementById('refRateValWrap');
+          if(t) t.style.display=show?'':'none';
+          if(v) v.style.display=show?'':'none';
+          // prefill the override type with the referee's default so a typed value matches intent
+          if(show){ var o=sel.options[sel.selectedIndex]; var dt=o.getAttribute('data-rate-type');
+            var ts=document.querySelector('[name="referee_rate_type"]'); if(ts&&dt) ts.value=dt; }
+        }
+        </script>
+        <?php endif; ?>
+
         <!-- ROOM, RATE, DATES -->
         <div class="card p-5 space-y-4">
           <h2 class="text-sm font-semibold text-gray-900">Room &amp; dates</h2>
