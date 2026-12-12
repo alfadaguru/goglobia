@@ -341,6 +341,16 @@ if (!function_exists('group_member_checkin')) {
                 return ['ok' => true, 'already' => true, 'message' => 'Already checked in.'];
             }
             if (!function_exists('folio_checkin')) { return ['ok' => false, 'message' => 'Check-in engine unavailable.']; }
+            // ONE-ROOM-PER-GUEST (2026-12-12): refuse if this member (guest) is already
+            // checked into another room, with the room so the desk can act. Payer unaffected.
+            if (function_exists('guest_active_checkin_conflict')) {
+                $conflict = guest_active_checkin_conflict($db, $inv);
+                if ($conflict !== null) {
+                    $where = !empty($conflict['room_number']) ? ' (room ' . $conflict['room_number'] . ')' : '';
+                    return ['ok' => false, 'message' => 'This guest is already checked into another room' . $where
+                        . '. Check them out there first.'];
+                }
+            }
             $ok = folio_checkin($db, $inv);
             // Open a folio for the stay (same as the reservation-page check-in path), best-effort.
             if ($ok && function_exists('folio_get_or_create')) { folio_get_or_create($db, $inv); }

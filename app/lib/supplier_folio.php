@@ -272,11 +272,84 @@ if (!function_exists('folio_windows')) {
     }
 }
 
+if (!function_exists('guest_active_checkin_conflict')) {
+    /**
+     * ONE-ROOM-PER-GUEST RULE (owner feature, 2026-12-12). A GUEST (the stayer) may be
+     * checked into only ONE room at a time — just as a room can't hold two guests, a
+     * guest can't be in two rooms without checking out of the first. This is keyed on
+     * bookings.guest_id (the stayer) and NEVER on customer_id: the PAYER may still hold
+     * and pay for many rooms (a company booking rooms for a delegation is fine).
+     *
+     * Returns the CONFLICTING booking as
+     *   ['invoice_id'=>str, 'room_number'=>?str]   when this booking's guest is already
+     * checked in elsewhere; or null when there is no conflict (including: no guest_id on
+     * this booking, so legacy/anonymous walk-ins are never blocked).
+     *
+     * Scope: the same guest_id is already org-scoped (stays_guests.org_id), so a guest
+     * legitimately staying at two DIFFERENT hotels of the same operator is a genuinely
+     * separate record and won't collide; within one property/org, a second concurrent
+     * check-in is refused.
+     */
+    function guest_active_checkin_conflict($db, string $invoiceId): ?array
+    {
+        $invoiceId = trim($invoiceId);
+        if ($invoiceId === '') { return null; }
+        try {
+            $me = $db->get('bookings', ['guest_id'], ['invoice_id' => $invoiceId]);
+            $guestId = (int) ($me['guest_id'] ?? 0);
+            if ($guestId <= 0) { return null; } // no stayer on file → nothing to enforce
+
+            // Other own-inventory bookings for THIS guest that are currently checked in.
+            // booking_data is JSON; match on the literal pms_stay_state marker. The needle
+            // carries ':' / '"' which defeat Medoo's auto-% wrap, so we wrap % ourselves
+            // (see the medoo-tilde-underscore note) and verify the decoded state below.
+            $rows = $db->select('bookings',
+                ['invoice_id', 'booking_data'],
+                [
+                    'guest_id'          => $guestId,
+                    'invoice_id[!]'     => $invoiceId,
+                    'booking_data[~]'   => '%"pms_stay_state":"checked_in"%',
+                    'ORDER'             => ['id' => 'DESC'],
+                    'LIMIT'             => 20,
+                ]) ?: [];
+
+            foreach ($rows as $r) {
+                $bd = json_decode((string) ($r['booking_data'] ?? ''), true);
+                if (!is_array($bd)) { continue; }
+                if (($bd['pms_stay_state'] ?? '') !== 'checked_in') { continue; } // verify, not just LIKE
+                // Resolve the room number for a clear desk message (best-effort).
+                $roomNumber = null;
+                $prid = (int) ($bd['pms_physical_room_id'] ?? 0);
+                if ($prid > 0) {
+                    $pr = $db->get('stays_physical_rooms', ['room_number'], ['id' => $prid]);
+                    if ($pr && !empty($pr['room_number'])) { $roomNumber = (string) $pr['room_number']; }
+                }
+                return ['invoice_id' => (string) $r['invoice_id'], 'room_number' => $roomNumber];
+            }
+            return null;
+        } catch (\Throwable $e) {
+            // FAIL OPEN: a lookup error must never block a legitimate check-in; log it.
+            error_log('guest_active_checkin_conflict (' . $invoiceId . '): ' . $e->getMessage());
+            return null;
+        }
+    }
+}
+
 if (!function_exists('folio_checkin')) {
     /** Set a booking's PMS stay-state to checked_in (stored in booking_data). Returns
-     *  bool. No GL/earnings effect — check-out is the financial trigger. */
+     *  bool. No GL/earnings effect — check-out is the financial trigger.
+     *
+     *  ONE-ROOM-PER-GUEST (2026-12-12): refuses when the booking's guest is already
+     *  checked into another room (guest_active_checkin_conflict). Every check-in path —
+     *  walk-in, web, group member — funnels through here, so the rule holds everywhere.
+     *  Callers that surface a message should call guest_active_checkin_conflict() first
+     *  to show WHICH room; callers that ignore the bool simply don't check in (still safe). */
     function folio_checkin($db, string $invoiceId): bool
     {
+        if (function_exists('guest_active_checkin_conflict')
+            && guest_active_checkin_conflict($db, $invoiceId) !== null) {
+            return false; // guest already checked into another room — refuse
+        }
         return _folio_set_stay_state($db, $invoiceId, 'checked_in', ['checked_in' => true]);
     }
 }

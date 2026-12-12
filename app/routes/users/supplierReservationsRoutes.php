@@ -642,18 +642,30 @@ $router->post('/supplier/reservations/([A-Za-z0-9_-]+)/action', function ($invoi
             $res = function_exists('resv_confirm_hold') ? resv_confirm_hold($db, $invoiceId) : ['ok' => false, 'message' => 'Unavailable.'];
             $_SESSION['message'] = ['type' => !empty($res['ok']) ? 'success' : 'error', 'text' => $res['message'] ?? 'Could not confirm the hold.'];
         } elseif ($action === 'check_in') {
-            // Front desk (inc S21): mark checked-in + ensure a folio exists.
-            if (function_exists('folio_checkin')) { folio_checkin($db, $invoiceId); }
-            if (function_exists('folio_get_or_create')) { folio_get_or_create($db, $invoiceId); }
-            // Optional physical-room assignment (inc S22). Validated inside the helper
-            // (room belongs to $hid, assignable, not in use). Silent if none picked.
-            $prid = (int) ($_POST['physical_room_id'] ?? 0);
-            if ($prid > 0 && function_exists('hk_assign_room_to_booking')) {
-                $assigned = hk_assign_room_to_booking($db, $invoiceId, $prid, $hid);
-                $_SESSION['message'] = ['type' => $assigned ? 'success' : 'error',
-                    'text' => $assigned ? 'Guest checked in and room assigned.' : 'Checked in, but that room could not be assigned (not available?).'];
+            // ONE-ROOM-PER-GUEST (2026-12-12): a guest already checked into another room
+            // can't be checked in here. Refuse with the room they're in so the desk knows
+            // to check them out first. The payer (customer) can still have many rooms.
+            $conflict = function_exists('guest_active_checkin_conflict')
+                ? guest_active_checkin_conflict($db, $invoiceId) : null;
+            if ($conflict !== null) {
+                $where = !empty($conflict['room_number']) ? ' (room ' . $conflict['room_number'] . ')' : '';
+                $_SESSION['message'] = ['type' => 'error',
+                    'text' => 'This guest is already checked into another room' . $where
+                        . '. Check them out there first, or book this room under a different guest.'];
             } else {
-                $_SESSION['message'] = ['type' => 'success', 'text' => 'Guest checked in.'];
+                // Front desk (inc S21): mark checked-in + ensure a folio exists.
+                if (function_exists('folio_checkin')) { folio_checkin($db, $invoiceId); }
+                if (function_exists('folio_get_or_create')) { folio_get_or_create($db, $invoiceId); }
+                // Optional physical-room assignment (inc S22). Validated inside the helper
+                // (room belongs to $hid, assignable, not in use). Silent if none picked.
+                $prid = (int) ($_POST['physical_room_id'] ?? 0);
+                if ($prid > 0 && function_exists('hk_assign_room_to_booking')) {
+                    $assigned = hk_assign_room_to_booking($db, $invoiceId, $prid, $hid);
+                    $_SESSION['message'] = ['type' => $assigned ? 'success' : 'error',
+                        'text' => $assigned ? 'Guest checked in and room assigned.' : 'Checked in, but that room could not be assigned (not available?).'];
+                } else {
+                    $_SESSION['message'] = ['type' => 'success', 'text' => 'Guest checked in.'];
+                }
             }
         } elseif ($action === 'check_out') {
             // Check-out: finalize folio → post to GL → release the supplier earning.
@@ -1321,8 +1333,18 @@ $router->post('/supplier/stays/([0-9]+)/reservations/new', function ($id) use ($
     // assign + check in manually.
     $checkinNote = '';
     if ($wantCheckin && $assignedOk && !empty($res['invoice_id']) && function_exists('folio_checkin')) {
-        $ci = folio_checkin($db, (string) $res['invoice_id']);
-        $checkinNote = $ci ? ' Checked in.' : ' (reserved — check in from the booking).';
+        // ONE-ROOM-PER-GUEST (2026-12-12): check for the conflict first so we can say
+        // WHICH room the guest is already in, rather than a vague "couldn't check in".
+        $conflict = function_exists('guest_active_checkin_conflict')
+            ? guest_active_checkin_conflict($db, (string) $res['invoice_id']) : null;
+        if ($conflict !== null) {
+            $where = !empty($conflict['room_number']) ? ' (room ' . $conflict['room_number'] . ')' : '';
+            $checkinNote = ' — but this guest is already checked into another room' . $where
+                . '. Check them out there first, or book this room under a different guest.';
+        } else {
+            $ci = folio_checkin($db, (string) $res['invoice_id']);
+            $checkinNote = $ci ? ' Checked in.' : ' (reserved — check in from the booking).';
+        }
     } elseif ($wantCheckin && !$assignedOk) {
         $checkinNote = ' (reserved — assign a room then check in).';
     }
