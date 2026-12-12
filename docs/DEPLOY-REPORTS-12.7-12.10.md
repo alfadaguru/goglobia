@@ -1,6 +1,6 @@
 # Deploy instruction — fixes for Reports 12.7, 12.9, 12.10
 
-**Date prepared:** 2026-12-10 · **Last updated:** 2026-12-12 (now 13 commits — incl. 2 owner features)
+**Date prepared:** 2026-12-10 · **Last updated:** 2026-12-12 (now 15 commits — + front-desk earnings fix)
 **Who runs this:** whoever operates the production/Infinity server (deploy is owner-handled).
 
 ---
@@ -23,11 +23,11 @@ code; the only thing missing is installing it where you test.
 
 ---
 
-## What needs to be installed (13 commits, in this exact order)
+## What needs to be installed (15 commits, in this exact order)
 
 The updater installs the **oldest pending commit first**, one at a time, and will
 not let you skip or reorder — so you simply click Install once per commit, in the
-order they appear. All thirteen are listed below for completeness (the doc-only and
+order they appear. All fifteen are listed below for completeness (the doc-only and
 internal-test ones are harmless and just install in sequence).
 
 | # | Commit  | What it is |
@@ -45,8 +45,11 @@ internal-test ones are harmless and just install in sequence).
 | 11 | `0765297e` | *(Docs only. Harmless.)* |
 | 12 | `1bc85dde` | **Owner feature — one room per guest.** A guest can only be checked into one room at a time; a second check-in is refused (naming the room they're in). The payer/customer can still hold many rooms. |
 | 13 | `b8d9bb9f` | **Owner feature — referee commissions.** Register referees, attach one to a booking, and they earn a fixed or % commission on checkout; settle it via a referee statement. New screen under Finance → **Referees**. |
+| 14 | `c95f7aaa` | *(Docs only — this deploy instruction. Harmless.)* |
+| 15 | `642eea79` | **Money-visibility fix (full-hotel audit).** Front-desk cash/manual bookings now record a supplier earning on checkout — before, desk-paid revenue never appeared in the supplier's earnings/payouts (accrual only fired on online + website bookings). |
 
-> After #13 shows installed, everything through the two new owner features is live.
+> After #15 shows installed, everything — the reports, the two owner features, and
+> the front-desk earnings fix — is live.
 
 ---
 
@@ -58,10 +61,10 @@ internal-test ones are harmless and just install in sequence).
    should be **`26ca24c0`** ("Own-inventory markup: default to ZERO…").
 3. Click **Install** on it. Wait for it to complete.
 4. The next pending commit becomes installable. Click **Install**.
-5. Repeat until all thirteen (through `b8d9bb9f`) show as installed.
+5. Repeat until all fifteen (through `642eea79`) show as installed.
 
 > The updater only lets you install the **next** pending commit in order, so you
-> cannot skip or reorder — just install thirteen times, top to bottom.
+> cannot skip or reorder — just install fifteen times, top to bottom.
 
 ---
 
@@ -126,7 +129,14 @@ Each of these was verified working against a server that **has** the fix
    - **Expect:** the referee's commission (e.g. 10% of the room) appears as *earned*
      on the Referees screen; **Statement** → **Mark paid** settles it.
 
-If any of these still fails **after** all thirteen commits (through `b8d9bb9f`) show
+8. **Front-desk revenue shows in earnings (#15).**
+   - Take a walk-in booking at the front desk, collect payment (cash/transfer),
+     check the guest in, then check them out.
+   - **Expect:** that booking's revenue now appears in the supplier's earnings /
+     payouts. (Before this fix, only online + website bookings did; desk-paid
+     revenue was invisible.)
+
+If any of these still fails **after** all fifteen commits (through `642eea79`) show
 installed in the updater, that is a genuine environment-specific issue to
 investigate further. Based on the code and real-browser UI verification on a server
 that has the fix, they should pass.
@@ -139,6 +149,6 @@ that has the fix, they should pass.
 > per guest, and referee commissions) — are done and on GitHub, but the **server
 > hasn't pulled them in yet**. Run `/updates` and install the **13 pending commits
 > in order** (26ca24c0 → 25171cab → 944ddbcb → bcd6986b → 044b6928 → f6d12ac8 →
-> 68e77235 → 12e1bd9c → eca803fd → e3c2d97b → 0765297e → 1bc85dde → b8d9bb9f),
+> 68e77235 → 12e1bd9c → eca803fd → e3c2d97b → 0765297e → 1bc85dde → b8d9bb9f → c95f7aaa → 642eea79),
 > **no database tool needed** (the referee tables self-create on first load), then
 > re-test. The bugs keep reappearing only because the server is still on the old code.
