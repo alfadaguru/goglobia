@@ -522,7 +522,19 @@ if (!function_exists('folio_checkout')) {
         $totals = folio_totals($db, $folioId);
         _folio_set_stay_state($db, $invoiceId, 'checked_out', ['checked_out' => true]);
 
-        // Release the supplier's pending earning (stay completed). Idempotent.
+        // ACCRUE-THEN-RELEASE the supplier earning on checkout (money-visibility fix,
+        // audit 2026-12-12). Accrual used to fire ONLY on online-gateway payment and the
+        // web-booking path — a FRONT-DESK cash/manual booking was paid, checked out and
+        // its folio closed, but NO supplier_earnings row was ever created, so that revenue
+        // never appeared in the supplier's earnings/payouts. accrue_for_booking is
+        // idempotent (UNIQUE invoice_id + already-accrued short-circuit), so this is a
+        // no-op for bookings that already accrued online, and creates the missing earning
+        // for desk-paid stays. Then release flips pending→available. Non-fatal.
+        if (function_exists('supplier_earning_accrue_for_booking')) {
+            try { supplier_earning_accrue_for_booking($db, $invoiceId); }
+            catch (\Throwable $e) { error_log('folio_checkout earning accrue: ' . $e->getMessage()); }
+        }
+        // Release the (now-accrued) pending earning (stay completed). Idempotent.
         if (function_exists('supplier_earning_release_for_invoice')) {
             supplier_earning_release_for_invoice($db, $invoiceId);
         }
