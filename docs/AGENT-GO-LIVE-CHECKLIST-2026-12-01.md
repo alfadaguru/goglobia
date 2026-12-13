@@ -104,8 +104,16 @@ These were the launch risks I could resolve with evidence this session:
 Honest about scope: this session proved the **happy paths + tenant isolation +
 the deny side of cross-tenant**. These remain thinly tested:
 
-- [ ] **Load / concurrency** — all testing was single-agency on dev XAMPP. No
-      concurrent-booking race test, no volume test against real payment settlement.
+- [~] **Load / concurrency** — **wallet-lock CORRECTNESS verified (2026-12-13).**
+      Fired 10 truly-parallel wallet charges against a 9,000 wallet → exactly 9
+      succeeded, balance 0, never negative, 9 ledger debits, reconciled (5/5 runs).
+      Double-submit storm (same idempotency key ×10 parallel) → debited ONCE. So the
+      `FOR UPDATE` lock + idempotency hold under concurrency: no overdraft race, no
+      double-charge. See `docs/AGENT-WALLET-CONCURRENCY-2026-12-13.md`.
+      **STILL OPEN (needs staging):** production LOAD/throughput test (sustained RPS,
+      lock-wait under volume, supplier latency) — can't be measured on dev XAMPP;
+      run a k6/ab burst against staging incl. concurrent settlements + double-submits
+      and confirm no duplicate/negative `money_transactions` rows.
 - [x] **Deposit / installment money paths** (umrah 50-25-25) — **VERIFIED
       (2026-12-03).** Two findings: (1) **By design, agents pay umrah in FULL
       up-front from the wallet** — `/api/v1/umrah/bookings` + the agent checkout
