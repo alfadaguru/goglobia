@@ -76,15 +76,26 @@
             form.set('csrf_token', token);
             var res = await fetch(ROOT + 'payment/process', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': token },
-                body: form.toString()
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRF-TOKEN': token,
+                    'Accept': 'application/json'
+                },
+                body: form.toString(),
+                // 'manual' so a server 302 is NOT silently followed (which would swallow
+                // the redirect and strand the customer on a spinner). Opaque → go invoice.
+                redirect: 'manual'
             });
+            if (res.type === 'opaqueredirect' || res.status === 0 || (res.status >= 300 && res.status < 400)) {
+                window.location.href = fallbackUrl;
+                return true;
+            }
             var data = await res.json().catch(function () { return null; });
             if (!data || !data.status || !data.access_code) {
-                // Server guard / currency block / already-paid / init failure:
-                // use the hosted page if offered, else the invoice page (shows notice).
+                // Server money-guard block comes back as {status:false, message, redirect}
+                // (or an init failure). Land on the invoice page (which shows the notice).
                 if (data && data.authorization_url) { window.location.href = data.authorization_url; return true; }
-                window.location.href = fallbackUrl;
+                window.location.href = (data && data.redirect) ? data.redirect : fallbackUrl;
                 return true;
             }
             loadPaystackInline(function (err) {

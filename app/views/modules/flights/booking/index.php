@@ -3341,13 +3341,29 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     form.set('csrf_token', csrfToken);
                     const res = await fetch('<?= root ?>payment/process', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrfToken },
-                        body: form.toString()
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'X-CSRF-TOKEN': csrfToken,
+                            'Accept': 'application/json'
+                        },
+                        body: form.toString(),
+                        // 'manual' → a server 302 does NOT get silently followed (which
+                        // would swallow the redirect and strand the customer). An opaque
+                        // redirect response means "go to the invoice page".
+                        redirect: 'manual'
                     });
+                    // A raw redirect (opaque/302) → the server bounced us; go to invoice.
+                    if (res.type === 'opaqueredirect' || res.status === 0 || (res.status >= 300 && res.status < 400)) {
+                        window.location.href = invoiceUrl;
+                        return true;
+                    }
                     const data = await res.json().catch(() => null);
+                    // A money-guard block comes back as {status:false, message, redirect}:
+                    // show nothing fancy — just land on the invoice page (which renders the
+                    // payment_notice) so the customer sees the reason. NEVER a dead spinner.
                     if (!data || !data.status || !data.access_code) {
                         if (data && data.authorization_url) { window.location.href = data.authorization_url; return true; }
-                        window.location.href = invoiceUrl; // server guard/notice → invoice page
+                        window.location.href = (data && data.redirect) ? data.redirect : invoiceUrl;
                         return true;
                     }
                     this.loadPaystackInline((err) => {

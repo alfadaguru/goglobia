@@ -328,6 +328,28 @@ $router->post('/modules/([^/]+)/([^/]+)/([^/]+)', function ($moduleType, $module
 $router->post('/payment/process', function () use ($SECURE, $db) {
     require_once 'app/lib/payment-gateway.php';
 
+    // INLINE mode (one-page checkout): the booking/invoice page may call this with
+    // inline=1 via fetch() to get the Paystack access_code as JSON (no page hop).
+    // CRITICAL: every money-safety guard below historically did header('Location')
+    // + exit — a 302. A fetch() silently FOLLOWS a 302, so the client never learns
+    // it was blocked and the customer is stranded (spinner, unpaid booking). When
+    // inline, a block/notice must come back as JSON {status:false, message, redirect}
+    // so the client can show it / hard-navigate. $__wantsInline is detected here (not
+    // at line ~660) so the CSRF, missing-data and ownership guards honour it too.
+    $__wantsInline = (($_POST['inline'] ?? $_GET['inline'] ?? '') === '1')
+        || (stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false);
+    // Emit a JSON block (inline) OR a 302 redirect (classic) + exit. Used by every
+    // guard so the behaviour is identical whichever gateway/flow is in play.
+    $__blockOrRedirect = function (string $msg, string $redirectUrl) use ($__wantsInline) {
+        if ($__wantsInline) {
+            if (!headers_sent()) { header('Content-Type: application/json'); }
+            echo json_encode(['status' => false, 'message' => $msg, 'redirect' => $redirectUrl]);
+            exit;
+        }
+        header('Location: ' . $redirectUrl);
+        exit;
+    };
+
     // CSRF (F-04): this mints a payment token + transaction-log row, a state
     // change, so require a valid CSRF token. The token rides in the `csrf_token`
     // form field (added by processPayment()) OR the X-CSRF-TOKEN header; read any
@@ -337,8 +359,7 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
             paylog('process:ABORT csrf-failed', ['invoice_id' => $_POST['invoice_id'] ?? '']);
             $__inv = (string) ($_POST['invoice_id'] ?? '');
             $_SESSION['payment_notice'] = ['type' => 'error', 'title' => 'Session Expired', 'message' => 'Your session expired. Please reload the page and try the payment again.'];
-            header('Location: ' . root . 'invoice/' . $__inv);
-            exit;
+            $__blockOrRedirect('Your session expired. Please reload the page and try the payment again.', root . 'invoice/' . $__inv);
         }
     }
 
@@ -348,6 +369,7 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
 
     if (!$invoiceId || !$gatewayId) {
         paylog('process:ABORT missing-payment-data', ['invoice_id' => $invoiceId, 'gateway_id' => $gatewayId]);
+        if ($__wantsInline) { header('Content-Type: application/json'); echo json_encode(['status' => false, 'message' => 'Missing payment data.']); exit; }
         echo "Missing payment data";
         exit;
     }
@@ -358,6 +380,7 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
 
     if (!$booking || !$gateway) {
         paylog('process:ABORT invalid-payment-data', ['invoice_id' => $invoiceId, 'booking' => (bool) $booking, 'gateway' => (bool) $gateway]);
+        if ($__wantsInline) { header('Content-Type: application/json'); echo json_encode(['status' => false, 'message' => 'Invalid payment data.']); exit; }
         echo "Invalid payment data";
         exit;
     }
@@ -384,11 +407,12 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
     // money taken for an unpaid booking). Enforce the same guards here, before a
     // token is minted. Mirrors app/lib/payment-gateway.php:82-145.
     // ────────────────────────────────────────────────────────────────────────
-    $__payBlock = function (string $msg) use ($invoiceId) {
+    $__payBlock = function (string $msg) use ($invoiceId, $__blockOrRedirect) {
         paylog('process:BLOCKED (redirect back to invoice)', ['invoice_id' => $invoiceId, 'reason' => $msg]);
         $_SESSION['payment_notice'] = ['type' => 'error', 'title' => 'Payment Blocked', 'message' => $msg];
-        header('Location: ' . root . 'invoice/' . $invoiceId);
-        exit;
+        // Inline → JSON {status:false, message, redirect}; classic → 302. Either way
+        // the customer ends on the invoice page with the notice — never a dead spinner.
+        $__blockOrRedirect($msg, root . 'invoice/' . $invoiceId);
     };
     // (a) already paid — no second charge.
     if (strtolower((string) ($booking['payment_status'] ?? '')) === 'paid') {
@@ -623,8 +647,7 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
             'title' => 'Payment Blocked',
             'message' => $logResult['message']
         ];
-        header('Location: ' . root . 'invoice/' . $invoiceId);
-        exit;
+        $__blockOrRedirect((string) ($logResult['message'] ?? 'Payment blocked.'), root . 'invoice/' . $invoiceId);
     }
 
     // INLINE PAYSTACK (redesign 3/3): when the client asks for inline mode AND the
@@ -635,8 +658,7 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
     // token mint, txn log) have already run — this only changes HOW we hand off to
     // Paystack, not WHETHER we're allowed to. Any other gateway, or no inline flag,
     // falls through to the existing redirect (unchanged) so nothing else is affected.
-    $__wantsInline = (($_POST['inline'] ?? $_GET['inline'] ?? '') === '1')
-        || (stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false);
+    // ($__wantsInline is detected at the top of the route so the guards above honour it.)
     $__gwName = strtolower((string) ($gateway['name'] ?? ''));
     if ($__wantsInline && $__gwName === 'paystack') {
         header('Content-Type: application/json');
