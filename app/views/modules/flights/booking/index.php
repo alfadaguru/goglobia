@@ -2997,6 +2997,19 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         return;
                     }
 
+                    // VERIFY EMAIL (guest only): the e-ticket goes to this address and a
+                    // guest can't recover a typo. Block submit if the confirmation differs.
+                    if (guestComponent.bookingType === 'guest') {
+                        const em = (guestComponent.primary_guest.email || '').trim().toLowerCase();
+                        const ve = (guestComponent.primary_guest.verify_email || '').trim().toLowerCase();
+                        if (ve !== em) {
+                            this.showError('<?= defined('T::emails_do_not_match') ? T::emails_do_not_match : "Email addresses do not match. Please re-enter the same email." ?>');
+                            this.submitting = false;
+                            this.showBookingLoader = false;
+                            return;
+                        }
+                    }
+
                     if (!this.isValidPhoneNumber(guestComponent.primary_guest.country_code, guestComponent.primary_guest.phone)) {
                         this.showError('Please enter a valid phone number for the selected country code. Do not mix country codes (e.g. use 712345678 for Kenya +254, or 4155552671 for US +1).');
                         this.submitting = false;
@@ -3245,6 +3258,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         }
                         if (data.countdown) {
                             this.showCountdownRedirect(data.redirect_url || '<?= root ?>invoice/flights/' + data.invoice_id);
+                        } else if (!this.holdMode && data.invoice_id && await this.tryInlinePay(data.invoice_id)) {
+                            // One-page checkout: the Paystack popup opened in place (or a
+                            // fallback navigation was scheduled). Don't also redirect.
+                            this.showSuccess('<?= T::booking ?> <?= T::confirmed ?>! <?= defined('T::opening_payment') ? T::opening_payment : 'Opening secure payment…' ?>');
                         } else {
                             this.showSuccess(this.holdMode
                                 ? 'Fare held! Redirecting to your booking...'
@@ -3283,6 +3300,83 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     this.showAlert = false;
                     localStorage.setItem('booking_success_dismissed', 'true');
                 }, 5000);
+            },
+
+            // ----------------------------------------------------------------------
+            // INLINE PAY (3-click checkout, redesign): after a successful booking,
+            // open the Paystack popup RIGHT HERE instead of bouncing to the invoice
+            // page — one screen to paid. This mirrors the PROVEN flow in
+            // app/views/includes/invoice/summary.php (payInlinePaystack): POST
+            // /payment/process?inline=1 -> access_code -> Paystack InlineJS v2 popup ->
+            // onSuccess navigates to the same verify callback the redirect flow uses
+            // (handle_payment_callback re-verifies with Paystack). ALL money-safety
+            // guards stay server-side at /payment/process; this only changes WHERE the
+            // popup opens. Any failure (not paystack, popup blocked, no access_code,
+            // network) falls back to the invoice page — never a dead end.
+            // Returns true if it took over (inline started / fallback navigation
+            // scheduled), false if the caller should do its normal redirect.
+            loadPaystackInline(cb) {
+                if (window.PaystackPop) { cb(); return; }
+                var s = document.createElement('script');
+                s.src = 'https://js.paystack.co/v2/inline.js';
+                s.onload = function () { cb(); };
+                s.onerror = function () { cb(new Error('Could not load Paystack')); };
+                document.head.appendChild(s);
+            },
+            async tryInlinePay(invoiceId) {
+                const gwId = String(this.formData.selected_payment || '');
+                const gw = (window.__gwById && window.__gwById[gwId]) || null;
+                const invoiceUrl = '<?= root ?>invoice/flights/' + invoiceId;
+                // Only the inline-capable gateway (Paystack) pays in-page; anything
+                // else uses the existing invoice flow.
+                if (!gw || gw.name !== 'paystack') { return false; }
+
+                const csrfToken = (document.querySelector('meta[name="csrf-token"]') || {}).content
+                    || (document.querySelector('input[name="csrf_token"]') || {}).value || '';
+                try {
+                    const form = new URLSearchParams();
+                    form.set('invoice_id', invoiceId);
+                    form.set('gateway_id', gwId);
+                    form.set('inline', '1');
+                    form.set('csrf_token', csrfToken);
+                    const res = await fetch('<?= root ?>payment/process', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrfToken },
+                        body: form.toString()
+                    });
+                    const data = await res.json().catch(() => null);
+                    if (!data || !data.status || !data.access_code) {
+                        if (data && data.authorization_url) { window.location.href = data.authorization_url; return true; }
+                        window.location.href = invoiceUrl; // server guard/notice → invoice page
+                        return true;
+                    }
+                    this.loadPaystackInline((err) => {
+                        if (err || !window.PaystackPop) {
+                            if (data.authorization_url) { window.location.href = data.authorization_url; return; }
+                            window.location.href = invoiceUrl;
+                            return;
+                        }
+                        try {
+                            const popup = new window.PaystackPop();
+                            popup.resumeTransaction(data.access_code, {
+                                onSuccess: () => { window.location.href = data.callback_url || invoiceUrl; },
+                                onCancel:  () => { window.location.href = invoiceUrl; },
+                                onError:   () => {
+                                    if (data.authorization_url) { window.location.href = data.authorization_url; return; }
+                                    window.location.href = invoiceUrl;
+                                }
+                            });
+                        } catch (e) {
+                            if (data.authorization_url) { window.location.href = data.authorization_url; return; }
+                            window.location.href = invoiceUrl;
+                        }
+                    });
+                    return true;
+                } catch (e) {
+                    console.error('[PAYLOG] flight inline pay error', e);
+                    window.location.href = invoiceUrl;
+                    return true;
+                }
             },
 
             showCountdownRedirect(redirectUrl) {

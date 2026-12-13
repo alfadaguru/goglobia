@@ -204,6 +204,31 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     </div>
                 <?php endforeach; ?>
 
+                <?php
+                // WALLET NUDGE (guests only): wallet is filtered out of the gateway list
+                // for a guest (actor rule — only funded customers/agents can spend wallet).
+                // Offer a one-line path to sign in and unlock it WITHOUT leaving checkout,
+                // by flipping the guest-auth card into its inline login mode (quickLogin()).
+                $pmUserLoggedIn = isset($_SESSION['user_id']) && !empty($_SESSION['user_id']);
+                if (!$pmUserLoggedIn):
+                ?>
+                <div class="md:col-span-2">
+                    <button type="button"
+                            class="w-full flex items-center justify-center gap-2 text-sm text-blue-600 hover:text-blue-700 border border-dashed border-blue-200 hover:border-blue-300 rounded-lg py-2.5 transition-colors"
+                            @click="(function(){
+                                var c = document.querySelector('[x-data*=&quot;bookingAuth&quot;]');
+                                if (c && window.Alpine) {
+                                    var d = window.Alpine.$data(c);
+                                    if (d) { d.bookingType = 'login'; d.guestCollapsed = false; }
+                                    c.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                }
+                            })()">
+                        <span class="material-symbols-outlined text-base">account_balance_wallet</span>
+                        <span><?= defined('T::login_to_pay_with_wallet') ? T::login_to_pay_with_wallet : 'Have a wallet? Log in to pay from your balance' ?></span>
+                    </button>
+                </div>
+                <?php endif; ?>
+
                 <?php if (empty($paymentGateways)): ?>
                     <!-- ============================================================================ -->
                     <!-- EMPTY STATE - NO PAYMENT METHODS AVAILABLE -->
@@ -218,6 +243,14 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
 </div>
 
 <script>
+// Expose a gateway id -> {name,type} map so a host page (e.g. the booking page's
+// one-page checkout) can tell whether the selected gateway supports the inline
+// Paystack popup, without re-querying. Names are lowercased for easy matching.
+window.__gwById = (window.__gwById || {});
+<?php foreach ($paymentGateways as $__gw): ?>
+window.__gwById['<?= (string) $__gw['id'] ?>'] = { name: '<?= strtolower(trim((string) ($__gw['name'] ?? ''))) ?>', type: '<?= strtolower(trim((string) ($__gw['type'] ?? ''))) ?>' };
+<?php endforeach; ?>
+
 // DEBUG: Payment Methods Script
 document.addEventListener('DOMContentLoaded', function() {
     console.log('DEBUG - Payment Methods Loaded');

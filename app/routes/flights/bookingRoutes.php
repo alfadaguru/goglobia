@@ -1150,6 +1150,17 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             throw new Exception('Please fill in all required guest details.');
         }
 
+        // VERIFY EMAIL (guest only, defense-in-depth): the client blocks a mismatch, but
+        // the check is re-run here since the client can be bypassed. The e-ticket is
+        // delivered to this address and a guest has no account to recover a typo. Only
+        // enforced for a GUEST booking that actually supplied a confirmation value, so
+        // the logged-in flow and older clients (no verify_email) are unaffected.
+        if (($formData['booking_type'] ?? '') === 'guest'
+            && isset($primaryGuest['verify_email']) && trim((string) $primaryGuest['verify_email']) !== ''
+            && strtolower(trim((string) $primaryGuest['verify_email'])) !== strtolower(trim((string) $primaryGuest['email']))) {
+            throw new Exception('Email addresses do not match. Please re-enter the same email address.');
+        }
+
         $countryIso = resolveCountryIso($primaryGuest['country_code'] ?? '', $db) ?: 'US';
         $guestPhone = trim((string)($primaryGuest['phone'] ?? ''));
         if ($guestPhone === '') {

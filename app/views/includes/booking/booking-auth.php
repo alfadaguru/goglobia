@@ -376,6 +376,32 @@ $bookingType = ($isUserLoggedIn) ? 'logged_in' : ($isGuestBookingEnabled ? 'gues
                 </div>
             </div>
 
+            <?php if (!$isUserLoggedIn): ?>
+            <!-- VERIFY EMAIL (guest only) — the e-ticket/voucher goes to this address and
+                 a guest has no account to recover a typo, so confirm it. Mirrors the
+                 Videcom/MaxAir "Verify email address" field. Required only for guests;
+                 a live mismatch hint + a submit-time check (handleGuestUpdate dispatches
+                 the pair so the page can block submit). -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4" x-show="bookingType === 'guest'" x-cloak>
+                <div class="form-control">
+                    <label><?= defined('T::verify_email') ? T::verify_email : 'Verify Email' ?></label>
+                    <input type="email"
+                           x-model="primary_guest.verify_email"
+                           class="input"
+                           :class="(primary_guest.verify_email && primary_guest.verify_email !== primary_guest.email) ? '!border-red-400' : ''"
+                           :required="bookingType === 'guest'"
+                           autocomplete="off"
+                           onpaste="return false;"
+                           placeholder="<?= defined('T::reenter_email') ? T::reenter_email : 'Re-enter email address' ?>">
+                    <p class="text-xs text-red-600 mt-1"
+                       x-show="primary_guest.verify_email && primary_guest.verify_email !== primary_guest.email"
+                       x-cloak>
+                        <?= defined('T::emails_do_not_match') ? T::emails_do_not_match : 'Email addresses do not match' ?>
+                    </p>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <!-- BOOKING FOR SOMEONE ELSE CHECKBOX -->
             <div class="mt-6 pt-3 border-t border-gray-200 dark:border-gray-700">
                 <div class="checkbox-item flex items-center gap-2">
@@ -453,6 +479,7 @@ function bookingAuth() {
             first_name: '',
             last_name: '',
             email: '',
+            verify_email: '',
             phone: '',
             country_code: '<?= htmlspecialchars($defaultPhoneIso, ENT_QUOTES) ?>'
         },
