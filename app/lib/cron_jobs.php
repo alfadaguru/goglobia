@@ -160,9 +160,12 @@ if (!function_exists('bm_stranded_issue_sweep')) {
     function bm_stranded_issue_sweep($db): array
     {
         // Bounded (was set_time_limit(0) = unlimited when this was a dedicated endpoint).
-        // Under the shared dispatcher an unlimited job can wedge the whole tick; cap it
-        // high enough for the supplier re-issue calls it makes, but not forever. Only
-        // RAISE the limit, never lower an already-higher one.
+        // Under the shared dispatcher an unlimited job can wedge the whole tick. We only
+        // RAISE a too-low limit to 110s here; we deliberately DON'T lower an already-
+        // higher ceiling (e.g. /cron/run sets 120s) — that larger bound is the request's
+        // intentional hard cap and this job is allowed to use it. So the effective limit
+        // is max(110, whatever the caller set): 110 via a legacy endpoint, 120 via
+        // /cron/run. Never unlimited.
         $cur = (int) ini_get('max_execution_time');
         if ($cur !== 0 && $cur < 110) { @set_time_limit(110); }
 
@@ -189,7 +192,6 @@ if (!function_exists('bm_stranded_issue_sweep')) {
         ]) ?: [];
 
         $attempted = 0; $recovered = 0; $skipped = 0; $stillStranded = 0;
-        $results = [];
 
         foreach ($stranded as $b) {
             $inv = (string) ($b['invoice_id'] ?? '');
@@ -212,11 +214,9 @@ if (!function_exists('bm_stranded_issue_sweep')) {
                 ]);
                 $ok = !empty($res['ok']) && !empty($res['issued']);
                 if ($ok) { $recovered++; } else { $stillStranded++; }
-                $results[] = ['invoice_id' => $inv, 'module' => (string) ($b['module'] ?? ''), 'recovered' => $ok, 'message' => (string) ($res['message'] ?? '')];
             } catch (\Throwable $e) {
                 $stillStranded++;
                 error_log('bm-stranded-issue ' . $inv . ': ' . $e->getMessage());
-                $results[] = ['invoice_id' => $inv, 'recovered' => false, 'message' => 'exception: ' . $e->getMessage()];
             }
         }
 
@@ -276,7 +276,10 @@ if (!function_exists('bm_stranded_issue_sweep')) {
             'still_stranded' => $stillStranded,
             'renotify_found' => $renotifyFound,
             'renotified'     => $renotified,
-            'results'        => $results,
+            // NOTE: the per-invoice $results[] (invoice_ids + messages) is deliberately
+            // NOT returned — both this legacy endpoint and /cron/run echo the return as
+            // PUBLIC unauthenticated JSON, and invoice_ids are customer/business data.
+            // Counts above are the safe summary; per-record detail is in error_log.
             'message'        => sprintf('BM stranded-issue sweep: %d found, %d recovered, %d still stranded, %d in-flight skipped; renotify: %d found, %d sent.',
                 count($stranded), $recovered, $stillStranded, $skipped, $renotifyFound, $renotified),
         ];

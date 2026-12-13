@@ -111,13 +111,16 @@ if (!function_exists('notify_heartbeat_job_due')) {
         try {
             static $ensured = false;
             if (!$ensured) {
-                $ensured = true;
                 try {
                     $db->query("CREATE TABLE IF NOT EXISTS `cron_heartbeat` (
                         `job_key` VARCHAR(64) NOT NULL PRIMARY KEY,
                         `last_run_at` DATETIME NOT NULL
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-                } catch (\Throwable $e) { /* exists */ }
+                    $ensured = true; // only mark ensured on success → a transient DB
+                                     // failure is retried on the next call, not latched.
+                } catch (\Throwable $e) {
+                    error_log('cron_heartbeat ensure-table failed (will retry): ' . $e->getMessage());
+                }
             }
 
             // 1) Guarantee the row exists WITHOUT claiming it. Seed last_run_at far in

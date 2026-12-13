@@ -270,6 +270,13 @@ if (!function_exists('cron_dispatch')) {
                     error_log('[cron] ' . $key . ': run target unavailable (' . $run . ')');
                     continue;
                 }
+                // 'run' may be a function name (above) OR a callable. Guard the callable
+                // case too so a mis-registered non-callable can't fatal the whole tick.
+                if (!is_callable($run)) {
+                    $summary[$key] = ['ran' => false, 'skipped' => 'fn_unavailable'];
+                    error_log('[cron] ' . $key . ': run target not callable');
+                    continue;
+                }
                 $t0 = microtime(true);
                 $result = $run($db);
                 $summary[$key] = ['ran' => true, 'ms' => (int) round((microtime(true) - $t0) * 1000), 'result' => $result];
