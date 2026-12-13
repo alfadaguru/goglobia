@@ -812,14 +812,13 @@ if (!function_exists('bm_notify_pending_verification')) {
 
             // ---- WHATSAPP (plain text, NO pdf) ----
             if ($phone !== '' && function_exists('SENDWHATSAPP')) {
-                $full = '';
-                if (function_exists('getPhoneCode') && function_exists('formatPhoneNumber')) {
-                    // Reuse the same formatter NOTIFY uses (global helpers).
-                    $num = function_exists('getPhoneCode') ? getPhoneCode($cc, $db) : $cc;
-                    $full = $cc !== '' || $num !== '' ? (preg_replace('/[^\d]/', '', (string) $num) . preg_replace('/[^\d]/', '', $phone)) : $phone;
-                } else {
-                    $full = ($cc !== '' ? preg_replace('/[^\d]/', '', $cc) : '') . preg_replace('/[^\d]/', '', $phone);
-                }
+                // Use the ONE canonical normalizer (handles leading-0 locals + missing
+                // country code → valid international). Was a hand-rolled formatter that
+                // emitted bare locals like "09046024293" which Green API silently
+                // rejected — the real cause of "email works, WhatsApp doesn't".
+                $full = function_exists('normalizePhoneForMessaging')
+                    ? normalizePhoneForMessaging($phone, $cc, $db)
+                    : (($cc !== '' ? preg_replace('/[^\d]/', '', $cc) : '') . preg_replace('/[^\d]/', '', $phone));
                 $msg = 'Hi ' . ($name ?: 'there') . "! We've received your " . $svcLabel . ' booking #' . $invoiceId
                     . '. Your bank transfer is being confirmed — once verified we\'ll send your ticket/confirmation here and by email. '
                     . 'Thank you for choosing ' . $brand . '.';

@@ -3609,6 +3609,98 @@ function formatPhoneNumber($phone, $countryCode)
     return $countryCode . $phone;
 }
 
+if (!function_exists('messagingDefaultCountryCode')) {
+    /**
+     * The platform default numeric country code, used when a phone has no country
+     * code of its own. Configurable via settings.default_country_code (ISO like 'NG'
+     * or numeric like '234'); falls back to Nigeria (234). ONE place to change it.
+     */
+    function messagingDefaultCountryCode($db = null): string
+    {
+        static $cached = null;
+        if ($cached !== null) { return $cached; }
+        $raw = '';
+        try {
+            $raw = (string) ($GLOBALS['app']['default_country_code'] ?? '');
+            if ($raw === '' && $db) {
+                $raw = (string) ($db->get('settings', 'default_country_code', ['id' => 1]) ?? '');
+            }
+        } catch (\Throwable $e) { $raw = ''; }
+        $raw = trim($raw);
+        // ISO (2 letters) → numeric via the countries table.
+        if ($raw !== '' && strlen($raw) === 2 && !is_numeric($raw) && $db && function_exists('getPhoneCode')) {
+            $raw = getPhoneCode($raw, $db);
+        }
+        $raw = preg_replace('/[^\d]/', '', (string) $raw);
+        $cached = ($raw !== '') ? $raw : '234';
+        return $cached;
+    }
+}
+
+if (!function_exists('normalizePhoneForMessaging')) {
+    /**
+     * THE one canonical phone normalizer for WhatsApp/SMS. Takes any shape a human or
+     * a DB row throws at it and returns a clean international number (digits only, no
+     * '+', no leading 0, country code included) that Green API / Twilio / etc. accept
+     * — or '' if there is nothing usable. Call this instead of hand-rolling
+     * preg_replace/ltrim/concat at each send site.
+     *
+     * Handles:
+     *   "+2348031234567"        → 2348031234567   (E.164 with +)
+     *   "2348031234567"         → 2348031234567   (already international)
+     *   "08031234567" + cc 234  → 2348031234567   (national → international)
+     *   "08031234567" (no cc)   → 2348031234567   (applies the platform default cc)
+     *   "0803 123 4567"         → 2348031234567   (spaces/punctuation)
+     *   "803-123-4567" + NG     → 2348031234567   (ISO country code resolved)
+     *
+     * @param string      $phone  raw phone, any format
+     * @param string      $ccOrIso country code (numeric '234' / ISO 'NG') or '' if unknown
+     * @param object|null $db     DB handle (for ISO→numeric lookups + default cc)
+     * @return string             sendable international number, or '' if unusable
+     */
+    function normalizePhoneForMessaging($phone, $ccOrIso = '', $db = null): string
+    {
+        $raw = trim((string) $phone);
+        if ($raw === '') { return ''; }
+        $hadPlus = (strpos($raw, '+') === 0);
+        $digits  = preg_replace('/[^\d]/', '', $raw);
+        if ($digits === '') { return ''; }
+
+        // An explicit '+' means it is already E.164 (cc included). Just drop a stray
+        // leading 0 after the cc (rare) and return.
+        if ($hadPlus) {
+            $d = ltrim($digits, '0');
+            return $d !== '' ? $d : $digits;
+        }
+
+        // Resolve the caller-supplied country code (numeric or ISO) to digits.
+        $cc = '';
+        if ($ccOrIso !== '' && $ccOrIso !== null) {
+            $cc = function_exists('getPhoneCode') ? (string) getPhoneCode($ccOrIso, $db) : preg_replace('/[^\d]/', '', (string) $ccOrIso);
+            $cc = preg_replace('/[^\d]/', '', $cc);
+        }
+        // No usable cc on the record → fall back to the platform default so a bare
+        // local number (e.g. 0803…) still becomes a valid international number instead
+        // of being silently rejected by the provider. THIS is the fix for the
+        // "email works, WhatsApp silently fails" class of bug.
+        if ($cc === '') { $cc = messagingDefaultCountryCode($db); }
+
+        $national = ltrim($digits, '0'); // strip national trunk prefix
+
+        // Already starts with the cc AND is a plausible full length → treat as already
+        // international (don't double-prefix).
+        if ($cc !== '' && strpos($national, $cc) === 0 && strlen($national) >= (strlen($cc) + 7)) {
+            return $national;
+        }
+        // A no-leading-0 number long enough to already be international (>=11 digits) and
+        // not matching our cc is most likely a foreign number already in full form.
+        if ($cc !== '' && strpos($digits, '0') !== 0 && strlen($digits) >= 11 && strpos($digits, $cc) !== 0) {
+            return $digits;
+        }
+        return $cc . $national;
+    }
+}
+
 /**
  * Resolve a country ISO code from either ISO (US) or numeric phone code (1, 01).
  */
@@ -5596,6 +5688,18 @@ function SENDWHATSAPP($toPhone, $toName, $message, $mediaUrl = null, $publicUrl 
     global $db;
 
     try {
+        // STEP 0: NORMALIZE THE NUMBER (single source of truth).
+        // Callers pass whatever is on the booking row — "08031234567", "+234 803…",
+        // "2348031234567", ISO-less locals, etc. Run them ALL through the one canonical
+        // normalizer so a bare local number (no country code) becomes a valid
+        // international number instead of being silently rejected by the provider.
+        // This is what makes "any sort of number" just work; individual call sites no
+        // longer need to format. (If a caller already normalized, this is idempotent.)
+        if (function_exists('normalizePhoneForMessaging')) {
+            $normalized = normalizePhoneForMessaging($toPhone, '', $db);
+            if ($normalized !== '') { $toPhone = $normalized; }
+        }
+
         // STEP 1: LOAD PROVIDER SETTINGS
         $settings = $db->get('settings', '*');
         $provider = $settings['whatsapp_provider'] ?? 'greenapi';
@@ -5691,6 +5795,14 @@ function SENDSMS($toPhone, $toName, $message)
     global $db;
 
     try {
+        // STEP 0: NORMALIZE THE NUMBER via the one canonical helper (same as
+        // SENDWHATSAPP) so any format a caller passes becomes a valid international
+        // number. No per-site hand-rolled formatting needed.
+        if (function_exists('normalizePhoneForMessaging')) {
+            $normalized = normalizePhoneForMessaging($toPhone, '', $db);
+            if ($normalized !== '') { $toPhone = $normalized; }
+        }
+
         // STEP 1: LOAD PROVIDER SETTINGS
         $settings = $db->get('settings', '*');
         $provider = $settings['sms_provider'] ?? 'twilio';
