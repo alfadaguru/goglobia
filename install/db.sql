@@ -28823,7 +28823,8 @@ CREATE TABLE `settings` (
   `user_restriction` enum('0','1') NOT NULL DEFAULT '0',
   `visa_passport_required` enum('0','1') NOT NULL DEFAULT '0',
   `visa_national_id_required` enum('0','1') NOT NULL DEFAULT '0',
-  `booking_notification_email` varchar(255) DEFAULT NULL
+  `booking_notification_email` varchar(255) DEFAULT NULL,
+  `flight_repay_revalidate` enum('0','1') NOT NULL DEFAULT '1'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
 
 --

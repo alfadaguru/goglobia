@@ -119,7 +119,15 @@ if (!function_exists('App\\lib\\ai\\gia_nudge_online_agents')) {
                 continue;
             }
             // Resolve a nudge phone: dedicated nudge_phone, else the account phone.
-            $u = $db->get('users', ['first_name', 'phone', 'nudge_phone'], ['user_id' => $uid]);
+            // `nudge_phone` is an optional column added by the RBAC ensure-function;
+            // on installs where it hasn't self-healed yet (DB user lacking ALTER),
+            // selecting it throws "Unknown column" and would drop EVERY agent. Fall
+            // back to the account phone so the handoff nudge still goes out.
+            try {
+                $u = $db->get('users', ['first_name', 'phone', 'nudge_phone'], ['user_id' => $uid]);
+            } catch (\Throwable $e) {
+                $u = $db->get('users', ['first_name', 'phone'], ['user_id' => $uid]);
+            }
             if (!$u) { continue; }
             $phone = trim((string) ($u['nudge_phone'] ?? '')) ?: trim((string) ($u['phone'] ?? ''));
             if ($phone === '') { continue; }

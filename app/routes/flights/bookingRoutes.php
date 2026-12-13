@@ -436,6 +436,26 @@ $router->post('/flights/passport/extract', function () use ($SECURE, $db) {
             return;
         }
 
+        // The App\lib\ai\* classes are NOT in the composer autoloader (there is no
+        // App\ PSR-4 map) and nothing requires them in the bootstrap — in production
+        // they happen to be pulled in by an earlier GIA/AI code path, which is fragile
+        // and DID fail here: prod error_log shows "[ai] extract endpoint error: Class
+        // App\lib\ai\aiExtractionService not found" on cold flight-OCR requests. Load
+        // them explicitly so this endpoint is self-contained (mirrors the visa route).
+        if (!class_exists('\\App\\lib\\ai\\aiExtractionService')) {
+            $__aiDir = dirname(__DIR__, 2) . '/lib/ai/';
+            foreach ([
+                'aiProviderInterface.php',
+                'passportExtractionHelpers.php',
+                'openAiProvider.php',
+                'claudeProvider.php',
+                'geminiProvider.php',
+                'aiExtractionService.php',
+            ] as $__f) {
+                if (is_file($__aiDir . $__f)) { require_once $__aiDir . $__f; }
+            }
+        }
+
         $service = new \App\lib\ai\aiExtractionService($db);
         $result = $service->extractFromUpload($_FILES['passport_image'], $bookingHash, $passengerKey);
 

@@ -147,11 +147,23 @@ if (!function_exists('referee_list')) {
     function referee_list($db, int $orgId): array
     {
         if ($orgId <= 0) { return []; }
+        // Self-heal: on a brand-new/not-yet-migrated install the referee tables may
+        // not exist yet (feature shipped 2026-12-12). Create them, then retry once —
+        // same pattern as group_create/group_member_add. Prevents a noisy
+        // "Table doesn't exist" and the feature silently showing empty.
+        $select = fn() => $db->select('supplier_referees',
+            ['id', 'name', 'phone', 'email', 'default_rate_type', 'default_rate_value', 'currency', 'status', 'notes'],
+            ['org_id' => $orgId, 'ORDER' => ['status' => 'ASC', 'name' => 'ASC']]) ?: [];
         try {
-            return $db->select('supplier_referees',
-                ['id', 'name', 'phone', 'email', 'default_rate_type', 'default_rate_value', 'currency', 'status', 'notes'],
-                ['org_id' => $orgId, 'ORDER' => ['status' => 'ASC', 'name' => 'ASC']]) ?: [];
-        } catch (\Throwable $e) { error_log('referee_list: ' . $e->getMessage()); return []; }
+            return $select();
+        } catch (\Throwable $e) {
+            if (function_exists('referee_ensure_schema')) {
+                try { referee_ensure_schema($db); return $select(); }
+                catch (\Throwable $e2) { error_log('referee_list (after ensure): ' . $e2->getMessage()); return []; }
+            }
+            error_log('referee_list: ' . $e->getMessage());
+            return [];
+        }
     }
 }
 

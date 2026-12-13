@@ -1355,6 +1355,15 @@ function ensureCoreFixSchema($db): void
         // booking fails with "Unknown column 'discount'". Idempotent add. (Caught
         // by the agent booking e2e test, but this is platform-wide, not agent-only.)
         ['bookings', 'discount',            "ALTER TABLE `bookings` ADD COLUMN `discount` INT(11) NOT NULL DEFAULT 0"],
+        // Flight RE-PAY revalidation toggle (default ON). Both pay-time revalidate
+        // sites read `settings.flight_repay_revalidate` (payment-gateway.php:459,
+        // globalRoutes.php:489). It IS in install/db.sql (a fresh install has it),
+        // but older installs whose `settings` table predates the column never got
+        // it self-healed — so the read THROWS "Unknown column
+        // 'flight_repay_revalidate'", is caught fail-open, and the feature is
+        // silently disabled on every flight re-pay (seen ~50x in prod error_log).
+        // Add it here so existing DBs self-heal; '1' = on. Idempotent.
+        ['settings', 'flight_repay_revalidate', "ALTER TABLE `settings` ADD COLUMN `flight_repay_revalidate` ENUM('0','1') NOT NULL DEFAULT '1'"],
     ];
 
     foreach ($columns as [$table, $column, $alterSql]) {
@@ -10055,7 +10064,14 @@ if (!function_exists('ensureUmrahSchema')) {
         }
 
         try {
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_package_templates` (
+            // Each DDL in its OWN try/catch — one failing CREATE/ALTER no longer
+            // aborts the rest of the umrah self-heal chain (same prod abort fix as
+            // ensureSupplierStaysSchema). Idempotent; failures logged, not fatal.
+            $ddl = function (string $sql) use ($db) {
+                try { $db->query($sql); }
+                catch (\Throwable $e) { error_log("ensureUmrahSchema DDL skipped: " . $e->getMessage()); }
+            };
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_package_templates` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `code` varchar(64) NOT NULL,
                 `slug` varchar(191) NOT NULL,
@@ -10079,7 +10095,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 UNIQUE KEY `uq_slug` (`slug`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_tiers` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_tiers` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `code` varchar(32) NOT NULL,
                 `name` varchar(120) NOT NULL,
@@ -10096,7 +10112,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 UNIQUE KEY `uq_code` (`code`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_departures` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_departures` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `template_id` int(11) NOT NULL,
                 `code` varchar(64) NOT NULL,
@@ -10119,7 +10135,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_status_date` (`status`,`departure_date`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_departure_tiers` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_departure_tiers` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `departure_id` int(11) NOT NULL,
                 `tier_id` int(11) NOT NULL,
@@ -10194,12 +10210,12 @@ if (!function_exists('ensureUmrahSchema')) {
                 $have = strtolower((string) ($col['Type'] ?? ''));
                 $missing = false; foreach ($needed as $n) { if (strpos($have, "'{$n}'") === false) { $missing = true; break; } }
                 if ($missing) {
-                    $db->query("ALTER TABLE `umrah_groups` MODIFY `status` enum('draft','pending','submitted','queried','accepted','rejected','paid','processing','confirmed','approved','partially_approved','completed','cancelled') NOT NULL DEFAULT 'draft'");
+                    $ddl("ALTER TABLE `umrah_groups` MODIFY `status` enum('draft','pending','submitted','queried','accepted','rejected','paid','processing','confirmed','approved','partially_approved','completed','cancelled') NOT NULL DEFAULT 'draft'");
                 }
                 // Member visa_status: add approved(kept) / rejected(kept) + refunded.
                 $mcol = $db->query("SHOW COLUMNS FROM `umrah_group_members` LIKE 'visa_status'")->fetch(\PDO::FETCH_ASSOC);
                 if ($mcol && strpos(strtolower((string) $mcol['Type']), "'refunded'") === false) {
-                    $db->query("ALTER TABLE `umrah_group_members` MODIFY `visa_status` enum('not_started','submitted','approved','rejected','refunded') NOT NULL DEFAULT 'not_started'");
+                    $ddl("ALTER TABLE `umrah_group_members` MODIFY `visa_status` enum('not_started','submitted','approved','rejected','refunded') NOT NULL DEFAULT 'not_started'");
                 }
             } catch (\Throwable $e) { error_log('ensureUmrahSchema group-lifecycle enum: ' . $e->getMessage()); }
             foreach ($__umrahCols as [$__t, $__c, $__sql]) {
@@ -10212,7 +10228,7 @@ if (!function_exists('ensureUmrahSchema')) {
             // Reusable MEDIA LIBRARY — an image bank the admin manages once and
             // reuses across services. Each image is tagged with a service so the
             // picker can filter (e.g. only 'umrah' images). archived = soft-delete.
-            $db->query("CREATE TABLE IF NOT EXISTS `media_library` (
+            $ddl("CREATE TABLE IF NOT EXISTS `media_library` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `url` varchar(500) NOT NULL,
                 `service` varchar(32) NOT NULL DEFAULT 'umrah',
@@ -10225,7 +10241,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_service` (`service`,`archived`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_payment_plans` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_payment_plans` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `code` varchar(32) NOT NULL,
                 `name` varchar(120) NOT NULL,
@@ -10242,7 +10258,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 UNIQUE KEY `uq_code` (`code`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_quotes` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_quotes` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `quote_ref` varchar(40) NOT NULL,
                 `departure_tier_id` int(11) NOT NULL,
@@ -10262,7 +10278,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_expires` (`expires_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_inventory_holds` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_inventory_holds` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `departure_tier_id` int(11) NOT NULL,
                 `quote_id` int(11) DEFAULT NULL,
@@ -10279,7 +10295,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_quote` (`quote_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_bookings` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_bookings` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `booking_ref` varchar(40) NOT NULL,
                 `invoice_id` varchar(255) DEFAULT NULL,
@@ -10307,7 +10323,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_departure_tier` (`departure_tier_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_installments` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_installments` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `umrah_booking_id` int(11) NOT NULL,
                 `seq` smallint(6) NOT NULL DEFAULT 1,
@@ -10324,7 +10340,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_status_due` (`status`,`due_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_audit_log` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_audit_log` (
                 `id` bigint(20) NOT NULL AUTO_INCREMENT,
                 `actor` varchar(255) DEFAULT NULL,
                 `role` varchar(64) DEFAULT NULL,
@@ -10342,7 +10358,7 @@ if (!function_exists('ensureUmrahSchema')) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
             // ================= PHASE 2 — operations tables =================
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_booking_travellers` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_booking_travellers` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `umrah_booking_id` int(11) NOT NULL,
                 `title` varchar(16) DEFAULT NULL,
@@ -10376,7 +10392,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_doc` (`doc_status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_documents` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_documents` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `traveller_id` int(11) NOT NULL,
                 `umrah_booking_id` int(11) NOT NULL,
@@ -10395,7 +10411,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_verify` (`verify_status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_hotels` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_hotels` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `name` varchar(200) NOT NULL,
                 `city` enum('makkah','madinah','other') NOT NULL DEFAULT 'makkah',
@@ -10409,7 +10425,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_city` (`city`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_hotel_allocations` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_hotel_allocations` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `departure_id` int(11) NOT NULL,
                 `tier_id` int(11) DEFAULT NULL,
@@ -10430,7 +10446,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_hotel` (`hotel_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_transport_allocations` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_transport_allocations` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `departure_id` int(11) NOT NULL,
                 `route` varchar(160) NOT NULL,
@@ -10447,7 +10463,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_departure` (`departure_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_room_assignments` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_room_assignments` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `hotel_allocation_id` int(11) NOT NULL,
                 `room_ref` varchar(64) DEFAULT NULL,
@@ -10459,7 +10475,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_traveller` (`traveller_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_addons` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_addons` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `code` varchar(48) NOT NULL,
                 `name` varchar(160) NOT NULL,
@@ -10472,7 +10488,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 UNIQUE KEY `uq_code` (`code`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_booking_addons` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_booking_addons` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `umrah_booking_id` int(11) NOT NULL,
                 `addon_id` int(11) NOT NULL,
@@ -10484,7 +10500,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_addon` (`addon_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_notifications` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_notifications` (
                 `id` bigint(20) NOT NULL AUTO_INCREMENT,
                 `umrah_booking_id` int(11) DEFAULT NULL,
                 `departure_id` int(11) DEFAULT NULL,
@@ -10501,7 +10517,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_status` (`status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_waitlist` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_waitlist` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `departure_id` int(11) DEFAULT NULL,
                 `tier_code` varchar(32) DEFAULT NULL,
@@ -10520,7 +10536,7 @@ if (!function_exists('ensureUmrahSchema')) {
             // Customize / Personalize-a-trip quote requests (Phase 3). A customer
             // builds a bespoke Umrah (days in Madinah/Makkah, extend weeks, extra
             // Ziyarah, tier, add-ons) and submits; staff respond with a quote.
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_quote_requests` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_quote_requests` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `request_ref` varchar(40) NOT NULL,
                 `user_id` varchar(255) DEFAULT NULL,
@@ -10562,7 +10578,7 @@ if (!function_exists('ensureUmrahSchema')) {
             // documents while pending/processing. Lifecycle:
             //   draft -> pending -> paid -> submitted -> processing
             //   (+ visa_status: none/partial/all/rejected ; per-member ticket).
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_groups` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_groups` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `group_ref` varchar(40) NOT NULL,
                 `agent_user_id` varchar(255) NOT NULL,
@@ -10593,7 +10609,7 @@ if (!function_exists('ensureUmrahSchema')) {
                 KEY `idx_departure` (`departure_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 
-            $db->query("CREATE TABLE IF NOT EXISTS `umrah_group_members` (
+            $ddl("CREATE TABLE IF NOT EXISTS `umrah_group_members` (
                 `id` int(11) NOT NULL AUTO_INCREMENT,
                 `group_id` int(11) NOT NULL,
                 `traveller_id` int(11) DEFAULT NULL,
@@ -11712,8 +11728,17 @@ function ensureSupplierStaysSchema($db): void
     $checked = true;
 
     try {
+        // Each DDL statement runs in its OWN try/catch so that ONE failing
+        // statement (a MariaDB version quirk, a lock, a malformed migration)
+        // can no longer abort the whole self-heal chain and leave later tables/
+        // columns un-created. Idempotent CREATE/ALTER — safe to re-run; failures
+        // are logged, not fatal. (prod error_log 2026-11..12 self-heal abort fix)
+        $ddl = function (string $sql) use ($db) {
+            try { $db->query($sql); }
+            catch (\Throwable $e) { error_log("ensureSupplierStaysSchema DDL skipped: " . $e->getMessage()); }
+        };
         // --- supplier_services: onboarding declaration + admin-approved quota -------
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_services` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_services` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `user_id` VARCHAR(255) NOT NULL,
             `service` VARCHAR(32) NOT NULL,
@@ -11744,7 +11769,7 @@ function ensureSupplierStaysSchema($db): void
         // the existing tax-exemption engine then honours it). credit_limit is stored
         // here now; ENFORCEMENT lands in Phase 4 (manager-override). No data migration:
         // the corporate/guest tables are untouched; this is an additive index + spine.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_contacts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_contacts` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `type` ENUM('individual','company','ngo','agent') NOT NULL DEFAULT 'individual',
@@ -11843,7 +11868,7 @@ function ensureSupplierStaysSchema($db): void
         // the hotel GL/AR already keep. Safety mirrors wallet.php: the balance row is
         // locked FOR UPDATE on apply, a debit can never take it negative, and the ledger
         // carries a UNIQUE ref so a retried top-up/draw-down can't double-apply.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_contact_wallet` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_contact_wallet` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `contact_id` BIGINT UNSIGNED NOT NULL,
@@ -11854,7 +11879,7 @@ function ensureSupplierStaysSchema($db): void
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_contact_currency` (`org_id`,`contact_id`,`currency`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_contact_wallet_ledger` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_contact_wallet_ledger` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `contact_id` BIGINT UNSIGNED NOT NULL,
@@ -11904,7 +11929,7 @@ function ensureSupplierStaysSchema($db): void
         // --- supplier_quota_requests (inc S34): post-approval service/quota requests -
         // An approved supplier asks for a NEW service or a higher quota; admin approval
         // applies it to supplier_services (doesn't disturb live grants while pending).
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_quota_requests` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_quota_requests` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `owner_user_id` VARCHAR(255) NOT NULL,
@@ -11922,7 +11947,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- supplier_roles: supplier-defined custom roles + property scope ---------
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_roles` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_roles` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `owner_user_id` VARCHAR(255) NOT NULL,
             `name` VARCHAR(120) NOT NULL,
@@ -11935,7 +11960,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- supplier_role_property: rows only when a role is 'selected' scope -------
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_role_property` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_role_property` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `role_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -11946,7 +11971,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- supplier_staff: invited team members, linked to a role -----------------
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_staff` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_staff` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `owner_user_id` VARCHAR(255) NOT NULL,
             `staff_user_id` VARCHAR(255) DEFAULT NULL,
@@ -11968,13 +11993,13 @@ function ensureSupplierStaysSchema($db): void
         // updated_at (idempotent) — the re-invite + role-reassign paths write it; older
         // installs created the table before this column existed (RBAC audit 2026-11-15).
         if (!$db->query("SHOW COLUMNS FROM `supplier_staff` LIKE 'updated_at'")->fetch()) {
-            $db->query("ALTER TABLE `supplier_staff` ADD COLUMN `updated_at` DATETIME DEFAULT NULL AFTER `created_at`");
+            $ddl("ALTER TABLE `supplier_staff` ADD COLUMN `updated_at` DATETIME DEFAULT NULL AFTER `created_at`");
         }
 
         // --- stays: per-listing approval + review fields + owner index --------------
         // Additive column adds, each guarded by SHOW COLUMNS (idempotent).
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'listing_status'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `listing_status` ENUM('draft','submitted','approved','queried','rejected') NOT NULL DEFAULT 'draft'");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `listing_status` ENUM('draft','submitted','approved','queried','rejected') NOT NULL DEFAULT 'draft'");
             // ONE-TIME BACKFILL (runs only when the column is first added): every
             // stay that is ALREADY live (status=1) predates the supplier approval
             // workflow and must remain visible — mark it 'approved'. The new
@@ -11988,31 +12013,31 @@ function ensureSupplierStaysSchema($db): void
             }
         }
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'review_comment'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `review_comment` VARCHAR(255) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `review_comment` VARCHAR(255) DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'reviewed_by'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `reviewed_by` VARCHAR(255) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `reviewed_by` VARCHAR(255) DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'reviewed_at'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `reviewed_at` DATETIME DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `reviewed_at` DATETIME DEFAULT NULL");
         }
         // Front-desk BOOK-ON-HOLD: per-property hold window (hours). When a clerk puts a
         // walk-in/phone booking "on hold", the room is blocked for this many hours, then the
         // hold auto-releases (sweep) if not confirmed+paid. Default 24h; editable on the
         // property edit form. Read via stays_hold_hours().
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'hold_hours'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `hold_hours` INT(11) NOT NULL DEFAULT 24");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `hold_hours` INT(11) NOT NULL DEFAULT 24");
         }
         // Owner index — speeds "my properties" and is cheap; add once.
         $hasOwnerIdx = $db->query("SHOW INDEX FROM `stays` WHERE Key_name = 'idx_stays_owner'")->fetch();
         if (!$hasOwnerIdx) {
-            $db->query("ALTER TABLE `stays` ADD INDEX `idx_stays_owner` (`user_id`)");
+            $ddl("ALTER TABLE `stays` ADD INDEX `idx_stays_owner` (`user_id`)");
         }
 
         // --- stays_inventory: the real, decrementable availability ------------------
         // option_id is the STABLE room-option id (see increment 6 stabilization), not a
         // positional index. UNIQUE prevents duplicate day rows per (room,option).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_inventory` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_inventory` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `room_id` INT(11) NOT NULL,
@@ -12029,7 +12054,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- stays_holds: atomic holds (the no-oversell spine) ----------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_holds` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_holds` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `room_id` INT(11) NOT NULL,
@@ -12052,7 +12077,7 @@ function ensureSupplierStaysSchema($db): void
         // inventory/holds spine and the public pricing read. Ensured here (not only
         // lazily by the admin rates page) so the SUPPLIER calendar-save never depends
         // on an admin having opened that page first.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_rooms_calendar` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_rooms_calendar` (
             `id`         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             `stay_id`    INT UNSIGNED NOT NULL,
             `room_id`    INT UNSIGNED NOT NULL,
@@ -12068,12 +12093,12 @@ function ensureSupplierStaysSchema($db): void
         try {
             $col = $db->query("SHOW COLUMNS FROM `stays_rooms_calendar` LIKE 'option_id'")->fetch();
             if ($col && stripos((string) ($col['Type'] ?? ''), 'tinyint') !== false) {
-                $db->query("ALTER TABLE `stays_rooms_calendar` MODIFY `option_id` INT UNSIGNED NOT NULL DEFAULT 1");
+                $ddl("ALTER TABLE `stays_rooms_calendar` MODIFY `option_id` INT UNSIGNED NOT NULL DEFAULT 1");
             }
         } catch (\Throwable $e) { error_log('ensureSupplierStaysSchema calendar option_id widen: ' . $e->getMessage()); }
 
         // --- stays_site: branded site + (future) custom domain ----------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_site` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_site` (
             `stay_id` INT(11) NOT NULL,
             `hostname` VARCHAR(191) DEFAULT NULL,
             `custom_domain` VARCHAR(191) DEFAULT NULL,
@@ -12092,7 +12117,7 @@ function ensureSupplierStaysSchema($db): void
         // stored RAW and ALWAYS rendered through htmlspecialchars by the public view — we
         // never emit supplier HTML (same XSS posture as the rest of the site-builder). The
         // (stay_id, slug) pair is unique so a property can't shadow its own page.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_site_pages` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_site_pages` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `slug` VARCHAR(60) NOT NULL,
@@ -12111,32 +12136,32 @@ function ensureSupplierStaysSchema($db): void
         // Empty by default → the branded-site feature is inert until an operator
         // sets it. Nullable varchar on the single settings row.
         if (!$db->query("SHOW COLUMNS FROM `settings` LIKE 'supplier_site_domain'")->fetch()) {
-            $db->query("ALTER TABLE `settings` ADD COLUMN `supplier_site_domain` VARCHAR(191) DEFAULT NULL");
+            $ddl("ALTER TABLE `settings` ADD COLUMN `supplier_site_domain` VARCHAR(191) DEFAULT NULL");
         }
         // --- settings.supplier_site_ip: the operator's public IP, shown to hotels for an
         // APEX A-record (when their DNS can't CNAME the root) + used by the apex branch of
         // supplier_site_verify_domain(). Nullable; feature degrades gracefully if empty.
         if (!$db->query("SHOW COLUMNS FROM `settings` LIKE 'supplier_site_ip'")->fetch()) {
-            $db->query("ALTER TABLE `settings` ADD COLUMN `supplier_site_ip` VARCHAR(45) DEFAULT NULL");
+            $ddl("ALTER TABLE `settings` ADD COLUMN `supplier_site_ip` VARCHAR(45) DEFAULT NULL");
         }
         // settings.stays_hold_ttl_minutes: lifetime of an own-inventory availability hold
         // between booking submit and payment (default 60; read by stays_hold_ttl_minutes()).
         if (!$db->query("SHOW COLUMNS FROM `settings` LIKE 'stays_hold_ttl_minutes'")->fetch()) {
-            $db->query("ALTER TABLE `settings` ADD COLUMN `stays_hold_ttl_minutes` INT(11) DEFAULT NULL");
+            $ddl("ALTER TABLE `settings` ADD COLUMN `stays_hold_ttl_minutes` INT(11) DEFAULT NULL");
         }
 
         // --- stays.logo: a property's brand logo (separate from the img gallery). Used
         // on the white-label branded site header, invoices, and listing cards. Nullable
         // varchar holding the public upload URL. The gallery stays in stays.img (JSON).
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'logo'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `logo` VARCHAR(255) DEFAULT NULL AFTER `img`");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `logo` VARCHAR(255) DEFAULT NULL AFTER `img`");
         }
 
         // --- stays_rooms.room_name: the guest-facing DISPLAY name for a room (e.g.
         // "Presidential Suite"), separate from room_type_id (the category used for
         // search/consistency). Public pages prefer room_name when set, else the category.
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'room_name'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `room_name` VARCHAR(120) DEFAULT NULL AFTER `room_type_id`");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `room_name` VARCHAR(120) DEFAULT NULL AFTER `room_type_id`");
         }
 
         // --- Canonical property amenities (setting_type='stay_amenity') -------------
@@ -12216,7 +12241,7 @@ function ensureSupplierStaysSchema($db): void
         // (increment 6). stays_rate_plan_sync() (app/lib/stays_rate_plans.php) keeps
         // the mirror in step whenever a supplier edits options. Nothing READS these
         // yet, so they can never break the live path.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_rate_plans` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_rate_plans` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `room_id` INT(11) NOT NULL,
@@ -12241,7 +12266,7 @@ function ensureSupplierStaysSchema($db): void
         // option's price/qty/extras. Per-date overrides continue to live in
         // stays_rooms_calendar (price) + stays_inventory (availability); this holds
         // the plan DEFAULTS, one row per plan.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_rates` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_rates` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `rate_plan_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12265,7 +12290,7 @@ function ensureSupplierStaysSchema($db): void
         // attach to a stable hierarchy key. The LIVE path does NOT depend on them —
         // ownership still resolves on stays.user_id. A one-time backfill promotes each
         // supplier to an org and stamps each stays row. See app/lib/supplier_hierarchy.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_orgs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_orgs` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `owner_user_id` VARCHAR(155) NOT NULL,
             `name` VARCHAR(191) DEFAULT NULL,
@@ -12278,7 +12303,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_owner` (`owner_user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_brands` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_brands` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `name` VARCHAR(191) NOT NULL,
@@ -12298,7 +12323,7 @@ function ensureSupplierStaysSchema($db): void
         // tables (guest_profile/company_account/agent_account/vendor_account/
         // owner_account) are deferred to the domain that first needs them. Backfill +
         // forward-stamping live in app/lib/supplier_parties.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `parties` (
+        $ddl("CREATE TABLE IF NOT EXISTS `parties` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `type` ENUM('guest','company','agent','vendor','owner','employee') NOT NULL DEFAULT 'guest',
@@ -12333,7 +12358,7 @@ function ensureSupplierStaysSchema($db): void
         // Generalizes RBAC beyond the permission matrix WITHOUT touching supplier_can()
         // or supplier_roles. Enforced by supplier_can_approve() — dormant until a
         // consuming domain (discount/refund/payment approval) calls it.
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_role_limits` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_role_limits` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `role_id` INT(11) NOT NULL,
             `limit_key` VARCHAR(40) NOT NULL,
@@ -12350,7 +12375,7 @@ function ensureSupplierStaysSchema($db): void
         // audit_events: append-only cross-domain audit trail (complements logs_users /
         // logs_webhooks). Written by audit_log()/emit_event() (app/lib/supplier_events.php).
         // emit_event() REUSES triggerWebhook() for dispatch — no parallel dispatcher.
-        $db->query("CREATE TABLE IF NOT EXISTS `audit_events` (
+        $ddl("CREATE TABLE IF NOT EXISTS `audit_events` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `actor_user_id` VARCHAR(155) DEFAULT NULL,
@@ -12371,7 +12396,7 @@ function ensureSupplierStaysSchema($db): void
         // workflow_rules: the WHEN -> IF -> THEN seam (a rule store). DORMANT — no
         // runtime engine executes rules yet; the increment that adds the engine +
         // real actions will consume this. Org-scoped; conditions/action as JSON.
-        $db->query("CREATE TABLE IF NOT EXISTS `workflow_rules` (
+        $ddl("CREATE TABLE IF NOT EXISTS `workflow_rules` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `name` VARCHAR(191) NOT NULL,
@@ -12396,7 +12421,7 @@ function ensureSupplierStaysSchema($db): void
         // (the supplier's net rate; platform keeps commission + tax). Lifecycle
         // pending→available→paid (|void). Payouts (S19) will debit this. See
         // app/lib/supplier_earnings.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_earnings` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_earnings` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `owner_user_id` VARCHAR(155) NOT NULL,
@@ -12422,7 +12447,7 @@ function ensureSupplierStaysSchema($db): void
         // Admin-approved payouts from supplier_earnings 'available' to the supplier's
         // bank via Paystack Transfer. `reference` is UNIQUE = outbound idempotency key.
         // Managed by app/lib/supplier_payouts.php. Gated by settings.supplier_payouts_live.
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_payouts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_payouts` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `owner_user_id` VARCHAR(155) NOT NULL,
@@ -12458,14 +12483,14 @@ function ensureSupplierStaysSchema($db): void
             'payout_recipient_code' => "VARCHAR(100) DEFAULT NULL",
         ] as $col => $def) {
             if (!$db->query("SHOW COLUMNS FROM `users` LIKE '{$col}'")->fetch()) {
-                $db->query("ALTER TABLE `users` ADD COLUMN `{$col}` {$def}");
+                $ddl("ALTER TABLE `users` ADD COLUMN `{$col}` {$def}");
             }
         }
 
         // Master kill-switch for outbound payouts. Ships '0' (OFF) — no transfer can
         // leave until an operator sets it to '1' on the server, even after approval.
         if (!$db->query("SHOW COLUMNS FROM `settings` LIKE 'supplier_payouts_live'")->fetch()) {
-            $db->query("ALTER TABLE `settings` ADD COLUMN `supplier_payouts_live` VARCHAR(1) NOT NULL DEFAULT '0'");
+            $ddl("ALTER TABLE `settings` ADD COLUMN `supplier_payouts_live` VARCHAR(1) NOT NULL DEFAULT '0'");
         }
 
         // --- HOSPITALITY GENERAL LEDGER (inc S20; docs 01a §2/§3) -------------------
@@ -12473,7 +12498,7 @@ function ensureSupplierStaysSchema($db): void
         // customer wallet spine AND the supplier payout spine (none of these tables
         // touch wallets/supplier_earnings). Foundations modelled now, posted into by
         // later PMS/POS domains. Managed by app/lib/supplier_ledger.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `chart_of_accounts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `chart_of_accounts` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `code` VARCHAR(20) NOT NULL,
@@ -12488,7 +12513,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // journal_entries: immutable once posted; `amount` = the balanced total.
-        $db->query("CREATE TABLE IF NOT EXISTS `journal_entries` (
+        $ddl("CREATE TABLE IF NOT EXISTS `journal_entries` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `property_id` INT(11) DEFAULT NULL,
@@ -12517,7 +12542,7 @@ function ensureSupplierStaysSchema($db): void
             if (!$hasGlUniq) {
                 $glDups = $db->query("SELECT COUNT(*) c FROM (SELECT org_id, source, reference FROM `journal_entries` WHERE reference IS NOT NULL GROUP BY org_id, source, reference HAVING COUNT(*) > 1) d")->fetch();
                 if ((int) ($glDups['c'] ?? 0) === 0) {
-                    $db->query("ALTER TABLE `journal_entries` ADD UNIQUE KEY `uq_org_source_ref` (`org_id`,`source`,`reference`)");
+                    $ddl("ALTER TABLE `journal_entries` ADD UNIQUE KEY `uq_org_source_ref` (`org_id`,`source`,`reference`)");
                 } else {
                     error_log('ensureSupplierStaysSchema: journal_entries has duplicate (org,source,reference) rows; skipping uq_org_source_ref migration — reconcile manually');
                 }
@@ -12525,7 +12550,7 @@ function ensureSupplierStaysSchema($db): void
         } catch (\Throwable $e) { error_log('ensureSupplierStaysSchema uq_org_source_ref: ' . $e->getMessage()); }
 
         // journal_lines: the debits/credits of an entry (each line is debit XOR credit).
-        $db->query("CREATE TABLE IF NOT EXISTS `journal_lines` (
+        $ddl("CREATE TABLE IF NOT EXISTS `journal_lines` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `entry_id` BIGINT(20) NOT NULL,
             `org_id` INT(11) NOT NULL,
@@ -12540,7 +12565,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // fiscal_periods: posting into a 'closed' period is refused (gl_period_is_open).
-        $db->query("CREATE TABLE IF NOT EXISTS `fiscal_periods` (
+        $ddl("CREATE TABLE IF NOT EXISTS `fiscal_periods` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `name` VARCHAR(60) NOT NULL,
@@ -12555,7 +12580,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // cashier_shifts + cash_movements (01a §3).
-        $db->query("CREATE TABLE IF NOT EXISTS `cashier_shifts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `cashier_shifts` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `user_id` VARCHAR(155) NOT NULL,
@@ -12574,7 +12599,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `cash_movements` (
+        $ddl("CREATE TABLE IF NOT EXISTS `cash_movements` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `shift_id` INT(11) NOT NULL,
             `org_id` INT(11) NOT NULL,
@@ -12593,7 +12618,7 @@ function ensureSupplierStaysSchema($db): void
         // payments; check-out posts to the GL (gl_post) + releases the supplier earning.
         // Reads `bookings`, writes only these new tables + the GL — the live booking /
         // payment path is untouched. Managed by app/lib/supplier_folio.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_folios` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_folios` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `owner_user_id` VARCHAR(155) DEFAULT NULL,
@@ -12611,7 +12636,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_stay` (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_folio_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_folio_items` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `folio_id` BIGINT(20) NOT NULL,
             `folio_no` TINYINT(4) NOT NULL DEFAULT 1,
@@ -12628,17 +12653,17 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // MODULE 09: folio WINDOWS (split billing) + supervisor VOID + extra line types.
         if (!$db->query("SHOW COLUMNS FROM `stays_folio_items` LIKE 'folio_no'")->fetch()) {
-            $db->query("ALTER TABLE `stays_folio_items` ADD COLUMN `folio_no` TINYINT(4) NOT NULL DEFAULT 1 AFTER `folio_id`");
-            $db->query("ALTER TABLE `stays_folio_items` ADD COLUMN `void` TINYINT(1) NOT NULL DEFAULT 0");
-            $db->query("ALTER TABLE `stays_folio_items` ADD COLUMN `void_reason` VARCHAR(191) DEFAULT NULL");
-            $db->query("ALTER TABLE `stays_folio_items` ADD COLUMN `void_by` VARCHAR(155) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_folio_items` ADD COLUMN `folio_no` TINYINT(4) NOT NULL DEFAULT 1 AFTER `folio_id`");
+            $ddl("ALTER TABLE `stays_folio_items` ADD COLUMN `void` TINYINT(1) NOT NULL DEFAULT 0");
+            $ddl("ALTER TABLE `stays_folio_items` ADD COLUMN `void_reason` VARCHAR(191) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_folio_items` ADD COLUMN `void_by` VARCHAR(155) DEFAULT NULL");
         }
         // Widen the type enum to include credit/debit notes + preauth (additive; safe —
         // existing rows keep their value). Guarded so it only runs when needed.
         try {
             $col = $db->query("SHOW COLUMNS FROM `stays_folio_items` LIKE 'type'")->fetch(\PDO::FETCH_ASSOC);
             if ($col && stripos((string) ($col['Type'] ?? ''), 'credit_note') === false) {
-                $db->query("ALTER TABLE `stays_folio_items` MODIFY COLUMN `type` ENUM('room','tax','extra','charge','payment','refund','credit_note','debit_note','preauth') NOT NULL");
+                $ddl("ALTER TABLE `stays_folio_items` MODIFY COLUMN `type` ENUM('room','tax','extra','charge','payment','refund','credit_note','debit_note','preauth') NOT NULL");
             }
         } catch (\Throwable $e) { error_log('folio type enum widen: ' . $e->getMessage()); }
         // IDEMPOTENCY: a posting may carry a stable `ref` so a double-submit (double-click /
@@ -12649,18 +12674,18 @@ function ensureSupplierStaysSchema($db): void
         // legacy lines without a ref are unaffected.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_folio_items` LIKE 'ref'")->fetch()) {
-                $db->query("ALTER TABLE `stays_folio_items` ADD COLUMN `ref` VARCHAR(191) DEFAULT NULL AFTER `amount`");
+                $ddl("ALTER TABLE `stays_folio_items` ADD COLUMN `ref` VARCHAR(191) DEFAULT NULL AFTER `amount`");
             }
             $hasUq = false;
             foreach ($db->query("SHOW INDEX FROM `stays_folio_items`")->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $ix) {
                 if (($ix['Key_name'] ?? '') === 'uq_folio_ref') { $hasUq = true; break; }
             }
             if (!$hasUq) {
-                $db->query("ALTER TABLE `stays_folio_items` ADD UNIQUE KEY `uq_folio_ref` (`ref`)");
+                $ddl("ALTER TABLE `stays_folio_items` ADD UNIQUE KEY `uq_folio_ref` (`ref`)");
             }
         } catch (\Throwable $e) { error_log('folio ref idempotency: ' . $e->getMessage()); }
         // Append-only folio transaction audit (who posted/voided what, when).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_folio_audit` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_folio_audit` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `folio_id` BIGINT(20) NOT NULL,
             `invoice_id` VARCHAR(64) DEFAULT NULL,
@@ -12678,7 +12703,7 @@ function ensureSupplierStaysSchema($db): void
         // Individual physical units under a room TYPE (stays_rooms). Carries a
         // housekeeping status; assists the front desk. Does NOT change the pooled
         // stays_inventory sellability. Managed by app/lib/supplier_housekeeping.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_physical_rooms` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_physical_rooms` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12700,7 +12725,7 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #24): housekeeping attendant assignment. Guarded ALTER.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_physical_rooms` LIKE 'hk_assigned_to'")->fetch()) {
-                $db->query("ALTER TABLE `stays_physical_rooms` ADD COLUMN `hk_assigned_to` VARCHAR(155) DEFAULT NULL AFTER `hk_updated_by`");
+                $ddl("ALTER TABLE `stays_physical_rooms` ADD COLUMN `hk_assigned_to` VARCHAR(155) DEFAULT NULL AFTER `hk_updated_by`");
             }
         } catch (\Throwable $e) { error_log('hk_assigned_to col: ' . $e->getMessage()); }
 
@@ -12709,7 +12734,7 @@ function ensureSupplierStaysSchema($db): void
         // DECREMENTS pooled stays_inventory by 1 per option/date for the room's type
         // (never below held usage / 0); clearing restores +1. See
         // app/lib/supplier_maintenance.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_work_orders` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_work_orders` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12731,7 +12756,7 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #27): work-order technician assignment. Guarded ALTER.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_work_orders` LIKE 'assigned_to'")->fetch()) {
-                $db->query("ALTER TABLE `stays_work_orders` ADD COLUMN `assigned_to` VARCHAR(155) DEFAULT NULL AFTER `reported_by`");
+                $ddl("ALTER TABLE `stays_work_orders` ADD COLUMN `assigned_to` VARCHAR(155) DEFAULT NULL AFTER `reported_by`");
             }
         } catch (\Throwable $e) { error_log('wo assigned_to col: ' . $e->getMessage()); }
 
@@ -12740,7 +12765,7 @@ function ensureSupplierStaysSchema($db): void
         // block) appends a row, so an owner can see WHO changed availability, WHEN,
         // over WHICH range, and WHY (reason supports "owner blocks": a close with a
         // maintenance/owner-use reason). See app/lib/stays_calendar.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_inventory_audit` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_inventory_audit` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12758,7 +12783,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Lost & found (PMS Phase 3 #29) -----------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lost_found` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lost_found` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12779,7 +12804,7 @@ function ensureSupplierStaysSchema($db): void
         // Stores per-org config for external integrations that are NOT wired to a vendor
         // yet (channel manager, RMS, AI). Having the config persisted is the honest
         // internal half; the adapter that would USE it is a documented stub.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_integration_config` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_integration_config` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `integration` VARCHAR(40) NOT NULL,
@@ -12797,7 +12822,7 @@ function ensureSupplierStaysSchema($db): void
         // matches (occupancy / LOS / lead-time / weekday). Stay-level validity rules
         // (min/max stay, CTA/CTD, advance window) gate the booking instead of pricing.
         // scope_room_id/scope_option_id NULL = applies to the whole property.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_rate_rules` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_rate_rules` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12818,7 +12843,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // Stay-level booking restrictions (min/max stay, CTA/CTD, advance window). A
         // date-ranged rule gating whether a booking is ALLOWED (not a price change).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_rate_restrictions` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_rate_restrictions` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12842,9 +12867,9 @@ function ensureSupplierStaysSchema($db): void
 
         // --- MODULE 15 (sales & corporate → 360): pipeline stage + sales activity log ---
         if (!$db->query("SHOW COLUMNS FROM `stays_corporate_accounts` LIKE 'pipeline_stage'")->fetch()) {
-            $db->query("ALTER TABLE `stays_corporate_accounts` ADD COLUMN `pipeline_stage` ENUM('lead','prospect','negotiation','won','lost') NOT NULL DEFAULT 'won'");
+            $ddl("ALTER TABLE `stays_corporate_accounts` ADD COLUMN `pipeline_stage` ENUM('lead','prospect','negotiation','won','lost') NOT NULL DEFAULT 'won'");
         }
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_sales_activities` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_sales_activities` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `account_id` INT(11) NOT NULL,
@@ -12861,14 +12886,14 @@ function ensureSupplierStaysSchema($db): void
         // export of a property's booked dates that Airbnb / Booking.com / Google Calendar
         // can SUBSCRIBE to. Token-gated + read-only (dates only, no guest PII). Real.
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'ical_token'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `ical_token` VARCHAR(48) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `ical_token` VARCHAR(48) DEFAULT NULL");
         }
         // --- WHITE-LABEL ACTIVATION (Phase 0): request -> admin-approve -> activate. The
         // branded site only serves when site_status='approved'. Mirrors the listing_status
         // review pattern (status + reviewed_by/at/comment). Default 'none' = not requested,
         // so existing installs are unaffected until a supplier opts in.
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'site_status'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `site_status` ENUM('none','requested','approved','rejected','suspended') NOT NULL DEFAULT 'none'");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `site_status` ENUM('none','requested','approved','rejected','suspended') NOT NULL DEFAULT 'none'");
             // ONE-TIME BACKFILL (runs only in the same pass that adds the column, so it
             // executes exactly once): any property that ALREADY had a branded site provisioned
             // (a hostname or custom_domain on its stays_site row) opted into branding before the
@@ -12879,38 +12904,38 @@ function ensureSupplierStaysSchema($db): void
             } catch (\Throwable $e) { error_log('stays_site site_status backfill: ' . $e->getMessage()); }
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'site_reviewed_by'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `site_reviewed_by` VARCHAR(255) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `site_reviewed_by` VARCHAR(255) DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'site_reviewed_at'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `site_reviewed_at` DATETIME DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `site_reviewed_at` DATETIME DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'site_requested_at'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `site_requested_at` DATETIME DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `site_requested_at` DATETIME DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_site` LIKE 'site_review_comment'")->fetch()) {
-            $db->query("ALTER TABLE `stays_site` ADD COLUMN `site_review_comment` VARCHAR(255) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_site` ADD COLUMN `site_review_comment` VARCHAR(255) DEFAULT NULL");
         }
         // --- WHITE-LABEL Phase 2b: rich room fields (rendered on the branded site). All
         // additive + nullable so existing installs are untouched; JSON cols are LONGTEXT to
         // match this schema's convention (room_options/img/theme are all longtext).
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'description'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `description` TEXT DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `description` TEXT DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'size_sqm'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `size_sqm` DECIMAL(7,2) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `size_sqm` DECIMAL(7,2) DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'bed_config'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `bed_config` LONGTEXT DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `bed_config` LONGTEXT DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'view_type'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `view_type` VARCHAR(40) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `view_type` VARCHAR(40) DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays_rooms` LIKE 'translations'")->fetch()) {
-            $db->query("ALTER TABLE `stays_rooms` ADD COLUMN `translations` LONGTEXT DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_rooms` ADD COLUMN `translations` LONGTEXT DEFAULT NULL");
         }
         // Per-property OTA channel mappings (room-type ↔ OTA room id). Persisted now; the
         // actual push/pull is the stubbed external adapter (honest 'not connected').
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_channel_map` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_channel_map` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12930,14 +12955,14 @@ function ensureSupplierStaysSchema($db): void
         // exception (e.g. a late charge discovered after close). We mark the snapshot
         // reopened + log who/why, rather than silently mutating the books.
         if (!$db->query("SHOW COLUMNS FROM `stays_night_audits` LIKE 'reopened'")->fetch()) {
-            $db->query("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened` TINYINT(1) NOT NULL DEFAULT 0");
-            $db->query("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened_by` VARCHAR(155) DEFAULT NULL");
-            $db->query("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened_at` DATETIME DEFAULT NULL");
-            $db->query("ALTER TABLE `stays_night_audits` ADD COLUMN `reopen_reason` VARCHAR(255) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened` TINYINT(1) NOT NULL DEFAULT 0");
+            $ddl("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened_by` VARCHAR(155) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_night_audits` ADD COLUMN `reopened_at` DATETIME DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_night_audits` ADD COLUMN `reopen_reason` VARCHAR(255) DEFAULT NULL");
         }
 
         // --- MODULE 07 (front desk ops → 360): shift handover + wake-up calls --------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_shift_handover` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_shift_handover` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12950,7 +12975,7 @@ function ensureSupplierStaysSchema($db): void
             PRIMARY KEY (`id`),
             KEY `idx_stay_date` (`stay_id`,`handover_date`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_wakeup_calls` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_wakeup_calls` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12965,7 +12990,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Packages (#17): bundled offerings -------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_packages` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_packages` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -12982,7 +13007,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Incident / visitor / document registers (#52-55: safety & compliance) --
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_incidents` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_incidents` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13000,7 +13025,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_stay_status` (`stay_id`,`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_visitors` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_visitors` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13014,7 +13039,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_stay` (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_documents` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_documents` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13031,7 +13056,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Bookable services: spa/wellness (#32) + generic resources (#33) --------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_services` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_services` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13045,7 +13070,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_stay` (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_bookings` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_bookings` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13063,7 +13088,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Recipes / food-cost (#31) ----------------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_recipes` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_recipes` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13079,7 +13104,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Corporate / agent accounts (PMS Phase 3 #15) ---------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_corporate_accounts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_corporate_accounts` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `type` ENUM('company','agent','ngo') NOT NULL DEFAULT 'company',
@@ -13116,7 +13141,7 @@ function ensureSupplierStaysSchema($db): void
         // unaffected; resolved/attached by the desk flow in a later consolidation phase.
         try {
             if (!$db->query("SHOW COLUMNS FROM `bookings` LIKE 'customer_id'")->fetch()) {
-                $db->query("ALTER TABLE `bookings` ADD COLUMN `customer_id` BIGINT UNSIGNED NULL DEFAULT NULL");
+                $ddl("ALTER TABLE `bookings` ADD COLUMN `customer_id` BIGINT UNSIGNED NULL DEFAULT NULL");
                 // Index it so "all bookings for this customer" is cheap (the customer
                 // detail / stay-history join the consolidation will use).
                 try { $db->query("ALTER TABLE `bookings` ADD KEY `idx_customer` (`customer_id`)"); }
@@ -13132,7 +13157,7 @@ function ensureSupplierStaysSchema($db): void
         // email or not. In Nigeria a PHONE is the reliable identity, so phone_key is the
         // PRIMARY dedupe key (UNIQUE per org); email is secondary. A booking links
         // guest_id (the stayer, always set when we have a name/phone) + customer_id (payer).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_guests` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_guests` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `display_name` VARCHAR(191) NOT NULL,
@@ -13159,7 +13184,7 @@ function ensureSupplierStaysSchema($db): void
         // bookings are unaffected; set by the desk flow + a backfill. Mirrors customer_id.
         try {
             if (!$db->query("SHOW COLUMNS FROM `bookings` LIKE 'guest_id'")->fetch()) {
-                $db->query("ALTER TABLE `bookings` ADD COLUMN `guest_id` BIGINT UNSIGNED NULL DEFAULT NULL");
+                $ddl("ALTER TABLE `bookings` ADD COLUMN `guest_id` BIGINT UNSIGNED NULL DEFAULT NULL");
                 try { $db->query("ALTER TABLE `bookings` ADD KEY `idx_guest_id` (`guest_id`)"); }
                 catch (\Throwable $e) { error_log('bookings guest_id index: ' . $e->getMessage()); }
             }
@@ -13168,7 +13193,7 @@ function ensureSupplierStaysSchema($db): void
         // --- Trust / client-money ledger (PMS Phase 3 #50) --------------------------
         // An append-only ledger of money held ON BEHALF of owners/third parties,
         // SEPARATE from the platform's own funds. Signed entries; balance = sum.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_trust_ledger` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_trust_ledger` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `party` VARCHAR(191) NOT NULL,
@@ -13184,7 +13209,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Lease & long-stay (PMS Phase 3 #49) ------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_leases` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_leases` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13207,7 +13232,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Utilities / meter readings (PMS Phase 3 #51) ---------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_readings` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_readings` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13226,7 +13251,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- HR / workforce (PMS Phase 3 #44): employees + leave --------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_employees` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_employees` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) DEFAULT NULL,
@@ -13245,7 +13270,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_org_status` (`org_id`,`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_leave` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_leave` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `employee_id` INT(11) NOT NULL,
@@ -13261,7 +13286,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Guest service tickets / complaints (PMS Phase 3 #21) -------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_tickets` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_tickets` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13282,7 +13307,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Guest communication log (PMS Phase 3 #19) ------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_guest_messages` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_guest_messages` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13299,7 +13324,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Laundry & linen (PMS Phase 3 #25) --------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_laundry` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_laundry` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13317,7 +13342,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Minibar (PMS Phase 3 #26): per-property catalogue + room postings -------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_minibar_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_minibar_items` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13330,7 +13355,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- Fixed assets (PMS Phase 3 #28) -----------------------------------------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_assets` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_assets` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13352,7 +13377,7 @@ function ensureSupplierStaysSchema($db): void
         // A waitlisted request holds NO inventory — it is a lead the front desk can
         // convert to a walk-in booking when space frees up. See
         // app/lib/supplier_reservation_ops.php (resv_waitlist_add/_set_status).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_waitlist` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_waitlist` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13373,7 +13398,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_dates` (`stay_id`,`checkin`,`checkout`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_ooo_blocks` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_ooo_blocks` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `physical_room_id` INT(11) NOT NULL,
@@ -13394,14 +13419,14 @@ function ensureSupplierStaysSchema($db): void
         // MODULE 05: distinguish OUT-OF-SERVICE (oos — soft block: deep clean, staff use,
         // minor repair; still removed from sale) from OUT-OF-ORDER (ooo — faulty/unsellable).
         if (!$db->query("SHOW COLUMNS FROM `stays_ooo_blocks` LIKE 'kind'")->fetch()) {
-            $db->query("ALTER TABLE `stays_ooo_blocks` ADD COLUMN `kind` ENUM('ooo','oos') NOT NULL DEFAULT 'ooo' AFTER `date_to`");
+            $ddl("ALTER TABLE `stays_ooo_blocks` ADD COLUMN `kind` ENUM('ooo','oos') NOT NULL DEFAULT 'ooo' AFTER `date_to`");
         }
 
         // --- F&B / POS (inc S24; docs 01 §5) ----------------------------------------
         // Outlets → menu items → orders → order items → payments. Settlement by cash or
         // CHARGE-TO-ROOM (posts to the guest folio via folio_add_item). Order totals
         // are recomputed server-side from item snapshots. app/lib/supplier_pos.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_outlets` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_outlets` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13414,7 +13439,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_stay` (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_menu_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_menu_items` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `outlet_id` INT(11) NOT NULL,
             `category` VARCHAR(80) DEFAULT NULL,
@@ -13427,7 +13452,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_outlet` (`outlet_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `pos_orders` (
+        $ddl("CREATE TABLE IF NOT EXISTS `pos_orders` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13447,11 +13472,11 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #30): POS void reason. Guarded ALTER.
         try {
             if (!$db->query("SHOW COLUMNS FROM `pos_orders` LIKE 'void_reason'")->fetch()) {
-                $db->query("ALTER TABLE `pos_orders` ADD COLUMN `void_reason` VARCHAR(191) DEFAULT NULL AFTER `server_id`");
+                $ddl("ALTER TABLE `pos_orders` ADD COLUMN `void_reason` VARCHAR(191) DEFAULT NULL AFTER `server_id`");
             }
         } catch (\Throwable $e) { error_log('pos void_reason col: ' . $e->getMessage()); }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `pos_order_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `pos_order_items` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `order_id` BIGINT(20) NOT NULL,
             `menu_item_id` INT(11) DEFAULT NULL,
@@ -13463,7 +13488,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_order` (`order_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `pos_payments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `pos_payments` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `order_id` BIGINT(20) NOT NULL,
             `tender` ENUM('cash','card','wallet','room') NOT NULL,
@@ -13477,7 +13502,7 @@ function ensureSupplierStaysSchema($db): void
         // --- NIGHT AUDIT (inc S25; docs 01 §4.4) ------------------------------------
         // Per-property business date + daily-close snapshots. Managed by
         // app/lib/supplier_night_audit.php. One snapshot per (stay, business_date).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_business_date` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_business_date` (
             `stay_id` INT(11) NOT NULL,
             `business_date` DATE NOT NULL,
             `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -13485,7 +13510,7 @@ function ensureSupplierStaysSchema($db): void
             PRIMARY KEY (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_night_audits` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_night_audits` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `business_date` DATE NOT NULL,
@@ -13511,7 +13536,7 @@ function ensureSupplierStaysSchema($db): void
         // owned by different people. Statements aggregate supplier_earnings (S18) for a
         // property + period minus manager commission + expenses → owner payout. No
         // money movement / GL posting here. app/lib/supplier_owners.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owners` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owners` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `name` VARCHAR(191) NOT NULL,
@@ -13527,7 +13552,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_org` (`org_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_management_agreements` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_management_agreements` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13542,7 +13567,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_owner` (`owner_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_expenses` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_expenses` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13558,7 +13583,7 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         // --- reviews (inc S31): post-stay reviews + rollup to stays.rating -----------
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_reviews` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_reviews` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13579,20 +13604,20 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #23): public owner reply to a review. Guarded ALTERs.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_reviews` LIKE 'owner_reply'")->fetch()) {
-                $db->query("ALTER TABLE `stays_reviews` ADD COLUMN `owner_reply` TEXT DEFAULT NULL AFTER `status`");
-                $db->query("ALTER TABLE `stays_reviews` ADD COLUMN `owner_reply_at` DATETIME DEFAULT NULL AFTER `owner_reply`");
+                $ddl("ALTER TABLE `stays_reviews` ADD COLUMN `owner_reply` TEXT DEFAULT NULL AFTER `status`");
+                $ddl("ALTER TABLE `stays_reviews` ADD COLUMN `owner_reply_at` DATETIME DEFAULT NULL AFTER `owner_reply`");
             }
         } catch (\Throwable $e) { error_log('review owner_reply col: ' . $e->getMessage()); }
         // stays.rating_count: alongside the existing stays.rating (public avg), so the
         // rollup can show "x reviews". Additive, nullable-safe.
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'rating_count'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `rating_count` INT(11) NOT NULL DEFAULT 0");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `rating_count` INT(11) NOT NULL DEFAULT 0");
         }
 
         // --- group & block reservations (inc S38; module 08) -----------------------
         // A group profile + room blocks (held against pooled inventory via
         // stays_hold_create) + rooming list + master folio. app/lib/supplier_groups.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_groups` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_groups` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13617,10 +13642,10 @@ function ensureSupplierStaysSchema($db): void
         // Link a group to a CUSTOMER (payer/account) — the group-desk equivalent of a
         // single booking's customer_id. Idempotent ADD for installs predating this column.
         if (!$db->query("SHOW COLUMNS FROM `stays_groups` LIKE 'customer_id'")->fetch()) {
-            $db->query("ALTER TABLE `stays_groups` ADD COLUMN `customer_id` INT(11) DEFAULT NULL AFTER `contact_email`");
+            $ddl("ALTER TABLE `stays_groups` ADD COLUMN `customer_id` INT(11) DEFAULT NULL AFTER `contact_email`");
         }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_group_blocks` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_group_blocks` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `group_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13642,11 +13667,11 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // MODULE 08: cutoff date (auto-release unsold rooms) + negotiated group rate.
         if (!$db->query("SHOW COLUMNS FROM `stays_group_blocks` LIKE 'cutoff_date'")->fetch()) {
-            $db->query("ALTER TABLE `stays_group_blocks` ADD COLUMN `cutoff_date` DATE DEFAULT NULL AFTER `hold_ref`");
-            $db->query("ALTER TABLE `stays_group_blocks` ADD COLUMN `rate` DECIMAL(12,2) DEFAULT NULL AFTER `cutoff_date`");
+            $ddl("ALTER TABLE `stays_group_blocks` ADD COLUMN `cutoff_date` DATE DEFAULT NULL AFTER `hold_ref`");
+            $ddl("ALTER TABLE `stays_group_blocks` ADD COLUMN `rate` DECIMAL(12,2) DEFAULT NULL AFTER `cutoff_date`");
         }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_group_members` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_group_members` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `group_id` INT(11) NOT NULL,
             `block_id` INT(11) NOT NULL,
@@ -13668,22 +13693,22 @@ function ensureSupplierStaysSchema($db): void
         // (front-desk group bug 2026-11-15). Each guarded by SHOW COLUMNS → idempotent.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_group_members` LIKE 'phone'")->fetch()) {
-                $db->query("ALTER TABLE `stays_group_members` ADD COLUMN `phone` VARCHAR(40) DEFAULT NULL AFTER `email`");
+                $ddl("ALTER TABLE `stays_group_members` ADD COLUMN `phone` VARCHAR(40) DEFAULT NULL AFTER `email`");
             }
             if (!$db->query("SHOW COLUMNS FROM `stays_group_members` LIKE 'customer_id'")->fetch()) {
-                $db->query("ALTER TABLE `stays_group_members` ADD COLUMN `customer_id` INT(11) DEFAULT NULL AFTER `phone`");
+                $ddl("ALTER TABLE `stays_group_members` ADD COLUMN `customer_id` INT(11) DEFAULT NULL AFTER `phone`");
             }
             if (!$db->query("SHOW COLUMNS FROM `stays_group_members` LIKE 'physical_room_id'")->fetch()) {
-                $db->query("ALTER TABLE `stays_group_members` ADD COLUMN `physical_room_id` INT(11) DEFAULT NULL AFTER `customer_id`");
+                $ddl("ALTER TABLE `stays_group_members` ADD COLUMN `physical_room_id` INT(11) DEFAULT NULL AFTER `customer_id`");
             }
             if (!$db->query("SHOW COLUMNS FROM `stays_group_members` LIKE 'invoice_id'")->fetch()) {
-                $db->query("ALTER TABLE `stays_group_members` ADD COLUMN `invoice_id` VARCHAR(191) DEFAULT NULL AFTER `physical_room_id`");
+                $ddl("ALTER TABLE `stays_group_members` ADD COLUMN `invoice_id` VARCHAR(191) DEFAULT NULL AFTER `physical_room_id`");
                 // index the new invoice_id (idempotent — ignore if it already exists).
                 try { $db->query("ALTER TABLE `stays_group_members` ADD KEY `idx_invoice` (`invoice_id`)"); } catch (\Throwable $e) {}
             }
         } catch (\Throwable $e) { error_log('stays_group_members column ensure: ' . $e->getMessage()); }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_group_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_group_items` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `group_id` INT(11) NOT NULL,
             `type` ENUM('room','charge','extra','payment','refund','credit_note') NOT NULL,
@@ -13699,13 +13724,13 @@ function ensureSupplierStaysSchema($db): void
         try {
             $__gitype = $db->query("SHOW COLUMNS FROM `stays_group_items` LIKE 'type'")->fetch();
             if ($__gitype && stripos((string) ($__gitype['Type'] ?? ''), "'credit_note'") === false) {
-                $db->query("ALTER TABLE `stays_group_items` MODIFY COLUMN `type` ENUM('room','charge','extra','payment','refund','credit_note') NOT NULL");
+                $ddl("ALTER TABLE `stays_group_items` MODIFY COLUMN `type` ENUM('room','charge','extra','payment','refund','credit_note') NOT NULL");
             }
         } catch (\Throwable $e) { error_log('stays_group_items credit_note enum: ' . $e->getMessage()); }
 
         // --- events / MICE (inc S33): function spaces + event bookings + folio ------
         // Completion posts event charges to the GL (DR 1200 / CR 4000). supplier_mice.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_spaces` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_spaces` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13717,7 +13742,7 @@ function ensureSupplierStaysSchema($db): void
             PRIMARY KEY (`id`), KEY `idx_stay` (`stay_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_events` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_events` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13740,7 +13765,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_space_date` (`space_id`,`event_date`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_items` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `event_id` INT(11) NOT NULL,
             `type` ENUM('venue','catering','extra','payment','refund') NOT NULL,
@@ -13753,7 +13778,7 @@ function ensureSupplierStaysSchema($db): void
         // --- procurement (inc S32): vendors + stock + purchase orders + lines -------
         // GRN (receive) increments stock + posts DR 6000 / CR 2000 to the GL.
         // app/lib/supplier_procurement.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendors` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendors` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `name` VARCHAR(191) NOT NULL,
@@ -13772,13 +13797,13 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #43): vendor verification + terms + notes. Guarded ALTERs.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_vendors` LIKE 'verified'")->fetch()) {
-                $db->query("ALTER TABLE `stays_vendors` ADD COLUMN `verified` TINYINT(1) NOT NULL DEFAULT 0 AFTER `account_number`");
-                $db->query("ALTER TABLE `stays_vendors` ADD COLUMN `payment_terms` VARCHAR(120) DEFAULT NULL AFTER `verified`");
-                $db->query("ALTER TABLE `stays_vendors` ADD COLUMN `notes` VARCHAR(500) DEFAULT NULL AFTER `payment_terms`");
+                $ddl("ALTER TABLE `stays_vendors` ADD COLUMN `verified` TINYINT(1) NOT NULL DEFAULT 0 AFTER `account_number`");
+                $ddl("ALTER TABLE `stays_vendors` ADD COLUMN `payment_terms` VARCHAR(120) DEFAULT NULL AFTER `verified`");
+                $ddl("ALTER TABLE `stays_vendors` ADD COLUMN `notes` VARCHAR(500) DEFAULT NULL AFTER `payment_terms`");
             }
         } catch (\Throwable $e) { error_log('vendor verify cols: ' . $e->getMessage()); }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stock_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stock_items` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `name` VARCHAR(191) NOT NULL,
@@ -13794,7 +13819,7 @@ function ensureSupplierStaysSchema($db): void
         // Stock moves (PMS #42): an append-only ledger of manual stock adjustments /
         // issues (consumption, wastage, count corrections) — the audit trail behind
         // on_hand changes that are NOT goods-receipts. GRN increments stay on the PO.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stock_moves` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stock_moves` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `item_id` INT(11) NOT NULL,
@@ -13809,7 +13834,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_created` (`created_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_purchase_orders` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_purchase_orders` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `vendor_id` INT(11) NOT NULL,
@@ -13827,7 +13852,7 @@ function ensureSupplierStaysSchema($db): void
             KEY `idx_vendor` (`vendor_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_po_lines` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_po_lines` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `po_id` INT(11) NOT NULL,
             `item_id` INT(11) NOT NULL,
@@ -13841,7 +13866,7 @@ function ensureSupplierStaysSchema($db): void
         // --- loyalty (inc S30): per-org config + append-only points ledger ----------
         // Points keyed on the guest email (S29 key). Earn is idempotent per
         // (org, invoice). Balance = SUM(points). Soft currency — no cash value here.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_loyalty_config` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_loyalty_config` (
             `org_id` INT(11) NOT NULL,
             `enabled` TINYINT(1) NOT NULL DEFAULT 0,
             `points_per_currency` DECIMAL(10,4) NOT NULL DEFAULT 1.0000,
@@ -13854,11 +13879,11 @@ function ensureSupplierStaysSchema($db): void
         // 0 = points have no cash value (the pre-existing behaviour). Guarded ALTER.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_loyalty_config` LIKE 'redeem_value_per_point'")->fetch()) {
-                $db->query("ALTER TABLE `stays_loyalty_config` ADD COLUMN `redeem_value_per_point` DECIMAL(10,4) NOT NULL DEFAULT 0.0000 AFTER `points_per_currency`");
+                $ddl("ALTER TABLE `stays_loyalty_config` ADD COLUMN `redeem_value_per_point` DECIMAL(10,4) NOT NULL DEFAULT 0.0000 AFTER `points_per_currency`");
             }
         } catch (\Throwable $e) { error_log('loyalty redeem_value col: ' . $e->getMessage()); }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_loyalty_ledger` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_loyalty_ledger` (
             `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `email` VARCHAR(191) NOT NULL,
@@ -13876,7 +13901,7 @@ function ensureSupplierStaysSchema($db): void
         // --- stays_guest_profiles (inc S29): owner-added guest CRM notes/VIP/tags ----
         // The only writable part of the guest CRM; the profile itself is aggregated
         // read-only from bookings by email. Keyed (org, email). supplier_guests.php.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_guest_profiles` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_guest_profiles` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `email` VARCHAR(191) NOT NULL,
@@ -13893,11 +13918,11 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #18): guest preferences / demographics free-text. Guarded ALTER.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'preferences'")->fetch()) {
-                $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `preferences` VARCHAR(500) DEFAULT NULL AFTER `tags`");
+                $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `preferences` VARCHAR(500) DEFAULT NULL AFTER `tags`");
             }
         } catch (\Throwable $e) { error_log('guest preferences col: ' . $e->getMessage()); }
 
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_statements` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_statements` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) NOT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -13924,16 +13949,16 @@ function ensureSupplierStaysSchema($db): void
         // Additive (PMS #48): owner-statement payout settlement fields. Guarded ALTERs.
         try {
             if (!$db->query("SHOW COLUMNS FROM `stays_owner_statements` LIKE 'paid_at'")->fetch()) {
-                $db->query("ALTER TABLE `stays_owner_statements` ADD COLUMN `paid_at` DATETIME DEFAULT NULL AFTER `generated_by`");
-                $db->query("ALTER TABLE `stays_owner_statements` ADD COLUMN `payment_reference` VARCHAR(191) DEFAULT NULL AFTER `paid_at`");
+                $ddl("ALTER TABLE `stays_owner_statements` ADD COLUMN `paid_at` DATETIME DEFAULT NULL AFTER `generated_by`");
+                $ddl("ALTER TABLE `stays_owner_statements` ADD COLUMN `payment_reference` VARCHAR(191) DEFAULT NULL AFTER `paid_at`");
             }
         } catch (\Throwable $e) { error_log('owner statement paid cols: ' . $e->getMessage()); }
 
         // stays hierarchy keys + operating model. Nullable/defaulted so existing rows
         // are untouched; each guarded by SHOW COLUMNS (idempotent).
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'org_id'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `org_id` INT(11) DEFAULT NULL");
-            $db->query("ALTER TABLE `stays` ADD COLUMN `brand_id` INT(11) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `org_id` INT(11) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `brand_id` INT(11) DEFAULT NULL");
             // ONE-TIME BACKFILL (runs only when org_id is first added): promote each
             // distinct stays.user_id owner to a supplier_orgs row and stamp its
             // properties. Rows with no real owner (legacy seed user_id like '1') are
@@ -13976,13 +14001,13 @@ function ensureSupplierStaysSchema($db): void
             // Operating model (hotel/aparthotel/short_let/hostel/villa/long_stay/
             // resort). Distinct from the existing `stay_type` (a stays_settings FK).
             // Default 'hotel' so existing + new rows have a sane model.
-            $db->query("ALTER TABLE `stays` ADD COLUMN `accommodation_type` VARCHAR(32) NOT NULL DEFAULT 'hotel'");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `accommodation_type` VARCHAR(32) NOT NULL DEFAULT 'hotel'");
         }
         // Additive (PMS #47): short-let / apartment disclosed fees. Stored + displayed
         // (not auto-charged into the total yet — that path is price-integrity sensitive).
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'cleaning_fee'")->fetch()) {
-            $db->query("ALTER TABLE `stays` ADD COLUMN `cleaning_fee` DECIMAL(14,2) DEFAULT NULL");
-            $db->query("ALTER TABLE `stays` ADD COLUMN `security_deposit` DECIMAL(14,2) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `cleaning_fee` DECIMAL(14,2) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `security_deposit` DECIMAL(14,2) DEFAULT NULL");
         }
 
         // --- MODULE 02 (property setup → 360): structured house rules + per-property
@@ -13991,17 +14016,17 @@ function ensureSupplierStaysSchema($db): void
             // Structured house rules (JSON: smoking, pets, parties, quiet_hours,
             // children_allowed, extra free-text) — distinct from the cancellation/privacy
             // policy free-text already present.
-            $db->query("ALTER TABLE `stays` ADD COLUMN `house_rules` TEXT DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `house_rules` TEXT DEFAULT NULL");
         }
         if (!$db->query("SHOW COLUMNS FROM `stays` LIKE 'timezone'")->fetch()) {
             // Per-property IANA timezone (e.g. 'Africa/Lagos'). Night audit / front desk
             // read it for the property's local business day. Null → platform default.
-            $db->query("ALTER TABLE `stays` ADD COLUMN `timezone` VARCHAR(64) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays` ADD COLUMN `timezone` VARCHAR(64) DEFAULT NULL");
         }
         // Buildings / blocks, each carrying its floors/wings. A physical room belongs to
         // one building (optional) and names its wing. First-class so large properties can
         // model structure; small ones ignore it (physical rooms keep working with null).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_buildings` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_buildings` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -14017,15 +14042,15 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // Link a physical room to a building + wing (both optional / additive).
         if (!$db->query("SHOW COLUMNS FROM `stays_physical_rooms` LIKE 'building_id'")->fetch()) {
-            $db->query("ALTER TABLE `stays_physical_rooms` ADD COLUMN `building_id` INT(11) DEFAULT NULL");
-            $db->query("ALTER TABLE `stays_physical_rooms` ADD COLUMN `wing` VARCHAR(60) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_physical_rooms` ADD COLUMN `building_id` INT(11) DEFAULT NULL");
+            $ddl("ALTER TABLE `stays_physical_rooms` ADD COLUMN `wing` VARCHAR(60) DEFAULT NULL");
         }
         // First-class FLOORS under a building (full hierarchy). A floor is a named level
         // (e.g. 'Ground', 'Mezzanine', 'Rooftop', '1'..'N') belonging to one building.
         // Physical rooms optionally attach to a floor via floor_id. Additive — small
         // properties ignore it (floor_id stays NULL and the legacy free-text `floor`
         // column still works unchanged).
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_floors` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_floors` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `org_id` INT(11) DEFAULT NULL,
             `stay_id` INT(11) NOT NULL,
@@ -14041,10 +14066,10 @@ function ensureSupplierStaysSchema($db): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // Attach a physical room to a first-class floor record (optional / additive).
         if (!$db->query("SHOW COLUMNS FROM `stays_physical_rooms` LIKE 'floor_id'")->fetch()) {
-            $db->query("ALTER TABLE `stays_physical_rooms` ADD COLUMN `floor_id` INT(11) DEFAULT NULL AFTER `floor`");
+            $ddl("ALTER TABLE `stays_physical_rooms` ADD COLUMN `floor_id` INT(11) DEFAULT NULL AFTER `floor`");
         }
         // === BATCH-1 DEEPEN (modules 16-33): additive tables + guarded columns ===
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_quotes` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_quotes` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `event_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14064,7 +14089,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_event` (`event_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_quote_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_quote_items` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `quote_id` int(11) NOT NULL,
   `type` enum('venue','catering','extra') NOT NULL,
@@ -14076,7 +14101,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_quote` (`quote_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_menus` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_menus` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14089,7 +14114,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_equipment` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_equipment` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14102,7 +14127,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_assignments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_assignments` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `event_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14116,7 +14141,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_event` (`event_id`),
   KEY `idx_stay_kind` (`stay_id`,`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_event_contracts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_event_contracts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `event_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14138,7 +14163,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_event` (`event_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_package_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_package_items` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `package_id` int(11) NOT NULL,
@@ -14152,7 +14177,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_package` (`package_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_meal_plans` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_meal_plans` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14165,7 +14190,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_stay_code` (`stay_id`,`code`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_msg_templates` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_msg_templates` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `stay_id` INT UNSIGNED NOT NULL,
@@ -14180,7 +14205,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_tpl_stay` (`stay_id`,`active`),
   KEY `idx_tpl_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_msg_automations` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_msg_automations` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `stay_id` INT UNSIGNED NOT NULL,
@@ -14194,7 +14219,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_auto_stay` (`stay_id`,`active`),
   KEY `idx_auto_tpl` (`template_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_msg_delivery` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_msg_delivery` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `message_id` INT UNSIGNED NOT NULL,
   `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
@@ -14207,7 +14232,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uniq_msg` (`message_id`),
   KEY `idx_del_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_ticket_ext` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_ticket_ext` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `ticket_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14227,7 +14252,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uniq_ticket` (`ticket_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_recovery` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_recovery` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `ticket_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14243,7 +14268,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_ticket` (`ticket_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_events` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_events` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `ticket_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14255,7 +14280,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_ticket` (`ticket_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_loyalty_benefits` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_loyalty_benefits` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `tier` varchar(32) NOT NULL,
@@ -14267,7 +14292,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_org_tier` (`org_id`,`tier`),
   KEY `idx_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_hk_tasks` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_hk_tasks` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14294,7 +14319,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_status` (`stay_id`,`status`),
   KEY `idx_attendant` (`stay_id`,`attendant`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_linen_items` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_linen_items` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14309,7 +14334,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`,`active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_linen_moves` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_linen_moves` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14328,7 +14353,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_item` (`stay_id`,`item_id`),
   KEY `idx_type` (`move_type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_laundry_vendors` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_laundry_vendors` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14343,7 +14368,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`,`active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_minibar_par` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_minibar_par` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14356,7 +14381,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_room_item` (`stay_id`,`room_number`,`item_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_minibar_movements` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_minibar_movements` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14375,7 +14400,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_item` (`stay_id`,`item_id`),
   KEY `idx_invoice` (`invoice_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_asset_events` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_asset_events` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `asset_id` INT UNSIGNED NOT NULL,
@@ -14389,7 +14414,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_sae_asset` (`asset_id`,`stay_id`),
   KEY `idx_sae_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_asset_depreciation` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_asset_depreciation` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `asset_id` INT UNSIGNED NOT NULL,
@@ -14403,7 +14428,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_sad_asset` (`asset_id`,`stay_id`),
   UNIQUE KEY `uq_sad_period` (`asset_id`,`stay_id`,`period`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lost_found_detail` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lost_found_detail` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `item_id` INT(11) NOT NULL,
   `stay_id` INT(11) NOT NULL,
@@ -14432,7 +14457,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay` (`stay_id`),
   KEY `idx_booking` (`booking_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lost_found_audit` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lost_found_audit` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `item_id` INT(11) NOT NULL,
   `stay_id` INT(11) NOT NULL,
@@ -14444,7 +14469,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_item_created` (`item_id`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lost_found_policy` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lost_found_policy` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `retention_days` INT(11) NOT NULL DEFAULT 90,
@@ -14454,7 +14479,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `pos_order_adjustments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `pos_order_adjustments` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `order_id` bigint(20) NOT NULL,
   `kind` enum('discount','service_charge','tip') NOT NULL,
@@ -14467,7 +14492,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_order` (`order_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `pos_shifts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `pos_shifts` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `outlet_id` int(11) NOT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14483,7 +14508,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_outlet_status` (`outlet_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_spa_resources` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_spa_resources` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14495,7 +14520,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_spa_memberships` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_spa_memberships` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14512,7 +14537,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay_status` (`stay_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_spa_appointments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_spa_appointments` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -14534,7 +14559,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_resource` (`resource_id`,`start_at`),
   KEY `idx_service` (`service_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_resources` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_resources` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `stay_id` INT UNSIGNED NOT NULL,
@@ -14551,7 +14576,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_res_stay` (`stay_id`),
   KEY `idx_res_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_resource_slots` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_resource_slots` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NULL,
   `stay_id` INT UNSIGNED NOT NULL,
@@ -14573,22 +14598,22 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_slot_window` (`resource_id`,`start_at`,`end_at`),
   KEY `idx_slot_invoice` (`invoice_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_marketing'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_marketing` TINYINT(1) NOT NULL DEFAULT 0 AFTER `preferences`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_email'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_email` TINYINT(1) NOT NULL DEFAULT 0 AFTER `consent_marketing`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_sms'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_sms` TINYINT(1) NOT NULL DEFAULT 0 AFTER `consent_email`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_source'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_source` VARCHAR(60) DEFAULT NULL AFTER `consent_sms`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_updated_at'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_updated_at` DATETIME DEFAULT NULL AFTER `consent_source`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_loyalty_config` LIKE 'referral_bonus_points'")->fetch()) { $db->query("ALTER TABLE `stays_loyalty_config` ADD COLUMN `referral_bonus_points` int(11) NOT NULL DEFAULT 250"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'birth_date'")->fetch()) { $db->query("ALTER TABLE `stays_guest_profiles` ADD COLUMN `birth_date` date DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_laundry` LIKE 'folio_posted'")->fetch()) { $db->query("ALTER TABLE `stays_laundry` ADD COLUMN `folio_posted` tinyint(1) NOT NULL DEFAULT 0 AFTER `charge`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_laundry` LIKE 'folio_id'")->fetch()) { $db->query("ALTER TABLE `stays_laundry` ADD COLUMN `folio_id` int(11) DEFAULT NULL AFTER `folio_posted`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_work_orders` LIKE 'asset_id'")->fetch()) { $db->query("ALTER TABLE `stays_work_orders` ADD COLUMN `asset_id` int(11) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_assets` LIKE 'asset_tag'")->fetch()) { $db->query("ALTER TABLE `stays_assets` ADD COLUMN `asset_tag` VARCHAR(64) NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `pos_orders` LIKE 'shift_id'")->fetch()) { $db->query("ALTER TABLE `pos_orders` ADD COLUMN `shift_id` bigint(20) DEFAULT NULL AFTER `server_id`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_marketing'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_marketing` TINYINT(1) NOT NULL DEFAULT 0 AFTER `preferences`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_email'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_email` TINYINT(1) NOT NULL DEFAULT 0 AFTER `consent_marketing`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_sms'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_sms` TINYINT(1) NOT NULL DEFAULT 0 AFTER `consent_email`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_source'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_source` VARCHAR(60) DEFAULT NULL AFTER `consent_sms`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'consent_updated_at'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `consent_updated_at` DATETIME DEFAULT NULL AFTER `consent_source`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_loyalty_config` LIKE 'referral_bonus_points'")->fetch()) { $ddl("ALTER TABLE `stays_loyalty_config` ADD COLUMN `referral_bonus_points` int(11) NOT NULL DEFAULT 250"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_guest_profiles` LIKE 'birth_date'")->fetch()) { $ddl("ALTER TABLE `stays_guest_profiles` ADD COLUMN `birth_date` date DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_laundry` LIKE 'folio_posted'")->fetch()) { $ddl("ALTER TABLE `stays_laundry` ADD COLUMN `folio_posted` tinyint(1) NOT NULL DEFAULT 0 AFTER `charge`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_laundry` LIKE 'folio_id'")->fetch()) { $ddl("ALTER TABLE `stays_laundry` ADD COLUMN `folio_id` int(11) DEFAULT NULL AFTER `folio_posted`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_work_orders` LIKE 'asset_id'")->fetch()) { $ddl("ALTER TABLE `stays_work_orders` ADD COLUMN `asset_id` int(11) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_assets` LIKE 'asset_tag'")->fetch()) { $ddl("ALTER TABLE `stays_assets` ADD COLUMN `asset_tag` VARCHAR(64) NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `pos_orders` LIKE 'shift_id'")->fetch()) { $ddl("ALTER TABLE `pos_orders` ADD COLUMN `shift_id` bigint(20) DEFAULT NULL AFTER `server_id`"); }
 
 
         // === BATCH-2 DEEPEN (modules 34-61): additive tables + guarded columns ===
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_ar_folio_account` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_ar_folio_account` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `folio_id` bigint(20) NOT NULL,
@@ -14599,7 +14624,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_org_folio` (`org_id`,`folio_id`),
   KEY `idx_account` (`account_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_ar_collections` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_ar_collections` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `account_id` int(11) NOT NULL,
@@ -14613,7 +14638,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_account` (`org_id`,`account_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_invoices` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_invoices` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14638,7 +14663,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_vendor` (`vendor_id`),
   KEY `idx_due` (`org_id`,`due_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_payments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_payments` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `invoice_id` int(11) NOT NULL,
@@ -14657,7 +14682,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_invoice` (`org_id`,`invoice_id`),
   KEY `idx_vendor` (`vendor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `treasury_accounts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `treasury_accounts` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NOT NULL,
   `name` VARCHAR(120) NOT NULL,
@@ -14673,7 +14698,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_treasury_org_name` (`org_id`,`name`),
   KEY `idx_treasury_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `treasury_movements` (
+        $ddl("CREATE TABLE IF NOT EXISTS `treasury_movements` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NOT NULL,
   `account_id` INT UNSIGNED NOT NULL,
@@ -14692,7 +14717,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_tmov_org` (`org_id`),
   KEY `idx_tmov_recon` (`account_id`,`reconciled`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `tax_profiles` (
+        $ddl("CREATE TABLE IF NOT EXISTS `tax_profiles` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NOT NULL,
   `name` VARCHAR(120) NOT NULL,
@@ -14711,7 +14736,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_taxprof_org_kind` (`org_id`,`kind`,`is_default`),
   KEY `idx_taxprof_org_active` (`org_id`,`active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `tax_exemptions` (
+        $ddl("CREATE TABLE IF NOT EXISTS `tax_exemptions` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT UNSIGNED NOT NULL,
   `profile_id` INT UNSIGNED NOT NULL DEFAULT 0,
@@ -14726,7 +14751,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_taxexm_org_ref` (`org_id`,`ref`,`active`),
   KEY `idx_taxexm_org_profile` (`org_id`,`profile_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_release_runs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_release_runs` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `released_count` int(11) NOT NULL DEFAULT 0,
   `trigger_source` varchar(20) NOT NULL DEFAULT 'cron',
@@ -14735,7 +14760,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_requisitions` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_requisitions` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `reference` varchar(40) NOT NULL,
@@ -14756,7 +14781,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_req_ref` (`reference`),
   KEY `idx_org_status` (`org_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_rfqs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_rfqs` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `reference` varchar(40) NOT NULL,
@@ -14776,7 +14801,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_rfq_ref` (`reference`),
   KEY `idx_org_status` (`org_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_quotes` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_quotes` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `rfq_id` int(11) NOT NULL,
@@ -14791,7 +14816,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_rfq_vendor` (`rfq_id`,`vendor_id`),
   KEY `idx_org_rfq` (`org_id`,`rfq_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_grns` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_grns` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `reference` varchar(40) NOT NULL,
@@ -14804,7 +14829,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_grn_ref` (`reference`),
   KEY `idx_org_po` (`org_id`,`po_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_grn_lines` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_grn_lines` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `grn_ref` varchar(40) NOT NULL,
@@ -14819,7 +14844,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_grn` (`grn_ref`),
   KEY `idx_po` (`po_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_returns` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_returns` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `reference` varchar(40) NOT NULL,
@@ -14837,7 +14862,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_return_ref` (`reference`),
   KEY `idx_org_po` (`org_id`,`po_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_invoices` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_invoices` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `po_id` int(11) NOT NULL,
@@ -14850,7 +14875,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_po` (`org_id`,`po_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_contracts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_contracts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14866,7 +14891,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_vendor` (`org_id`,`vendor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_proc_budgets` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_proc_budgets` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `period` char(7) NOT NULL,
@@ -14877,14 +14902,14 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_org_period` (`org_id`,`period`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stock_uoms` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `code` varchar(40) NOT NULL, `name` varchar(80) NOT NULL, `symbol` varchar(16) DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), UNIQUE KEY `uq_org_code` (`org_id`,`code`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stock_categories` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `name` varchar(120) NOT NULL, `notes` varchar(255) DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stores` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `name` varchar(120) NOT NULL, `location` varchar(191) DEFAULT NULL, `is_default` tinyint(1) NOT NULL DEFAULT 0, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_store_stock` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `on_hand` decimal(14,3) NOT NULL DEFAULT 0.000, `avg_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `created_at` datetime NOT NULL DEFAULT current_timestamp(), `updated_at` datetime DEFAULT NULL, PRIMARY KEY (`id`), UNIQUE KEY `uq_org_store_item` (`org_id`,`store_id`,`item_id`), KEY `idx_org_item` (`org_id`,`item_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_store_transfers` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `reference` varchar(40) NOT NULL, `from_store` int(11) NOT NULL, `to_store` int(11) NOT NULL, `item_id` int(11) NOT NULL, `qty` decimal(14,3) NOT NULL, `unit_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `note` varchar(255) DEFAULT NULL, `actor` varchar(155) DEFAULT NULL, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`), KEY `idx_item` (`org_id`,`item_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_stock_batches` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `lot_no` varchar(80) NOT NULL, `qty` decimal(14,3) NOT NULL DEFAULT 0.000, `qty_remaining` decimal(14,3) NOT NULL DEFAULT 0.000, `expiry_date` date DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org_item` (`org_id`,`item_id`), KEY `idx_expiry` (`org_id`,`expiry_date`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_store_counts` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `system_qty` decimal(14,3) NOT NULL DEFAULT 0.000, `counted_qty` decimal(14,3) NOT NULL DEFAULT 0.000, `variance` decimal(14,3) NOT NULL DEFAULT 0.000, `avg_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `value_impact` decimal(14,2) NOT NULL DEFAULT 0.00, `note` varchar(255) DEFAULT NULL, `actor` varchar(155) DEFAULT NULL, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`), KEY `idx_created` (`created_at`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_contracts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stock_uoms` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `code` varchar(40) NOT NULL, `name` varchar(80) NOT NULL, `symbol` varchar(16) DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), UNIQUE KEY `uq_org_code` (`org_id`,`code`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stock_categories` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `name` varchar(120) NOT NULL, `notes` varchar(255) DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stores` (`id` int(11) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `name` varchar(120) NOT NULL, `location` varchar(191) DEFAULT NULL, `is_default` tinyint(1) NOT NULL DEFAULT 0, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_store_stock` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `on_hand` decimal(14,3) NOT NULL DEFAULT 0.000, `avg_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `created_at` datetime NOT NULL DEFAULT current_timestamp(), `updated_at` datetime DEFAULT NULL, PRIMARY KEY (`id`), UNIQUE KEY `uq_org_store_item` (`org_id`,`store_id`,`item_id`), KEY `idx_org_item` (`org_id`,`item_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_store_transfers` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `reference` varchar(40) NOT NULL, `from_store` int(11) NOT NULL, `to_store` int(11) NOT NULL, `item_id` int(11) NOT NULL, `qty` decimal(14,3) NOT NULL, `unit_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `note` varchar(255) DEFAULT NULL, `actor` varchar(155) DEFAULT NULL, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`), KEY `idx_item` (`org_id`,`item_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_stock_batches` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `lot_no` varchar(80) NOT NULL, `qty` decimal(14,3) NOT NULL DEFAULT 0.000, `qty_remaining` decimal(14,3) NOT NULL DEFAULT 0.000, `expiry_date` date DEFAULT NULL, `status` tinyint(1) NOT NULL DEFAULT 1, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org_item` (`org_id`,`item_id`), KEY `idx_expiry` (`org_id`,`expiry_date`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_store_counts` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `org_id` int(11) NOT NULL, `store_id` int(11) NOT NULL, `item_id` int(11) NOT NULL, `system_qty` decimal(14,3) NOT NULL DEFAULT 0.000, `counted_qty` decimal(14,3) NOT NULL DEFAULT 0.000, `variance` decimal(14,3) NOT NULL DEFAULT 0.000, `avg_cost` decimal(14,4) NOT NULL DEFAULT 0.0000, `value_impact` decimal(14,2) NOT NULL DEFAULT 0.00, `note` varchar(255) DEFAULT NULL, `actor` varchar(155) DEFAULT NULL, `created_at` datetime NOT NULL DEFAULT current_timestamp(), PRIMARY KEY (`id`), KEY `idx_org` (`org_id`), KEY `idx_created` (`created_at`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_contracts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14904,7 +14929,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_vendor` (`org_id`,`vendor_id`),
   KEY `idx_end` (`org_id`,`status`,`end_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_prices` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_prices` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14921,7 +14946,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_vendor` (`org_id`,`vendor_id`),
   KEY `idx_item` (`org_id`,`vendor_id`,`item_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_jobs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_jobs` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14940,7 +14965,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_vendor` (`org_id`,`vendor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_scores` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_scores` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14956,7 +14981,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_vendor` (`org_id`,`vendor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_vendor_docs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_vendor_docs` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `vendor_id` int(11) NOT NULL,
@@ -14972,7 +14997,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_vendor` (`org_id`,`vendor_id`),
   KEY `idx_expiry` (`org_id`,`status`,`expiry_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_tasks` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_tasks` (
   `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `owner_user_id` VARCHAR(155) NOT NULL,
@@ -15000,7 +15025,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_due` (`due_date`),
   KEY `idx_approval` (`requires_approval`,`approval_state`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_task_comments` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_task_comments` (
   `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
   `task_id` BIGINT(20) NOT NULL,
   `kind` VARCHAR(24) NOT NULL DEFAULT 'comment',
@@ -15011,7 +15036,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_task` (`task_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_task_templates` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_task_templates` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `name` VARCHAR(120) NOT NULL,
@@ -15026,7 +15051,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_task_recurrences` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_task_recurrences` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `owner_user_id` VARCHAR(155) NOT NULL,
@@ -15042,13 +15067,13 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_active` (`org_id`,`active`),
   KEY `idx_template` (`template_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `workflow_run_state` (
+        $ddl("CREATE TABLE IF NOT EXISTS `workflow_run_state` (
   `org_id` INT(11) NOT NULL,
   `last_event_id` BIGINT(20) NOT NULL DEFAULT 0,
   `updated_at` DATETIME DEFAULT NULL,
   PRIMARY KEY (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_apartment_units` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_apartment_units` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `stay_id` int(11) NOT NULL,
   `unit_id` int(11) NOT NULL,
@@ -15063,7 +15088,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_unit` (`unit_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_apartment_checkin` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_apartment_checkin` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `stay_id` int(11) NOT NULL,
   `unit_id` int(11) NOT NULL,
@@ -15079,7 +15104,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_unit_ci` (`unit_id`),
   KEY `idx_stay_ci` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_apartment_turnovers` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_apartment_turnovers` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `stay_id` int(11) NOT NULL,
   `unit_id` int(11) NOT NULL,
@@ -15096,7 +15121,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_status` (`stay_id`,`status`),
   KEY `idx_unit_to` (`unit_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_apartment_damage` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_apartment_damage` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `stay_id` int(11) NOT NULL,
   `unit_id` int(11) NOT NULL,
@@ -15113,7 +15138,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_dmg` (`stay_id`,`status`),
   KEY `idx_invoice_dmg` (`invoice_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_coowners` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_coowners` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `stay_id` INT(11) NOT NULL,
@@ -15126,7 +15151,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org` (`org_id`),
   KEY `idx_owner` (`owner_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_documents` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_documents` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `owner_id` INT(11) NOT NULL,
@@ -15140,7 +15165,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_owner` (`org_id`,`owner_id`),
   KEY `idx_expires` (`expires_on`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_usage` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_usage` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `stay_id` INT(11) NOT NULL,
@@ -15155,7 +15180,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_dates` (`stay_id`,`date_from`,`date_to`),
   KEY `idx_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_owner_comms` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_owner_comms` (
   `id` INT(11) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `owner_id` INT(11) NOT NULL,
@@ -15168,7 +15193,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_owner` (`org_id`,`owner_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lease_charges` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lease_charges` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `lease_id` int(11) NOT NULL,
@@ -15186,7 +15211,7 @@ function ensureSupplierStaysSchema($db): void
   UNIQUE KEY `uq_lease_kind_period` (`lease_id`,`kind`,`period_start`),
   KEY `idx_lease_due` (`lease_id`,`due_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lease_receipts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lease_receipts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `lease_id` int(11) NOT NULL,
@@ -15200,7 +15225,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_lease` (`lease_id`,`received_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_lease_inspections` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_lease_inspections` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `lease_id` int(11) NOT NULL,
@@ -15214,7 +15239,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_lease` (`lease_id`,`inspected_on`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_trust_bonds` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_trust_bonds` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `party` varchar(191) NOT NULL,
@@ -15233,7 +15258,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_org_status` (`org_id`,`status`),
   KEY `idx_org_party` (`org_id`,`party`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_trust_bank` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_trust_bank` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `currency` char(3) NOT NULL DEFAULT 'USD',
@@ -15245,7 +15270,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_org_cur` (`org_id`,`currency`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_accounts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_accounts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15261,7 +15286,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay` (`stay_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_meters` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_meters` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15277,7 +15302,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay` (`stay_id`,`status`),
   KEY `idx_account` (`account_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_rates` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_rates` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15291,7 +15316,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_lookup` (`stay_id`,`utility`,`effective_from`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_bills` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_bills` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15313,7 +15338,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay_status` (`stay_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_utility_bill_allocations` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_utility_bill_allocations` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `bill_id` int(11) NOT NULL,
   `org_id` int(11) DEFAULT NULL,
@@ -15328,7 +15353,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_bill` (`bill_id`),
   KEY `idx_lease` (`lease_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_service_charges` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_service_charges` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15344,7 +15369,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay_status` (`stay_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_incident_evidence` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_incident_evidence` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `incident_id` int(11) NOT NULL,
@@ -15358,7 +15383,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_incident` (`incident_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_security_shifts` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_security_shifts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15373,7 +15398,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   KEY `idx_stay_open` (`stay_id`,`ended_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_emergency_procedures` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_emergency_procedures` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15387,7 +15412,7 @@ function ensureSupplierStaysSchema($db): void
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_stay_kind` (`stay_id`,`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_safety_inspections` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_safety_inspections` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15403,7 +15428,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay` (`stay_id`),
   KEY `idx_next_due` (`next_due`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_damage_claims` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_damage_claims` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) NOT NULL,
@@ -15424,7 +15449,7 @@ function ensureSupplierStaysSchema($db): void
   KEY `idx_stay_status` (`stay_id`,`status`),
   KEY `idx_invoice` (`invoice_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_notifications` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_notifications` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `org_id` INT NOT NULL,
   `recipient_id` VARCHAR(64) NOT NULL,
@@ -15527,7 +15552,7 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
   PRIMARY KEY (`id`),
   KEY `idx_org` (`org_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_webhook_deliveries` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_webhook_deliveries` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) NOT NULL,
   `endpoint_id` int(11) NOT NULL,
@@ -15542,7 +15567,7 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
   UNIQUE KEY `uq_endpoint_eventkey` (`endpoint_id`,`event_key`),
   KEY `idx_org_status` (`org_id`,`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `supplier_import_batches` (
+        $ddl("CREATE TABLE IF NOT EXISTS `supplier_import_batches` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `org_id` int(11) DEFAULT NULL,
   `stay_id` int(11) DEFAULT NULL,
@@ -15556,7 +15581,7 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
   KEY `idx_org` (`org_id`),
   KEY `idx_stay` (`stay_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        $db->query("CREATE TABLE IF NOT EXISTS `ai_ext_briefs` (
+        $ddl("CREATE TABLE IF NOT EXISTS `ai_ext_briefs` (
   `id` BIGINT(20) NOT NULL AUTO_INCREMENT,
   `org_id` INT(11) NOT NULL,
   `title` VARCHAR(190) NOT NULL,
@@ -15567,14 +15592,14 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
   PRIMARY KEY (`id`),
   KEY `idx_ai_brief_org` (`org_id`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
-        if (!$db->query("SHOW COLUMNS FROM `journal_entries` LIKE 'cost_center_id'")->fetch()) { $db->query("ALTER TABLE `journal_entries` ADD COLUMN `cost_center_id` int(11) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `journal_entries` LIKE 'reversed_by'")->fetch()) { $db->query("ALTER TABLE `journal_entries` ADD COLUMN `reversed_by` bigint(20) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `users` LIKE 'payout_account_verified'")->fetch()) { $db->query("ALTER TABLE `users` ADD COLUMN `payout_account_verified` varchar(1) NOT NULL DEFAULT '0'"); }
+        if (!$db->query("SHOW COLUMNS FROM `journal_entries` LIKE 'cost_center_id'")->fetch()) { $ddl("ALTER TABLE `journal_entries` ADD COLUMN `cost_center_id` int(11) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `journal_entries` LIKE 'reversed_by'")->fetch()) { $ddl("ALTER TABLE `journal_entries` ADD COLUMN `reversed_by` bigint(20) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `users` LIKE 'payout_account_verified'")->fetch()) { $ddl("ALTER TABLE `users` ADD COLUMN `payout_account_verified` varchar(1) NOT NULL DEFAULT '0'"); }
         // Paired with payout_account_verified above: the gateway-returned account-holder name,
         // written by supplier_settlement_ext.php on bank-account verification. It is in
         // install/db.sql but had no ensure-guard, so existing installs lacked the column and
         // the verify-destination write 1054-failed (front-desk audit follow-up 2026-11-15).
-        if (!$db->query("SHOW COLUMNS FROM `users` LIKE 'payout_verified_name'")->fetch()) { $db->query("ALTER TABLE `users` ADD COLUMN `payout_verified_name` varchar(191) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `users` LIKE 'payout_verified_name'")->fetch()) { $ddl("ALTER TABLE `users` ADD COLUMN `payout_verified_name` varchar(191) DEFAULT NULL"); }
         // RBAC audit 2026-11-15 — REPAIR: a bad paste (commit 0061844) corrupted this block.
         // Several statements were truncated mid-type (`received_qty decimal(14`, the ENUM
         // adds) and prose/comment text leaked into a PHP string, so the FIRST truncated
@@ -15582,38 +15607,38 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
         // it (incl. supplier_staff.department_id and ensureSupplierCommsTemplates) silently
         // never ran. Rebuilt as complete, idempotent per-column guards whose types match
         // install/db.sql verbatim. Each column is guarded by SHOW COLUMNS so re-running is safe.
-        if (!$db->query("SHOW COLUMNS FROM `stays_po_lines` LIKE 'received_qty'")->fetch()) { $db->query("ALTER TABLE `stays_po_lines` ADD COLUMN `received_qty` decimal(14,3) NOT NULL DEFAULT 0.000"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_stock_items` LIKE 'category_id'")->fetch()) { $db->query("ALTER TABLE `stays_stock_items` ADD COLUMN `category_id` int(11) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_stock_items` LIKE 'barcode'")->fetch()) { $db->query("ALTER TABLE `stays_stock_items` ADD COLUMN `barcode` varchar(64) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_vendors` LIKE 'category'")->fetch()) { $db->query("ALTER TABLE `stays_vendors` ADD COLUMN `category` varchar(40) DEFAULT NULL AFTER `payment_terms`"); }
-        if (!$db->query("SHOW COLUMNS FROM `supplier_staff` LIKE 'department_id'")->fetch()) { $db->query("ALTER TABLE `supplier_staff` ADD COLUMN `department_id` INT(11) DEFAULT NULL AFTER `role_id`"); }
-        if (!$db->query("SHOW COLUMNS FROM `workflow_rules` LIKE 'action_config'")->fetch()) { $db->query("ALTER TABLE `workflow_rules` ADD COLUMN `action_config` LONGTEXT DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_po_lines` LIKE 'received_qty'")->fetch()) { $ddl("ALTER TABLE `stays_po_lines` ADD COLUMN `received_qty` decimal(14,3) NOT NULL DEFAULT 0.000"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_stock_items` LIKE 'category_id'")->fetch()) { $ddl("ALTER TABLE `stays_stock_items` ADD COLUMN `category_id` int(11) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_stock_items` LIKE 'barcode'")->fetch()) { $ddl("ALTER TABLE `stays_stock_items` ADD COLUMN `barcode` varchar(64) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_vendors` LIKE 'category'")->fetch()) { $ddl("ALTER TABLE `stays_vendors` ADD COLUMN `category` varchar(40) DEFAULT NULL AFTER `payment_terms`"); }
+        if (!$db->query("SHOW COLUMNS FROM `supplier_staff` LIKE 'department_id'")->fetch()) { $ddl("ALTER TABLE `supplier_staff` ADD COLUMN `department_id` INT(11) DEFAULT NULL AFTER `role_id`"); }
+        if (!$db->query("SHOW COLUMNS FROM `workflow_rules` LIKE 'action_config'")->fetch()) { $ddl("ALTER TABLE `workflow_rules` ADD COLUMN `action_config` LONGTEXT DEFAULT NULL"); }
         // stays_owners KYC (matches install/db.sql ALTER)
-        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'kyc_status'")->fetch()) { $db->query("ALTER TABLE `stays_owners` ADD COLUMN `kyc_status` ENUM('unverified','pending','verified','rejected') NOT NULL DEFAULT 'unverified' AFTER `status`"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'national_id'")->fetch()) { $db->query("ALTER TABLE `stays_owners` ADD COLUMN `national_id` VARCHAR(120) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'verified_at'")->fetch()) { $db->query("ALTER TABLE `stays_owners` ADD COLUMN `verified_at` DATETIME DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'verified_by'")->fetch()) { $db->query("ALTER TABLE `stays_owners` ADD COLUMN `verified_by` VARCHAR(64) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'kyc_status'")->fetch()) { $ddl("ALTER TABLE `stays_owners` ADD COLUMN `kyc_status` ENUM('unverified','pending','verified','rejected') NOT NULL DEFAULT 'unverified' AFTER `status`"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'national_id'")->fetch()) { $ddl("ALTER TABLE `stays_owners` ADD COLUMN `national_id` VARCHAR(120) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'verified_at'")->fetch()) { $ddl("ALTER TABLE `stays_owners` ADD COLUMN `verified_at` DATETIME DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_owners` LIKE 'verified_by'")->fetch()) { $ddl("ALTER TABLE `stays_owners` ADD COLUMN `verified_by` VARCHAR(64) DEFAULT NULL"); }
         // stays_leases rent escalation / late fees
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_type'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `escalation_type` enum('none','percent','fixed') NOT NULL DEFAULT 'none'"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_amount'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `escalation_amount` decimal(14,4) NOT NULL DEFAULT 0.0000"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_every'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `escalation_every` int(11) NOT NULL DEFAULT 0"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'late_fee_mode'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `late_fee_mode` enum('none','percent','fixed') NOT NULL DEFAULT 'none'"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'late_fee_value'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `late_fee_value` decimal(14,4) NOT NULL DEFAULT 0.0000"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'grace_days'")->fetch()) { $db->query("ALTER TABLE `stays_leases` ADD COLUMN `grace_days` int(11) NOT NULL DEFAULT 0"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_type'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `escalation_type` enum('none','percent','fixed') NOT NULL DEFAULT 'none'"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_amount'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `escalation_amount` decimal(14,4) NOT NULL DEFAULT 0.0000"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'escalation_every'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `escalation_every` int(11) NOT NULL DEFAULT 0"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'late_fee_mode'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `late_fee_mode` enum('none','percent','fixed') NOT NULL DEFAULT 'none'"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'late_fee_value'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `late_fee_value` decimal(14,4) NOT NULL DEFAULT 0.0000"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_leases` LIKE 'grace_days'")->fetch()) { $ddl("ALTER TABLE `stays_leases` ADD COLUMN `grace_days` int(11) NOT NULL DEFAULT 0"); }
         // stays_incidents escalation / resolution
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `escalated` tinyint(1) NOT NULL DEFAULT 0"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated_to'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `escalated_to` varchar(120) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated_at'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `escalated_at` datetime DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalation_note'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `escalation_note` varchar(500) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'resolution'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `resolution` varchar(1000) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'closed_at'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `closed_at` datetime DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'closed_by'")->fetch()) { $db->query("ALTER TABLE `stays_incidents` ADD COLUMN `closed_by` varchar(155) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `escalated` tinyint(1) NOT NULL DEFAULT 0"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated_to'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `escalated_to` varchar(120) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalated_at'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `escalated_at` datetime DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'escalation_note'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `escalation_note` varchar(500) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'resolution'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `resolution` varchar(1000) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'closed_at'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `closed_at` datetime DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_incidents` LIKE 'closed_by'")->fetch()) { $ddl("ALTER TABLE `stays_incidents` ADD COLUMN `closed_by` varchar(155) DEFAULT NULL"); }
         // stays_documents lifecycle
-        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'owner_scope'")->fetch()) { $db->query("ALTER TABLE `stays_documents` ADD COLUMN `owner_scope` ENUM('property','employee','guest','vendor') NOT NULL DEFAULT 'property'"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'status'")->fetch()) { $db->query("ALTER TABLE `stays_documents` ADD COLUMN `status` ENUM('active','superseded','expired','archived') NOT NULL DEFAULT 'active'"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'file_ref'")->fetch()) { $db->query("ALTER TABLE `stays_documents` ADD COLUMN `file_ref` VARCHAR(255) DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'retain_until'")->fetch()) { $db->query("ALTER TABLE `stays_documents` ADD COLUMN `retain_until` DATE DEFAULT NULL"); }
-        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'reviewed_at'")->fetch()) { $db->query("ALTER TABLE `stays_documents` ADD COLUMN `reviewed_at` DATETIME DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'owner_scope'")->fetch()) { $ddl("ALTER TABLE `stays_documents` ADD COLUMN `owner_scope` ENUM('property','employee','guest','vendor') NOT NULL DEFAULT 'property'"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'status'")->fetch()) { $ddl("ALTER TABLE `stays_documents` ADD COLUMN `status` ENUM('active','superseded','expired','archived') NOT NULL DEFAULT 'active'"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'file_ref'")->fetch()) { $ddl("ALTER TABLE `stays_documents` ADD COLUMN `file_ref` VARCHAR(255) DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'retain_until'")->fetch()) { $ddl("ALTER TABLE `stays_documents` ADD COLUMN `retain_until` DATE DEFAULT NULL"); }
+        if (!$db->query("SHOW COLUMNS FROM `stays_documents` LIKE 'reviewed_at'")->fetch()) { $ddl("ALTER TABLE `stays_documents` ADD COLUMN `reviewed_at` DATETIME DEFAULT NULL"); }
 
 
         // --- stays_payment_methods -------------------------------------------------
@@ -15626,7 +15651,7 @@ CREATE TABLE IF NOT EXISTS `supplier_webhook_endpoints` (
         //   kind='manual'           -> an owner-named method (e.g. "UBA bank transfer",
         //        "Cash", "Moniepoint POS"); `instructions` holds account/how-to-pay text
         //        shown to the guest; optional `bank_account_id` links an owned bank account.
-        $db->query("CREATE TABLE IF NOT EXISTS `stays_payment_methods` (
+        $ddl("CREATE TABLE IF NOT EXISTS `stays_payment_methods` (
             `id` INT(11) NOT NULL AUTO_INCREMENT,
             `stay_id` INT(11) NOT NULL,
             `org_id` INT(11) DEFAULT NULL,

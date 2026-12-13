@@ -145,7 +145,21 @@ class i18n {
         }
 
         // search for cache file
-        $this->cacheFilePath = $this->cachePath . '/php_i18n_' . md5_file(__FILE__) . '_' . $this->prefix . '_' . $this->appliedLang . '.cache.php';
+        // The cache filename is keyed on the CONTENT hash of the language JSON (and,
+        // when merging, the fallback JSON) in addition to this file's hash — so ANY
+        // change to a translation file yields a NEW cache filename and forces a fresh
+        // compile, independent of filemtime. This matters on production, where deploy
+        // tooling (git checkout / rsync) often resets mtimes such that the mtime check
+        // below never fires — leaving a STALE compiled T:: class that is missing newly
+        // added keys. Accessing a missing key is a FATAL (undefined class constant,
+        // not null), so a stale cache took down every booking page via
+        // `T::by_continuing_you_agree` (prod error_log 2026-11..12). Content-hashing the
+        // name removes the mtime dependency entirely.
+        $langHash = @md5_file($this->langFilePath) ?: '';
+        if ($this->mergeFallback) {
+            $langHash .= '_' . (@md5_file($this->getConfigFilename($this->fallbackLang)) ?: '');
+        }
+        $this->cacheFilePath = $this->cachePath . '/php_i18n_' . md5_file(__FILE__) . '_' . md5($langHash) . '_' . $this->prefix . '_' . $this->appliedLang . '.cache.php';
 
         // whether we need to create a new cache file
         $outdated = !file_exists($this->cacheFilePath) ||
@@ -168,10 +182,22 @@ class i18n {
             	. "\n}";
 
 			if( ! is_dir($this->cachePath))
-				mkdir($this->cachePath, 0755, true);
+				@mkdir($this->cachePath, 0755, true);
 
-            if (file_put_contents($this->cacheFilePath, $compiled) === FALSE) {
-                throw new Exception("Could not write cache file to path '" . $this->cacheFilePath . "'. Is it writable?");
+            $wrote = @file_put_contents($this->cacheFilePath, $compiled);
+            if ($wrote === FALSE) {
+                // The cache dir is NOT writable (a common production misconfig —
+                // app/cache/ owned by a different user / read-only after deploy).
+                // Historically this threw, and worse: a pre-existing STALE cache
+                // would be loaded instead, missing newly-added keys and FATALING on
+                // first access (`T::by_continuing_you_agree`). Degrade gracefully by
+                // compiling the class IN-MEMORY so the current translations are
+                // always complete and no page 500s. We still log so the operator
+                // knows to fix cache permissions.
+                error_log("i18n: cache not writable ('" . $this->cacheFilePath . "') — compiling in memory. Fix app/cache/ permissions to restore caching.");
+                // Strip the leading "<?php " so eval() gets a bare statement list.
+                eval(preg_replace('/^<\?php\s+/', '', $compiled));
+                return;
             }
             // Best-effort only: on macOS/XAMPP Apache (daemon) can write the
             // cache but chmod() often fails with "Operation not permitted".

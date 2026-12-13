@@ -161,6 +161,15 @@ if (!function_exists('ensureAdminRbacSchema')) {
         }
         $checked = true;
 
+        // Each ALTER runs in its OWN try/catch so one failing column add (a
+        // version quirk, a DB user without ALTER rights, a lock) can no longer
+        // abort the rest of the chain and leave later columns un-added. This is
+        // what left `nudge_phone` missing on prod when the `users_roles` block
+        // threw first (prod error_log "Unknown column 'nudge_phone'").
+        $alter = function (string $sql) use ($db) {
+            try { $db->query($sql); }
+            catch (\Throwable $e) { error_log('ensureAdminRbacSchema(alter): ' . $e->getMessage()); }
+        };
         try {
             // --- users_roles governance columns -------------------------------
             $roleCols = [];
@@ -178,7 +187,7 @@ if (!function_exists('ensureAdminRbacSchema')) {
             ];
             foreach ($roleAdds as $col => $ddl) {
                 if (!isset($roleCols[$col])) {
-                    $db->query("ALTER TABLE `users_roles` $ddl");
+                    $alter("ALTER TABLE `users_roles` $ddl");
                 }
             }
 
@@ -194,7 +203,7 @@ if (!function_exists('ensureAdminRbacSchema')) {
             ];
             foreach ($userAdds as $col => $ddl) {
                 if (!isset($userCols[$col])) {
-                    $db->query("ALTER TABLE `users` $ddl");
+                    $alter("ALTER TABLE `users` $ddl");
                 }
             }
         } catch (\Throwable $e) {
