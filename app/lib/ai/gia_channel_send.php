@@ -116,7 +116,12 @@ if (!function_exists('gia_channel_send_whatsapp')) {
                 return false;
             }
             $url = 'https://graph.facebook.com/v21.0/' . rawurlencode($pnid) . '/messages';
-            $to  = preg_replace('/[^\d]/', '', $toPhone);
+            // Normalize via the canonical helper so a local 0-number / missing cc
+            // becomes a valid international number (Meta's Graph API, unlike the Green
+            // API provider's cleanPhoneNumber, got only a raw digit-strip here).
+            $to  = function_exists('normalizePhoneForMessaging')
+                ? normalizePhoneForMessaging($toPhone, '', $db)
+                : preg_replace('/[^\d]/', '', $toPhone);
             // Prefer a native interactive message when there are choices.
             if ($hasChoices) {
                 $interactive = gia_render_whatsapp_interactive($norm);
