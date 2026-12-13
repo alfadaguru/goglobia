@@ -590,6 +590,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     <!-- DATA SOURCE: $paymentGateways (PHP)        -->
                     <!-- ========================================== -->
                     <?php include views . 'includes/booking/payment-methods.php'; ?>
+                    <?php include views . 'includes/booking/inline-pay.php'; ?>
 
 
                     <!-- ========================================== -->
@@ -2313,13 +2314,20 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     const data = await response.json();
 
                     if (data.success) {
+                        const invoiceUrl = data.redirect_url || '<?= root ?>invoice/' + data.booking_id;
                         if (data.countdown) {
                             // SHOW COUNTDOWN ANIMATION
-                            this.showCountdownRedirect(data.redirect_url || '<?= root ?>invoice/' + data.booking_id);
+                            this.showCountdownRedirect(invoiceUrl);
+                        } else if (data.booking_id
+                                   && window.goglobiaInlinePay
+                                   && await window.goglobiaInlinePay(data.booking_id, { gatewayId: this.formData.selected_payment, fallbackUrl: invoiceUrl })) {
+                            // One-page checkout: Paystack popup opened in place (or a
+                            // fallback navigation was scheduled). Don't also redirect.
+                            this.showSuccess('<?= T::booking ?> <?= T::confirmed ?>! <?= defined('T::opening_payment') ? T::opening_payment : 'Opening secure payment…' ?>');
                         } else {
                             this.showSuccess('<?= T::booking ?> <?= T::confirmed ?>! <?= T::redirecting ?>...');
                             setTimeout(() => {
-                                window.location.href = data.redirect_url || '<?= root ?>invoice/' + data.booking_id;
+                                window.location.href = invoiceUrl;
                             }, 2000);
                         }
                     } else {

@@ -828,6 +828,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     }
                     if (!$mozioHostedCheckout) {
                         include views . 'includes/booking/payment-methods.php';
+                        include views . 'includes/booking/inline-pay.php';
                     }
                     ?>
 
@@ -1666,6 +1667,12 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                         const redirectUrl = this.sameHostRedirect(
                                             data.redirect_url || '<?= root ?>invoice/cars/' + data.invoice_id
                                         );
+                                        // One-page checkout: Paystack opens the popup here;
+                                        // any other gateway keeps the countdown redirect.
+                                        if (data.invoice_id && window.goglobiaInlinePay
+                                            && await window.goglobiaInlinePay(data.invoice_id, { gatewayId: this.formData.selected_payment, fallbackUrl: redirectUrl })) {
+                                            return;
+                                        }
                                         this.showCountdownRedirect(redirectUrl);
                                     } else {
                                         this.showBookingLoader = false;

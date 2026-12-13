@@ -95,6 +95,7 @@ for ($i = 0; $i < $children; $i++) $paxSlots[] = ['type' => 'child',   'label' =
 
                 <!-- PAYMENT METHODS (shared component) -->
                 <?php include views . 'includes/booking/payment-methods.php'; ?>
+                <?php include views . 'includes/booking/inline-pay.php'; ?>
 
                 <!-- BOOKING OPTIONS -->
                 <div class="card p-0 mb-5">
@@ -281,7 +282,16 @@ function busBookingForm() {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ hash: this.hash, guest, travellers: this.passengers, payment_gateway: this.formData.selected_payment })
             }).then(r => r.json()).then(res => {
-                if (res && res.success && res.redirect_url) { window.location.href = res.redirect_url; }
+                if (res && res.success && res.redirect_url) {
+                    // One-page checkout: Paystack opens the popup here; any other gateway
+                    // keeps the redirect to the bus invoice.
+                    if (res.invoice_id && window.goglobiaInlinePay) {
+                        window.goglobiaInlinePay(res.invoice_id, { gatewayId: this.formData.selected_payment, fallbackUrl: res.redirect_url })
+                            .then(took => { if (!took) { window.location.href = res.redirect_url; } });
+                    } else {
+                        window.location.href = res.redirect_url;
+                    }
+                }
                 else { this.submitting = false; this.showBookingLoader = false; this.error = res.message || 'Could not complete booking'; }
             }).catch(() => { this.submitting = false; this.showBookingLoader = false; this.error = 'Network error'; });
         }

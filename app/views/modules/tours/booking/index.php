@@ -404,6 +404,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     <!-- DATA SOURCE: $paymentGateways (PHP)        -->
                     <!-- ========================================== -->
                     <?php include views . 'includes/booking/payment-methods.php'; ?>
+                    <?php include views . 'includes/booking/inline-pay.php'; ?>
 
                     <!-- ========================================== -->
                     <!-- BOOKING OPTIONS & SPECIAL REQUESTS         -->
@@ -1101,6 +1102,14 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                 // Use the redirect URL from API response
                 const redirectUrl = data.redirect_url;
                 console.log('Redirecting to:', redirectUrl);
+
+                // One-page checkout: if Paystack, open the popup here instead of the
+                // invoice redirect. Falls back to redirectUrl for any other gateway.
+                const invId = data.invoice_id || (redirectUrl || '').split('/').pop();
+                if (invId && window.goglobiaInlinePay
+                    && await window.goglobiaInlinePay(invId, { gatewayId: this.formData.selected_payment, fallbackUrl: redirectUrl })) {
+                    return;
+                }
 
                 // Small delay to show success message, then redirect (loader stays visible)
                 setTimeout(() => {

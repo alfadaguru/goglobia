@@ -538,6 +538,7 @@ $hasTax = $taxAmountBase > 0;
 
                     <!-- PAYMENT METHODS -->
                     <?php include views . 'includes/booking/payment-methods.php'; ?>
+                    <?php include views . 'includes/booking/inline-pay.php'; ?>
 
                     <!-- BOOKING OPTIONS -->
                     <div class="card p-0 mb-5">
@@ -1094,8 +1095,15 @@ function bookingForm() {
                 this.showAlert = true;
                 this.alertType = 'success';
                 this.alertMessage = 'Booking confirmed! Redirecting...';
+                const ferInvoiceUrl = data.redirect || '<?= root ?>invoice/ferries/' + data.invoice_id;
+                // One-page checkout: Paystack opens the popup here; any other gateway
+                // keeps the redirect to the ferries invoice.
+                if (data.invoice_id && window.goglobiaInlinePay
+                    && await window.goglobiaInlinePay(data.invoice_id, { gatewayId: this.formData.selected_payment, fallbackUrl: ferInvoiceUrl })) {
+                    return;
+                }
                 setTimeout(() => {
-                    window.location.href = data.redirect || '<?= root ?>invoice/ferries/' + data.invoice_id;
+                    window.location.href = ferInvoiceUrl;
                 }, 1500);
 
             } catch (error) {

@@ -262,6 +262,7 @@ if (!empty($paymentGateways)) {
                         </div>
 
                         <?php include views . 'includes/booking/payment-methods.php'; ?>
+                        <?php include views . 'includes/booking/inline-pay.php'; ?>
 
                         <div class="card p-0 mb-5">
                             <div class="card-header">
@@ -768,6 +769,12 @@ if (!empty($paymentGateways)) {
                     }
 
                     this.showToast(json.message || 'Booking created successfully.', 'success');
+                    // One-page checkout: Paystack opens the popup here; any other gateway
+                    // keeps the redirect to the eSIM invoice.
+                    if (json.invoice_id && window.goglobiaInlinePay
+                        && await window.goglobiaInlinePay(json.invoice_id, { gatewayId: this.formData.selected_payment, fallbackUrl: json.redirect_url })) {
+                        return;
+                    }
                     if (json.redirect_url) {
                         window.location.href = json.redirect_url;
                     }

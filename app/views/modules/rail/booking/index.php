@@ -329,6 +329,7 @@ $dateSelectMonthClass = 'select w-[35%] !border-0 !rounded-none !bg-transparent 
 
                     <!-- PAYMENT METHODS -->
                     <?php include views . 'includes/booking/payment-methods.php'; ?>
+                    <?php include views . 'includes/booking/inline-pay.php'; ?>
 
                     <!-- BOOKING OPTIONS & SUBMIT -->
                     <div class="card p-0 mb-5">
@@ -1025,7 +1026,16 @@ function railBookingData() {
             .then(res => {
                 this.booking = false;
                 if (res && res.code == 200 && res.invoice_id) {
-                    window.location.href = '<?= root ?>invoice/rail/' + res.invoice_id;
+                    const railInvoiceUrl = '<?= root ?>invoice/rail/' + res.invoice_id;
+                    // One-page checkout: Paystack opens the popup here; any other gateway
+                    // keeps the redirect to the rail invoice.
+                    const gw = this.formData && this.formData.selected_payment;
+                    if (window.goglobiaInlinePay) {
+                        window.goglobiaInlinePay(res.invoice_id, { gatewayId: gw, fallbackUrl: railInvoiceUrl })
+                            .then(took => { if (!took) { window.location.href = railInvoiceUrl; } });
+                    } else {
+                        window.location.href = railInvoiceUrl;
+                    }
                 } else {
                     this.showBookingLoader = false;
                     this.showError(res.msg_en || res.msg || <?= json_encode(T::booking_failed) ?>);
