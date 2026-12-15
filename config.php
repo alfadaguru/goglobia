@@ -595,7 +595,10 @@ try {
         //      Re-run once so the case engine's tables exist on deploy.
         // v26: Care CRM Phase C — create crm_mailboxes + crm_email_messages
         //      (crm_mailbox_ensure_schema) for the shared team email inbox.
-        define('APP_SCHEMA_ENSURE_VERSION', 26);
+        // v27: help-desk gaps — tickets gets assigned_to/_at, resolved_by/_at,
+        //      status_changed_by/_at, sla_breached_at + 'resolved' status enum
+        //      member (ensureSupportTicketExtSchema). Re-run once on deploy.
+        define('APP_SCHEMA_ENSURE_VERSION', 27);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

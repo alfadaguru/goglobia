@@ -65,8 +65,12 @@ class setLeadIntentTool implements giaToolInterface
         }
 
         require_once dirname(__DIR__) . '/gia_crm.php';
-        $ok = function_exists('App\\lib\\ai\\gia_lead_set_intent')
-            ? \App\lib\ai\gia_lead_set_intent($db, $convId, $intent)
+        // gia_lead_set_intent is a GLOBAL function (gia_crm.php), not namespaced.
+        // This file is namespace App\lib\ai, so the previous
+        // function_exists('App\lib\ai\gia_lead_set_intent') check was ALWAYS false
+        // and the tool silently never recorded intent (gap audit). Call the global.
+        $ok = function_exists('gia_lead_set_intent')
+            ? \gia_lead_set_intent($db, $convId, $intent)
             : false;
 
         // Deliberately return NO customer-facing message — this is an internal tag; GIA

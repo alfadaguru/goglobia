@@ -217,16 +217,40 @@ $router->post(admin.'/support/tickets/update-status', function () use ($SECURE,$
             exit;
         }
 
-        // Validate status value
-        $valid_statuses = ['open', 'in progress', 'waiting', 'close'];
+        // Validate status value ('resolved' added 2026-12-15 — a real help-desk
+        // state between in-progress and close).
+        $valid_statuses = ['open', 'in progress', 'waiting', 'resolved', 'close'];
         if (!in_array($status, $valid_statuses)) {
             echo json_encode(['success' => false, 'message' => 'Invalid status value']);
             exit;
         }
 
+        // Record WHO changed the status and WHEN (the old path stored neither, so
+        // "who resolved this and when" was unanswerable — gap audit B3/help-desk).
+        $actor = $_SESSION['user_id'] ?? '';
+        $now   = date('Y-m-d H:i:s');
+        $fields = [
+            'status'            => $status,
+            'status_changed_by' => $actor,
+            'status_changed_at' => $now,
+        ];
+        if ($status === 'resolved') {
+            // Stamp the resolver only on the FIRST resolve (don't let a re-resolve
+            // overwrite the original). Read current state first.
+            $cur = $db->get('tickets', ['resolved_at'], ['ticket_id' => $ticket_id, 'type' => 'parent']);
+            if (!$cur || empty($cur['resolved_at'])) {
+                $fields['resolved_by'] = $actor;
+                $fields['resolved_at'] = $now;
+            }
+        } elseif ($status === 'open' || $status === 'in progress') {
+            // Reopen clears the resolution stamp so SLA/reporting reflects reality.
+            $fields['resolved_by'] = null;
+            $fields['resolved_at'] = null;
+        }
+
         // Update ticket status
         $result = $db->update('tickets',
-            ['status' => $status],
+            $fields,
             ['ticket_id' => $ticket_id, 'type' => 'parent']
         );
 
@@ -243,6 +267,41 @@ $router->post(admin.'/support/tickets/update-status', function () use ($SECURE,$
         exit;
     }
 
+});
+
+// ================================ POST /admin/support/tickets/assign
+// Assign a ticket to an agent (or unassign with an empty agent). Records
+// assigned_to + assigned_at. Gated support_tickets.edit + CSRF. (Help-desk gap:
+// previously tickets had no owner — no "my tickets", no load-balancing.)
+$router->post(admin.'/support/tickets/assign', function () use ($SECURE,$db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (function_exists('ensureSupportTicketExtSchema')) { ensureSupportTicketExtSchema($db); }
+    if (!admin_can($db, 'support_tickets', 'edit')) { http_response_code(403); echo json_encode(['success' => false, 'message' => 'Access denied.']); exit; }
+    try {
+        if (!isset($_POST['csrf_token']) || !CSRF::validateToken($_POST['csrf_token'])) {
+            echo json_encode(['success' => false, 'message' => 'Invalid form submission']); exit;
+        }
+        $ticket_id = trim((string) ($_POST['ticket_id'] ?? ''));
+        $agent     = trim((string) ($_POST['assigned_to'] ?? ''));
+        if ($ticket_id === '') { echo json_encode(['success' => false, 'message' => 'Missing ticket']); exit; }
+        // Validate the agent is a real admin/employee (or blank = unassign).
+        if ($agent !== '') {
+            $u = $db->get('users', ['user_id', 'role'], ['user_id' => $agent]);
+            if (!$u || !in_array(strtolower((string) ($u['role'] ?? '')), ['admin', 'employee'], true)) {
+                echo json_encode(['success' => false, 'message' => 'Not a valid staff member']); exit;
+            }
+        }
+        $db->update('tickets', [
+            'assigned_to' => $agent !== '' ? $agent : null,
+            'assigned_at' => $agent !== '' ? date('Y-m-d H:i:s') : null,
+        ], ['ticket_id' => $ticket_id, 'type' => 'parent']);
+        echo json_encode(['success' => true, 'message' => $agent !== '' ? 'Ticket assigned.' : 'Ticket unassigned.']);
+    } catch (\Throwable $e) {
+        error_log('Ticket assign: ' . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => 'Could not assign.']);
+    }
+    exit;
 });
 
 // ================================ POST /admin/support/tickets/reply

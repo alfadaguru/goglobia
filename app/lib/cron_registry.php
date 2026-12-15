@@ -69,6 +69,10 @@ if (!function_exists('cron_registry')) {
              'lib' => '/lib/crm/mailbox.php', 'run' => 'crm_mailbox_poll_sweep',
              'enabled' => true, 'secret' => false, 'legacy' => '/crm_mailbox_poll'],
 
+            ['key' => 'ticket_sla', 'label' => 'Ticket SLA breach sweep', 'interval' => 600,
+             'lib' => '/lib/support/tickets_ext.php', 'run' => 'support_ticket_sla_sweep',
+             'enabled' => true, 'secret' => false, 'legacy' => '/ticket_sla_sweep'],
+
             // ---- email campaigns (select-and-loop special case) ----
             ['key' => 'campaigns', 'label' => 'Email campaign dispatch', 'interval' => 300,
              'lib' => '/lib/campaigns.php', 'run' => 'cron_run_campaigns',
