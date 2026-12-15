@@ -3316,6 +3316,14 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         } else if (!this.holdMode && data.invoice_id && await this.tryInlinePay(data.invoice_id)) {
                             // One-page checkout: the Paystack popup opened in place (or a
                             // fallback navigation was scheduled). Don't also redirect.
+                            // CLEAR the full-screen "Processing… Do Not Refresh" overlay —
+                            // it was raised at submit (line ~3029) and every other branch
+                            // drops it, but this inline-popup branch used to leave it up at
+                            // z-9999 BEHIND the popup, so after clicking Pay the customer
+                            // was stuck staring at the loading screen (and if they dismissed
+                            // the popup, a frozen "Do Not Refresh" page). The popup itself is
+                            // the payment UI now; the loader must go.
+                            this.showBookingLoader = false;
                             this.showSuccess('<?= T::booking ?> <?= T::confirmed ?>! <?= defined('T::opening_payment') ? T::opening_payment : 'Opening secure payment…' ?>');
                         } else {
                             this.showSuccess(this.holdMode
