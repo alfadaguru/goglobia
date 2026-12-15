@@ -1776,6 +1776,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
             fareTimerLabel: '',
             fareExpired: false,
             _fareTimerInt: null,
+            _paystackPopup: null,   // handle to the open Paystack popup, so the timer can close it on expiry
 
             // HONEST price-freshness model (replaces the misleading "price held for
             // mm:ss"). We cannot know the airline's real hold, so we never claim a
@@ -1961,6 +1962,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
 
                 // Start the honest price-freshness indicator (replaces false countdown).
                 this.startPriceFreshness();
+
+                // Start the hard fare-hold countdown (per-provider; continues the search
+                // clock). No-op when the provider has no timer enabled.
+                this.startFareTimer();
             },
 
             // HONEST freshness indicator. Shows how long ago the price was confirmed
@@ -1979,6 +1984,54 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                 };
                 tick();
                 this._freshnessInt = setInterval(tick, 5000);
+            },
+
+            // Hard fare-hold countdown (per-provider, admin-configured). Mirrors the
+            // search-results countdown (listing/flights.php:startFareTimer) so the SAME
+            // clock the customer saw on the search page continues ticking here — the
+            // deadline is computed server-side from the real trace_started_at
+            // (index.php:295-314), so it does NOT restart on this page. When it runs
+            // out: fareExpired flips true (Pay/Confirm disable, "search again" shows),
+            // and if a payment popup is open we close it — the payment window is simply
+            // the time left on this one clock (owner decision). The server
+            // revalidate/book remains the authoritative final guard.
+            startFareTimer() {
+                if (!this.fareTimerEnabled || !this.fareTimerDeadline) { return; }
+                if (this._fareTimerInt) { clearInterval(this._fareTimerInt); this._fareTimerInt = null; }
+                const tick = () => {
+                    const remaining = this.fareTimerDeadline - Math.floor(Date.now() / 1000);
+                    if (remaining <= 0) {
+                        this.fareTimerLabel = '00:00';
+                        this.fareExpired = true;
+                        if (this._fareTimerInt) { clearInterval(this._fareTimerInt); this._fareTimerInt = null; }
+                        this.onFareExpired();
+                        return;
+                    }
+                    const m = Math.floor(remaining / 60);
+                    const s = remaining % 60;
+                    this.fareTimerLabel = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+                };
+                tick();
+                this._fareTimerInt = setInterval(tick, 1000);
+            },
+
+            // Called the instant the fare clock hits zero. Closes an open payment popup
+            // (the payment window is over) so a stale fare can never be paid, then
+            // steers the customer back to search. The pay-time server guard would also
+            // reject it, but closing up front is the honest "force a re-search" the
+            // owner asked for.
+            onFareExpired() {
+                try {
+                    if (this._paystackPopup) {
+                        // Paystack InlineJS exposes cancelTransaction/close on the handle
+                        // depending on version; call whatever exists, then drop the ref.
+                        if (typeof this._paystackPopup.cancelTransaction === 'function') { this._paystackPopup.cancelTransaction(); }
+                        else if (typeof this._paystackPopup.close === 'function') { this._paystackPopup.close(); }
+                        this._paystackPopup = null;
+                    }
+                } catch (e) { /* popup already gone */ }
+                // Remove any leftover Paystack iframe overlay so the page isn't blocked.
+                try { document.querySelectorAll('iframe[src*="paystack"], .paystack-checkout, #__paystack_checkout').forEach(n => n.remove()); } catch (e) {}
             },
 
             // One-click re-quote from the booking page (fast; no full re-search). Calls
@@ -3329,6 +3382,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                 const gwId = String(this.formData.selected_payment || '');
                 const gw = (window.__gwById && window.__gwById[gwId]) || null;
                 const invoiceUrl = '<?= root ?>invoice/flights/' + invoiceId;
+                // Fare already expired before we could open the popup → refuse and send
+                // the customer back to search. (Belt-and-braces: Confirm is also
+                // disabled when fareExpired, and the server guard would reject it.)
+                if (this.fareTimerEnabled && this.fareExpired) { this.onFareExpired(); return false; }
                 // Only the inline-capable gateway (Paystack) pays in-page; anything
                 // else uses the existing invoice flow.
                 if (!gw || gw.name !== 'paystack') { return false; }
@@ -3381,10 +3438,15 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         }
                         try {
                             const popup = new window.PaystackPop();
+                            // Track the handle so the fare-timer tick can close this popup
+                            // the moment the hold expires (onFareExpired). The remaining
+                            // time on the one clock IS the payment window.
+                            this._paystackPopup = popup;
                             popup.resumeTransaction(data.access_code, {
-                                onSuccess: () => { window.location.href = data.callback_url || invoiceUrl; },
-                                onCancel:  () => { window.location.href = invoiceUrl; },
+                                onSuccess: () => { this._paystackPopup = null; window.location.href = data.callback_url || invoiceUrl; },
+                                onCancel:  () => { this._paystackPopup = null; window.location.href = invoiceUrl; },
                                 onError:   () => {
+                                    this._paystackPopup = null;
                                     if (data.authorization_url) { window.location.href = data.authorization_url; return; }
                                     window.location.href = invoiceUrl;
                                 }
