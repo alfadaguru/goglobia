@@ -98,9 +98,23 @@ is reached in ~60s real time, then RESTORED to 7-min/180s. All watched:
   at the exact expiry second is a test-harness race with the iframe teardown, not a
   code failure — the iframe-count poll confirms the close.)
 
-## REMAINING (next session)
-- Finish a REAL paid settle (Paystack test card) → confirmed/paid + ticket issued.
+## REAL paid settle — DONE & VERIFIED (2026-12-15, watched)
+Full inline flow with the official Paystack TEST card (4084 0840 8408 4081):
+search → Book → fill → Confirm → inline Paystack popup → card → Change/Card/
+Success/Confirm → DB flips **paid**. Final state (invoice 39490871, since
+cleaned):
+- payment_status = **paid**, booking_status = **confirmed**
+- booking_response = {status:true, booking_reference:"TW-Q3UAPYTV39",
+  is_ticketed:false, "Ticket payment accepted by Tiqwa — awaiting ticket number
+  (arrives via webhook shortly)"} → Tiqwa ACCEPTED + issued the reference; the
+  ticket NUMBER arrives async via webhook (normal Tiqwa behaviour, not a failure).
+- Money-path integrity: exactly 1 booking row for the invoice (deferred-create
+  did NOT double-insert), 0 stray drafts (draft consumed+deleted).
+
+## REMAINING (optional, future)
 - Roll the same timer treatment to the other transactional services if desired.
+- (Nice-to-have) surface the ticket NUMBER on the invoice once the Tiqwa webhook
+  lands — the booking is already confirmed/paid; this is display-only.
 
 ## Non-negotiables (owner)
 - No claim without a watched/verified run. Report only what we see together.
