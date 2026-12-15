@@ -306,6 +306,7 @@ require_once 'app/routes/admin/blogsRoutes.php';
 require_once 'app/routes/admin/reportsRoutes.php';
 require_once 'app/routes/admin/giaRoutes.php'; // GIA assistant reports (conversations/leads/funnel/cost)
 require_once 'app/routes/admin/depositRoutes.php';
+require_once 'app/routes/admin/crmRoutes.php';          // Unified Care CRM — Phase A shell (Overview + crm_* RBAC + old-path redirects)
 require_once 'app/routes/admin/supportticketRoutes.php';
 require_once 'app/routes/admin/supportRoutes.php';      // Customer Support — Phase 1 shell (landing + nav)
 require_once 'app/routes/admin/supportRolesRoutes.php'; // Customer Support — RBAC roles CRUD
@@ -341,6 +342,10 @@ if ($__isApiRequest):
     $__apiKeyExempt = (
         $__path === '/api/app-settings'
         || $__path === '/api/app/settings'
+        // GlobiaStay OS mobile — supplier auth: login/refresh carry no API key (the
+        // app has none pre-login) and are credential/refresh-token gated themselves.
+        // The authenticated /api/supplier/* endpoints enforce their OWN JWT bearer.
+        || strpos($__path, '/api/supplier/') === 0
     );
     if (!$__apiKeyExempt && !$__isAgentApi) {
         require_once 'modules/helpers.php';
@@ -366,6 +371,10 @@ require_once 'app/routes/api/users/favouritesRoutes.php';
 
 // USER AUTH ROUTES
 require_once 'app/routes/api/auth/refreshRoutes.php';
+
+// GLOBIASTAY OS MOBILE — supplier app API (Phase 1: auth + me + properties)
+require_once 'app/routes/api/supplier/authRoutes.php';
+require_once 'app/routes/api/supplier/meRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';

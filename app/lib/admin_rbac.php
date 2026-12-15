@@ -115,7 +115,80 @@ if (!function_exists('admin_area_catalogue')) {
             'support_shifts'         => ['page_access', 'view', 'edit'],
             'support_campaigns'      => ['page_access', 'view', 'edit'],
             'support_targets'        => ['page_access', 'view', 'edit'],
+
+            // --- Unified CRM (Phase A) ------------------------------------------
+            // New granular keys for the one Care CRM that replaces the split
+            // GIA + Support menus. Each aliases BACK to a legacy support_*/gia key
+            // (see crm_area_alias) so a role granted the old key keeps working with
+            // ZERO re-granting — the safe, non-destructive migration the gap audit
+            // (B4) requires. crm_gia stays Admin-only by policy (no role seed).
+            'crm_dashboard'          => ['page_access', 'view'],
+            'crm_inbox'              => ['page_access', 'view', 'edit'],
+            'crm_email'              => ['page_access', 'view', 'edit'],
+            'crm_email_admin'        => ['page_access', 'view', 'edit'],       // add/configure mailboxes + credentials (admin-level)
+            'crm_tickets'            => ['page_access', 'view', 'edit', 'delete'],
+            'crm_contacts'           => ['page_access', 'view', 'edit'],
+            'crm_leads'              => ['page_access', 'view', 'edit'],
+            'crm_cases'              => ['page_access', 'view', 'edit', 'delete'],
+            'crm_conversations'      => ['page_access', 'view', 'delete'],
+            'crm_campaigns'          => ['page_access', 'view', 'edit'],
+            'crm_attendance'         => ['page_access', 'view', 'view_all', 'edit'],
+            'crm_shifts'             => ['page_access', 'view', 'edit'],
+            'crm_targets'            => ['page_access', 'view', 'edit'],
+            'crm_gia'                => ['page_access', 'view', 'edit'],       // AI engine controls — ADMIN ONLY (no employee seed)
+            'crm_settings'           => ['page_access', 'view', 'edit'],       // notifications/macros/SLA (admin-level)
         ];
+    }
+}
+
+if (!function_exists('crm_area_alias')) {
+    /**
+     * Back-compat alias map for the CRM rename (Phase A). A role's STORED
+     * permissions blob may still carry the legacy support_ or gia area key; the new
+     * CRM routes gate on the crm_ key. This maps a crm_ area to the legacy key
+     * that grants the SAME capability, so a check on crm_tickets also honours a
+     * stored support_tickets grant. One-directional (crm -> legacy); returns null
+     * if there is no alias. NOTHING is rewritten in the DB — the resolution is
+     * purely at read time, so existing roles are never mutated and never silently
+     * lose access (gap audit B4).
+     */
+    function crm_area_alias(string $area): ?string
+    {
+        static $map = [
+            'crm_dashboard'     => 'support_dashboard',
+            'crm_inbox'         => 'support_desk',
+            'crm_conversations' => 'support_desk',
+            'crm_tickets'       => 'support_tickets',
+            'crm_campaigns'     => 'support_campaigns',
+            'crm_attendance'    => 'support_attendance',
+            'crm_shifts'        => 'support_shifts',
+            'crm_targets'       => 'support_targets',
+            'crm_gia'           => 'gia',
+            // crm_email / crm_email_admin / crm_cases / crm_contacts / crm_leads /
+            // crm_settings are NET-NEW capabilities with no legacy equivalent, so
+            // they have no alias — a role must be granted them explicitly.
+        ];
+        return $map[$area] ?? null;
+    }
+}
+
+if (!function_exists('crm_perms_grant')) {
+    /**
+     * Shared grant test against a decoded permissions blob: true if the blob grants
+     * $action on $area OR on its legacy alias (crm_area_alias). Used by both
+     * admin_can() and admin_user_can() so the alias behaviour lives in exactly one
+     * place. Presence-based, matching the rest of the RBAC layer.
+     */
+    function crm_perms_grant(array $perms, string $area, string $action): bool
+    {
+        if (isset($perms[$area]) && is_array($perms[$area]) && array_key_exists($action, $perms[$area])) {
+            return true;
+        }
+        $alias = crm_area_alias($area);
+        if ($alias !== null && isset($perms[$alias]) && is_array($perms[$alias]) && array_key_exists($action, $perms[$alias])) {
+            return true;
+        }
+        return false;
     }
 }
 
@@ -621,10 +694,9 @@ if (!function_exists('admin_can')) {
         if (array_key_exists('*', $perms) || in_array('*', $perms, true)) {
             return true;
         }
-        if (!isset($perms[$area]) || !is_array($perms[$area])) {
-            return false;
-        }
-        return array_key_exists($action, $perms[$area]);
+        // Honour the area OR its legacy alias (crm_* -> support_*/gia) so the CRM
+        // rename never silently drops an existing grant (gap audit B4).
+        return crm_perms_grant($perms, $area, $action);
     }
 }
 
@@ -681,7 +753,7 @@ if (!function_exists('admin_user_can')) {
             if (array_key_exists('*', $perms) || in_array('*', $perms, true)) {
                 return true;
             }
-            return isset($perms[$area]) && is_array($perms[$area]) && array_key_exists($action, $perms[$area]);
+            return crm_perms_grant($perms, $area, $action);
         } catch (\Throwable $e) {
             error_log('admin_user_can: ' . $e->getMessage());
             return false;

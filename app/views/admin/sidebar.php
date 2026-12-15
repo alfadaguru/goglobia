@@ -439,6 +439,21 @@ $adminMenu = array_merge($adminMenu, [
             ['name' => T::deposit.' '.T::reports, 'icon' => 'receipt_long', 'url' => root.admin.'/reports/deposit']
         ]
     ],
+    // CRM — the unified Care CRM (Phase A shell). One home that will absorb the
+    // GIA + Support menus below (retired in Phase F once proven). Gated on
+    // crm_dashboard, which aliases to support_dashboard so current support roles
+    // see it unchanged; sub-items each gate on their own crm_* key.
+    [
+        'icon' => 'hub', 'name' => 'Care CRM', 'url' => root.admin.'/crm',
+        'submenu' => [
+            ['name' => 'Overview', 'icon' => 'dashboard', 'url' => root.admin.'/crm'],
+            ['name' => 'Inbox', 'icon' => 'forum', 'url' => root.admin.'/support/desk'],
+            ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm'],
+            ['name' => 'Tickets', 'icon' => 'confirmation_number', 'url' => root.admin.'/support/tickets'],
+            ['name' => 'Contacts', 'icon' => 'contacts', 'url' => root.admin.'/support/users'],
+            ['name' => 'Campaigns', 'icon' => 'campaign', 'url' => root.admin.'/support/campaigns'],
+        ]
+    ],
     // GIA — the AI travel assistant gets its own top-level section (reports,
     // conversations, leads, controls + live handoff).
     [
@@ -512,6 +527,10 @@ if (function_exists('admin_can')) {
             '#^/employees/targets#'      => 'support_targets',
             '#^/employees#'              => 'employees', // staff / activity / overview
             // Support (ops)
+            // Unified CRM (Phase A): the Overview gates on crm_dashboard (aliases to
+            // support_dashboard). Its sub-links point at existing /support|/gia paths
+            // which match their own rules below, so they stay correctly gated.
+            '#^/crm(/|$)#'               => 'crm_dashboard',
             '#^/support/desk#'           => 'support_desk',
             '#^/support/tickets#'        => 'support_tickets',
             '#^/support/(campaigns|conversion)#' => 'support_campaigns',
