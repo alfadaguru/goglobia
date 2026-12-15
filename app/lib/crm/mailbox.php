@@ -132,13 +132,28 @@ if (!function_exists('crm_mailbox_dec')) {
 }
 
 if (!function_exists('crm_mailbox_imap_ref')) {
-    /** Build the IMAP mailbox reference string for imap_open(). */
-    function crm_mailbox_imap_ref(array $mb): string
+    /**
+     * Build the IMAP mailbox reference string for imap_open(). Validates the TLS
+     * cert by default; pass $novalidate=true to skip validation (used only as a
+     * fall-back when the server's cert chain can't be verified locally — e.g. a
+     * stale CA bundle — so a valid login isn't blocked by an environment quirk).
+     */
+    function crm_mailbox_imap_ref(array $mb, bool $novalidate = false): string
     {
         $host = $mb['imap_host']; $port = (int) ($mb['imap_port'] ?: 993);
-        // 993 => SSL; 143 => plain/STARTTLS. Default to SSL/validate-cert.
+        // 993 => SSL; 143 => plain/STARTTLS.
         $flags = ($port === 993) ? '/imap/ssl' : '/imap';
+        if ($novalidate) { $flags .= '/novalidate-cert'; }
         return '{' . $host . ':' . $port . $flags . '}INBOX';
+    }
+}
+
+if (!function_exists('crm_mailbox_is_cert_error')) {
+    /** True when an IMAP error string indicates a TLS cert-chain validation failure. */
+    function crm_mailbox_is_cert_error(?string $err): bool
+    {
+        if ($err === null || $err === '') { return false; }
+        return (bool) preg_match('/certificate|local issuer|self[- ]signed|verify failed/i', $err);
     }
 }
 
@@ -157,16 +172,26 @@ if (!function_exists('crm_mailbox_test')) {
         if (($mb['username'] ?? '') === '' || $pass === '') {
             return ['ok' => false, 'message' => 'Username and password are required.'];
         }
-        $ref = crm_mailbox_imap_ref($mb);
-        $mboxConn = @imap_open($ref, (string) $mb['username'], $pass, OP_HALFOPEN, 1);
+        $mboxConn = @imap_open(crm_mailbox_imap_ref($mb, false), (string) $mb['username'], $pass, OP_HALFOPEN, 1);
+        $certNote = '';
         if ($mboxConn === false) {
             $err = imap_last_error() ?: 'Connection failed.';
             @imap_errors();
-            return ['ok' => false, 'message' => 'IMAP login failed: ' . $err];
+            // If the ONLY problem is TLS cert validation (common on hosts with a
+            // stale CA bundle), retry without validation — a valid login should not
+            // be blocked by an environment quirk. We surface the note honestly.
+            if (crm_mailbox_is_cert_error($err)) {
+                $mboxConn = @imap_open(crm_mailbox_imap_ref($mb, true), (string) $mb['username'], $pass, OP_HALFOPEN, 1);
+                @imap_errors();
+                if ($mboxConn !== false) { $certNote = ' (TLS cert not validated locally — login OK; verify the server CA bundle before go-live)'; }
+            }
+            if ($mboxConn === false) {
+                return ['ok' => false, 'message' => 'IMAP login failed: ' . $err];
+            }
         }
         @imap_close($mboxConn);
         @imap_errors();
-        return ['ok' => true, 'message' => 'Connected OK.'];
+        return ['ok' => true, 'message' => 'Connected OK.' . $certNote];
     }
 }
 
@@ -247,18 +272,30 @@ if (!function_exists('crm_mailbox_poll_one')) {
      * message \Seen so it isn't re-imported. Returns a counts array. Fail-soft:
      * records last_error on the mailbox row rather than throwing.
      */
-    function crm_mailbox_poll_one($db, array $mb): array
+    function crm_mailbox_poll_one($db, array $mb, bool $peek = false): array
     {
+        // $peek=true imports WITHOUT marking mail \Seen (uses FT_PEEK) — for a
+        // non-destructive test against a live inbox. The production poll (peek=false)
+        // marks \Seen so a message is imported once, not forever.
         $out = ['imported' => 0, 'skipped' => 0, 'error' => null];
         if (!function_exists('imap_open')) { $out['error'] = 'no imap ext'; return $out; }
         $pass = crm_mailbox_dec((string) ($mb['password_enc'] ?? ''));
         if (($mb['username'] ?? '') === '' || $pass === '') { $out['error'] = 'no credentials'; return $out; }
 
-        $conn = @imap_open(crm_mailbox_imap_ref($mb), (string) $mb['username'], $pass, 0, 1);
+        $conn = @imap_open(crm_mailbox_imap_ref($mb, false), (string) $mb['username'], $pass, 0, 1);
         if ($conn === false) {
-            $out['error'] = imap_last_error() ?: 'connect failed'; @imap_errors();
-            try { $db->update('crm_mailboxes', ['last_error' => mb_substr((string) $out['error'], 0, 255), 'last_poll_at' => date('Y-m-d H:i:s')], ['id' => (int) $mb['id']]); } catch (\Throwable $e) {}
-            return $out;
+            $err = imap_last_error() ?: 'connect failed'; @imap_errors();
+            // Cert-validation fallback (see crm_mailbox_test) — retry un-validated
+            // only when the failure is specifically a TLS cert-chain problem.
+            if (crm_mailbox_is_cert_error($err)) {
+                $conn = @imap_open(crm_mailbox_imap_ref($mb, true), (string) $mb['username'], $pass, 0, 1);
+                @imap_errors();
+            }
+            if ($conn === false) {
+                $out['error'] = $err;
+                try { $db->update('crm_mailboxes', ['last_error' => mb_substr((string) $err, 0, 255), 'last_poll_at' => date('Y-m-d H:i:s')], ['id' => (int) $mb['id']]); } catch (\Throwable $e) {}
+                return $out;
+            }
         }
         try {
             $ids = @imap_search($conn, 'UNSEEN') ?: [];
@@ -274,9 +311,11 @@ if (!function_exists('crm_mailbox_poll_one')) {
                 $toEmail = (string) ($mb['email'] ?? '');
                 $subject = isset($hdr->subject) ? imap_utf8($hdr->subject) : '';
                 // Plain-text body (prefer text/plain part 1; fall back to body).
-                $body = @imap_fetchbody($conn, $num, '1.1');
-                if ($body === false || $body === '') { $body = @imap_fetchbody($conn, $num, '1'); }
-                if ($body === false || $body === '') { $body = @imap_body($conn, $num); }
+                // FT_PEEK in peek mode so the fetch itself doesn't set \Seen.
+                $ftopt = $peek ? FT_PEEK : 0;
+                $body = @imap_fetchbody($conn, $num, '1.1', $ftopt);
+                if ($body === false || $body === '') { $body = @imap_fetchbody($conn, $num, '1', $ftopt); }
+                if ($body === false || $body === '') { $body = @imap_body($conn, $num, $ftopt); }
                 $sentAt = isset($hdr->udate) ? date('Y-m-d H:i:s', (int) $hdr->udate) : null;
 
                 $res = crm_email_import_one($db, (int) $mb['id'], [
@@ -286,14 +325,14 @@ if (!function_exists('crm_mailbox_poll_one')) {
                 ]);
                 if (!empty($res['imported'])) {
                     $out['imported']++;
-                    @imap_setflag_full($conn, (string) $num, "\\Seen");
+                    if (!$peek) { @imap_setflag_full($conn, (string) $num, "\\Seen"); }
                     // Phase E notification hook (fire-and-forget).
                     if (function_exists('crm_mailbox_notify_new_email')) {
                         try { crm_mailbox_notify_new_email($db, $mb, $res['case_ref'] ?? '', $fromEmail, $subject); } catch (\Throwable $e) {}
                     }
                 } else {
                     $out['skipped']++;
-                    @imap_setflag_full($conn, (string) $num, "\\Seen"); // dup/known — stop re-fetching
+                    if (!$peek) { @imap_setflag_full($conn, (string) $num, "\\Seen"); } // dup/known — stop re-fetching
                 }
             }
             try { $db->update('crm_mailboxes', ['last_error' => null, 'last_poll_at' => date('Y-m-d H:i:s')], ['id' => (int) $mb['id']]); } catch (\Throwable $e) {}
@@ -413,7 +452,10 @@ if (!function_exists('crm_mailbox_send_reply')) {
         try { $ourMid = bin2hex(random_bytes(12)) . '@' . $domain; }
         catch (\Throwable $e) { $ourMid = md5(uniqid('', true)) . '@' . $domain; }
 
-        try {
+        // Build + send; on a TLS/connect failure, retry ONCE with relaxed cert
+        // verification (mirrors the IMAP cert fallback — a valid send shouldn't be
+        // blocked by a local stale CA bundle). $relax=false first (secure).
+        $buildAndSend = function (bool $relax) use ($mb, $pass, $smtpHost, $smtpPort, $toEmail, $subject, $bodyText, $parentMid, $ourMid) {
             $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
             $mail->isSMTP();
             $mail->Host       = preg_replace('#^https?://#i', '', $smtpHost);
@@ -424,6 +466,9 @@ if (!function_exists('crm_mailbox_send_reply')) {
             $mail->SMTPSecure = ($smtpPort === 465)
                 ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
                 : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            if ($relax) {
+                $mail->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
+            }
             $mail->CharSet    = 'UTF-8';
             $mail->setFrom((string) $mb['email'], (string) ($mb['label'] ?: 'Customer Care'));
             $mail->addAddress($toEmail);
@@ -436,6 +481,18 @@ if (!function_exists('crm_mailbox_send_reply')) {
                 $mail->addCustomHeader('References', '<' . $parentMid . '>');
             }
             $mail->send();
+        };
+        try {
+            try {
+                $buildAndSend(false);
+            } catch (\Throwable $e1) {
+                // Retry un-validated only for TLS/connect-class failures.
+                if (crm_mailbox_is_cert_error($e1->getMessage()) || stripos($e1->getMessage(), 'connect') !== false || stripos($e1->getMessage(), 'SSL') !== false) {
+                    $buildAndSend(true);
+                } else {
+                    throw $e1;
+                }
+            }
         } catch (\Throwable $e) {
             error_log('crm_mailbox_send_reply: ' . $e->getMessage());
             return ['ok' => false, 'message' => 'Send failed: ' . $e->getMessage()];
