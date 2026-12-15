@@ -64,6 +64,11 @@ $router->post('flights/tiqwa/search', function () use ($db) {
         $currency = strtoupper($_POST['currency'] ?? 'NGN');
         $type     = $_POST['type'] ?? ($_SESSION['flight_type'] ?? 'oneway');
 
+        // Fare-hold timer anchor — stamped once, the instant this search runs, and
+        // carried on every returned offer's booking_data (mirrors adivaha). The
+        // booking page counts the per-module fare window down from here. Unix seconds.
+        $traceStartedAt = time();
+
         // ---- Map platform cabin class to Tiqwa's cabin enum --------------------
         // Tiqwa cabin values (Flight.v1.json /search `cabin`): economy / premium_economy
         // / business / first (lowercase).
@@ -257,6 +262,11 @@ $router->post('flights/tiqwa/search', function () use ($db) {
                 'amount'        => (float) $markedUp['price'],
                 'actual_amount' => (float) $converted['price'],
                 'adult_net'     => $adultNet,
+                // Fare-hold timer anchor (mirrors adivaha/search.php): the moment
+                // this search ran. The booking page starts the per-module fare
+                // countdown from here so a stale Tiqwa fare forces a re-search
+                // BEFORE its known pay-time drift can reach payment. Unix seconds.
+                'trace_started_at' => $traceStartedAt,
             ];
 
             // Build leg-groups: outbound[] (segments[0]) and inbound[] (segments[1]).

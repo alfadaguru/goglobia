@@ -1,0 +1,79 @@
+# Fare-hold timer overhaul — one continuous clock (search → fill → pay)
+
+Verified against source 2026-12-15. Every claim below has a file:line.
+
+## Goal (owner's words, distilled)
+One **continuous fare-hold countdown** per supplier, anchored at the moment of
+search, that:
+- **Shows in full** on the **search results page**, the **fill/booking page**,
+  and **during the payment popup**.
+- Is **per-supplier**, configured in the DB `modules` row (not in code).
+- On **expiry**: HARD-BLOCK — disable Pay/Confirm everywhere, close the popup if
+  open, and show a **"Search again"** button that returns the user to search.
+- The clock never restarts between stages. After the popup opens, the
+  **remaining module-timer time = the payment window** (owner decision:
+  "remaining module-timer time", NOT the supplier's expires_at).
+
+## The timeline (one clock)
+```
+search run ──────────────── fill form ──────── click Pay ──── popup open ──── EXPIRY
+   │ trace_started_at = now (unix)                                               │
+   │<───────────── fare_timer_minutes*60 − fare_timer_buffer_sec ───────────────>│
+   t0                                                                         deadline
+```
+- Anchor `trace_started_at` is stamped at search and carried on every offer's
+  `booking_data`.
+  - adivaha: `modules/flights/adivaha/search.php:303,623` (`time()`). ALREADY done.
+  - tiqwa: `modules/flights/tiqwa/search.php` — ADDED 2026-12-15
+    (`$traceStartedAt = time()` near handler top + `trace_started_at` in
+    `$bookingData`). Mirrors adivaha.
+- Deadline = `trace_started_at + fare_timer_minutes*60 − fare_timer_buffer_sec`
+  (view index.php:312). The buffer is runway so the gateway round-trip can't
+  outlive the real supplier hold.
+
+## Per-supplier settings — DB `modules` row (VERIFIED columns exist)
+| column | type | tiqwa (target) | adivaha (now) |
+|---|---|---|---|
+| `fare_timer_enabled` | tinyint(1) | **1** | 1 |
+| `fare_timer_minutes` | int | **7** | 15 |
+| `fare_timer_buffer_sec` | int | 180 | 180 |
+| `fare_tolerance_pct` | decimal(5,2) | 0.00 | 2.00 |
+
+Set tiqwa: `UPDATE modules SET fare_timer_enabled='1', fare_timer_minutes=7 WHERE id=62;`
+Re-enable tiqwa: `UPDATE modules SET status='1' WHERE id=62;` (id-scoped — 28
+pre-existing rows have invalid empty-status and break a table-wide enum revalidate).
+
+## What EXISTS today (verified)
+- Timer lives ONLY on the booking/fill page
+  (`app/views/modules/flights/booking/index.php`): reads `trace_started_at`
+  (305), computes deadline (312), on expiry disables Confirm (1454), shows
+  "Fare expired — search again" (1460), and `submitBooking()` refuses
+  (2968-2969). Enforces on fill page only.
+- Tiqwa price-change handling: `confirm_price/{flight_id}` at revalidate
+  (revalidate.php:57); trusts supplier `price_change` flag + percentage
+  tolerance via `flight_revalidate_price_changed()` (120-124); 404/410/expired →
+  "search again" (63-74). Tiqwa returns its OWN `expires_at` + `bookable_seats`
+  (143-144) — NOT used for the timer per owner decision, but available.
+
+## GAPS to build
+1. **Search results page** — no timer. Add the same countdown + hard-block
+   (disable Book Now, show "Search again") anchored to the earliest offer's
+   `trace_started_at`.
+2. **Payment popup** — no countdown. Keep the SAME clock visible and enforcing;
+   on expiry close the popup and hard-block.
+3. **Continuity** — ensure the single clock is read identically on all three
+   surfaces (shared deadline value from `booking_data.trace_started_at` + module
+   settings), so it visibly continues rather than restarting.
+
+## Build order
+1. ✅ tiqwa stamps `trace_started_at` (done 2026-12-15).
+2. Set tiqwa module settings (7-min timer, enabled) + re-enable tiqwa.
+3. Search results page: timer UI + hard block.
+4. Payment popup: keep timer visible + enforce + close-on-expiry.
+5. Verify end-to-end in a WATCHED headed browser (owner watches): search shows
+   timer → fill shows same clock continuing → Pay opens popup with remaining
+   time → let it expire → hard block + Search again.
+
+## Non-negotiables (owner)
+- No claim without a watched/verified run. Report only what we see together.
+- Edit on main, commit, push each coherent step.
