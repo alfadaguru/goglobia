@@ -252,25 +252,25 @@ $router->post(admin . '/gia/conversation/staff-reply', function () use ($SECURE,
     if ($id <= 0 || $text === '') { echo json_encode(['status' => false, 'message' => 'Missing message.']); return; }
     if (function_exists('mb_substr')) { $text = mb_substr($text, 0, 2000); } else { $text = substr($text, 0, 2000); }
     try {
-        // Record as an assistant message flagged staff; activate handoff (pauses GIA).
-        $db->insert('gia_messages', ['conv_id' => $id, 'role' => 'assistant', 'text' => $text, 'is_staff' => 1]);
-        $db->update('gia_conversations', [
-            'staff_active' => 1,
-            'needs_human'  => 1,
-            'msg_count[+]' => 1,
-            'last_message' => (function_exists('mb_substr') ? mb_substr($text, 0, 480) : substr($text, 0, 480)),
-        ], ['id' => $id]);
-
-        // Realtime push to the traveller's chat (instant); fail-soft -> the widget's
-        // polling fallback still delivers within a few seconds if Pusher isn't set.
-        require_once dirname(__DIR__, 2) . '/lib/ai/gia_realtime.php';
-        if (function_exists('App\\lib\\ai\\gia_realtime_staff_reply')) {
-            $convKey = (string) ($db->get('gia_conversations', 'conv_key', ['id' => $id]) ?: '');
-            if ($convKey !== '') {
-                \App\lib\ai\gia_realtime_staff_reply($db, $convKey, $text);
-            }
+        // Deliver through the ONE channel-aware path (support_desk_reply in
+        // livedesk.php): it records the staff message, pauses GIA, AND delivers to
+        // the traveller on THEIR channel — Pusher for web, gia_channel_send() for
+        // WhatsApp/Telegram/Messenger. The old inline body here pushed ONLY to the
+        // web widget, so a reply on a messaging channel was saved + GIA paused but
+        // the customer got silence. Route both staff-reply screens through the same
+        // helper so they can never diverge again.
+        require_once dirname(__DIR__, 2) . '/lib/support/livedesk.php';
+        if (!function_exists('support_desk_reply')) {
+            echo json_encode(['status' => false, 'message' => 'Reply engine unavailable.']);
+            return;
         }
-        echo json_encode(['status' => true]);
+        $staffId = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+        $res = support_desk_reply($db, $id, $text, $staffId);
+        if (empty($res['ok'])) {
+            echo json_encode(['status' => false, 'message' => $res['message'] ?? 'Could not send.']);
+            return;
+        }
+        echo json_encode(['status' => true, 'delivered' => (bool) ($res['delivered'] ?? false), 'channel' => $res['channel'] ?? 'web']);
     } catch (\Throwable $e) {
         error_log('[gia] staff reply: ' . $e->getMessage());
         echo json_encode(['status' => false, 'message' => 'Could not send.']);
