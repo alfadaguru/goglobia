@@ -183,7 +183,10 @@ $router->post('flights/tiqwa/search', function () use ($db) {
         }
 
         // ---- Normalise each offer into the canonical platform shape ------------
-        $buildLeg = function (array $seg, $priceMarked, $priceActual, $currency, $rawClass) {
+        // $priceMarked/$priceActual = the WHOLE-TRIP marked-up / net total (what the
+        // booking page uses as the charged subtotal). $paxPrices carries the honest
+        // per-type marked-up + net fares (adult/child/infant) for display.
+        $buildLeg = function (array $seg, $priceMarked, $priceActual, $currency, $rawClass, array $paxPrices = []) {
             $airline = is_array($seg['airline_details'] ?? null) ? $seg['airline_details'] : [];
             $code = (string) ($airline['code'] ?? $seg['marketing_airline'] ?? $seg['operating_airline'] ?? '');
             $depIso = (string) ($seg['departure_time'] ?? '');
@@ -211,12 +214,12 @@ $router->post('flights/tiqwa/search', function () use ($db) {
                 'duration_time'     => tiqwa_dur_display($seg['duration'] ?? 0),
                 'total_duration'    => tiqwa_dur_display($seg['duration'] ?? 0),
                 'stops'             => 0,
-                'adult_price'       => $priceMarked,
-                'child_price'       => $priceMarked,
-                'infant_price'      => $priceMarked,
-                'actual_adult_price'  => $priceActual,
-                'actual_child_price'  => $priceActual,
-                'actual_infant_price' => $priceActual,
+                'adult_price'       => $paxPrices['adult_marked']  ?? $priceMarked,
+                'child_price'       => $paxPrices['child_marked']  ?? '0.00',
+                'infant_price'      => $paxPrices['infant_marked'] ?? '0.00',
+                'actual_adult_price'  => $paxPrices['adult_actual']  ?? $priceActual,
+                'actual_child_price'  => $paxPrices['child_actual']  ?? '0.00',
+                'actual_infant_price' => $paxPrices['infant_actual'] ?? '0.00',
                 'options'           => '',
                 'logo'              => (string) ($airline['logo'] ?? ''),
             ];
@@ -230,27 +233,70 @@ $router->post('flights/tiqwa/search', function () use ($db) {
 
             $baseCurrency = strtoupper((string) ($offer['currency'] ?? $currency));
 
-            // Per-PASSENGER adult fare (what the platform surfaces per result): prefer
-            // travelers_price[].adult; fall back to amount / pax count.
-            $adultNet = 0.0;
+            // ---- PER-PASSENGER net fares from Tiqwa travelers_price[] -------------
+            // Tiqwa returns travelers_price as an array of single-key maps, e.g.
+            //   [{"adult":110000.0},{"infant":22000.0}]  (verified live).
+            // Capture EACH type's own fare — previously only `adult` was read and that
+            // single per-adult number was then (wrongly) used as the whole price AND
+            // copied onto child_price/infant_price. For a 1 adult + 1 infant booking
+            // the infant's ₦22,000 was never charged, so issue-time reconciliation saw
+            // the supplier's real `amount` (₦138,500) tower ~22% over the paid adult
+            // fare and refunded+cancelled the ticket. (See FARE-TIMER report.)
+            $adultNet = 0.0; $childNet = 0.0; $infantNet = 0.0;
             if (!empty($offer['travelers_price']) && is_array($offer['travelers_price'])) {
                 foreach ($offer['travelers_price'] as $tp) {
-                    if (is_array($tp) && isset($tp['adult'])) { $adultNet = (float) $tp['adult']; break; }
+                    if (!is_array($tp)) continue;
+                    if (isset($tp['adult']))  $adultNet  = (float) $tp['adult'];
+                    if (isset($tp['child']))  $childNet  = (float) $tp['child'];
+                    if (isset($tp['infant'])) $infantNet = (float) $tp['infant'];
                 }
             }
-            if ($adultNet <= 0) {
-                $paxCount = max(1, $adults + $children + $infants);
-                $adultNet = (float) ($offer['amount'] ?? 0) / $paxCount;
-            }
-            if ($adultNet <= 0) continue;
 
-            // MARKUP() is our single source of truth (Tiqwa-side markup zeroed).
-            $converted = CURRENCY_CONVERT($adultNet, $db, $baseCurrency, $currency);
-            $markedUp  = MARKUP($adultNet, $module, $db, $baseCurrency, $currency);
-            if (!is_array($converted) || !isset($converted['price'])) $converted = ['price' => $adultNet];
-            if (!is_array($markedUp)  || !isset($markedUp['price']))  $markedUp  = ['price' => $adultNet];
-            $priceMarked = number_format((float) $markedUp['price'], 2, '.', '');
-            $priceActual = number_format((float) $converted['price'], 2, '.', '');
+            // ---- WHOLE-TRIP net total (what the customer is actually charged) -----
+            // Prefer the offer's `amount` — Tiqwa's authoritative all-in total for ALL
+            // passengers (it may exceed the bare sum of travelers_price because it also
+            // carries taxes/fees), and it is EXACTLY what Tiqwa bills at issue, so
+            // charging it keeps paid == issue amount (no reconciliation refund). Fall
+            // back to the per-type sum, then to adult×pax, so a sparse response still
+            // charges for every seat rather than one.
+            $paxCount = max(1, $adults + $children + $infants);
+            $tripNet  = (float) ($offer['amount'] ?? 0);
+            if ($tripNet <= 0) {
+                $tripNet = ($adultNet * max(1, $adults)) + ($childNet * $children) + ($infantNet * $infants);
+            }
+            if ($tripNet <= 0 && $adultNet > 0) {
+                $tripNet = $adultNet * $paxCount;
+            }
+            // Per-adult fallback for the per-pax display fields when the split is absent.
+            if ($adultNet <= 0) $adultNet = $tripNet / $paxCount;
+            if ($tripNet <= 0 || $adultNet <= 0) continue;
+
+            // MARKUP() is our single source of truth (Tiqwa-side markup zeroed). Apply
+            // it to the WHOLE-TRIP net — that marked-up trip total becomes the offer
+            // `price`/`actual_price` the booking page treats as the charged subtotal.
+            $convertedTrip = CURRENCY_CONVERT($tripNet, $db, $baseCurrency, $currency);
+            $markedUpTrip  = MARKUP($tripNet, $module, $db, $baseCurrency, $currency);
+            if (!is_array($convertedTrip) || !isset($convertedTrip['price'])) $convertedTrip = ['price' => $tripNet];
+            if (!is_array($markedUpTrip)  || !isset($markedUpTrip['price']))  $markedUpTrip  = ['price' => $tripNet];
+            $priceMarked = number_format((float) $markedUpTrip['price'], 2, '.', '');   // WHOLE-TRIP marked-up total (charged)
+            $priceActual = number_format((float) $convertedTrip['price'], 2, '.', '');  // WHOLE-TRIP net total
+
+            // Per-passenger marked-up fares (honest per-type display on the booking page).
+            $mkPax = function ($net) use ($db, $module, $baseCurrency, $currency) {
+                if ($net <= 0) return '0.00';
+                $m = MARKUP($net, $module, $db, $baseCurrency, $currency);
+                return number_format((float) (is_array($m) && isset($m['price']) ? $m['price'] : $net), 2, '.', '');
+            };
+            $cvPax = function ($net) use ($db, $baseCurrency, $currency) {
+                if ($net <= 0) return '0.00';
+                $c = CURRENCY_CONVERT($net, $db, $baseCurrency, $currency);
+                return number_format((float) (is_array($c) && isset($c['price']) ? $c['price'] : $net), 2, '.', '');
+            };
+            $paxPrices = [
+                'adult_marked'  => $mkPax($adultNet),  'adult_actual'  => $cvPax($adultNet),
+                'child_marked'  => $mkPax($childNet),  'child_actual'  => $cvPax($childNet),
+                'infant_marked' => $mkPax($infantNet), 'infant_actual' => $cvPax($infantNet),
+            ];
 
             $bookingData = [
                 'flight_id'     => $flightId,     // Tiqwa opaque offer id (used in confirm/book URL)
@@ -275,7 +321,7 @@ $router->post('flights/tiqwa/search', function () use ($db) {
             $obGroup = [];
             foreach ($outbound as $seg) {
                 if (!is_array($seg)) continue;
-                $fl = $buildLeg($seg, $priceMarked, $priceActual, $currency, $rawClass);
+                $fl = $buildLeg($seg, $priceMarked, $priceActual, $currency, $rawClass, $paxPrices);
                 $fl->booking_data   = $bookingData;
                 $fl->redirect_url   = '';
                 $fl->refundable     = !empty($offer['document_required']) ? '' : (string) ($offer['refundable'] ?? '');
@@ -293,7 +339,7 @@ $router->post('flights/tiqwa/search', function () use ($db) {
                 $ibGroup = [];
                 foreach ($inbound as $seg) {
                     if (!is_array($seg)) continue;
-                    $fl = $buildLeg($seg, $priceMarked, $priceActual, $currency, $rawClass);
+                    $fl = $buildLeg($seg, $priceMarked, $priceActual, $currency, $rawClass, $paxPrices);
                     $fl->booking_data    = $bookingData;
                     $fl->redirect_url    = '';
                     $fl->refundable      = (string) ($offer['refundable'] ?? '');
