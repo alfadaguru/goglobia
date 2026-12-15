@@ -59,7 +59,8 @@ $router->get('deposit', function () use ($SECURE, $db) {
     ];
 
     // Get total bookings count for sidebar
-    $totalBookings = $db->count('bookings', ['user_id' => $userId]);
+    // Layer C: count real bookings only (exclude unpaid pending orders + cancelled).
+    $totalBookings = user_real_booking_count($db, (string) $userId);
     $dashboardData['total_bookings'] = $totalBookings;
 
     // ============================================================================

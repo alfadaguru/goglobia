@@ -24,7 +24,7 @@ $router->get('/travellers', function () use ($SECURE, $db) {
     $travellers = function_exists('gia_travellers_list') ? gia_travellers_list($db, (string) $user_id, 50) : [];
 
     $dashboardData = [
-        'total_bookings' => (int) $db->count('bookings', ['user_id' => $user_id]),
+        'total_bookings' => user_real_booking_count($db, (string) $user_id), // Layer C: real bookings only
         'member_since'   => $user['created_at'] ?? 'N/A',
         'currency'       => strtoupper((string) ($user['currency'] ?? 'USD')),
         'is_agent'       => strtolower((string) ($user['role'] ?? '')) === 'agent',

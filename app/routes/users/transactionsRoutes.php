@@ -63,7 +63,7 @@ $router->get('/transactions', function () use ($SECURE, $db) {
     // Minimal $dashboardData so the shared sidebar renders (it reads total_bookings
     // + member_since when present; otherwise it self-initialises).
     $dashboardData = [
-        'total_bookings' => (int) $db->count('bookings', ['user_id' => $user_id]),
+        'total_bookings' => user_real_booking_count($db, (string) $user_id), // Layer C: real bookings only
         'member_since'   => $user['created_at'] ?? 'N/A',
         'currency'       => $walletCurrency,
         'is_agent'       => strtolower((string) ($user['role'] ?? '')) === 'agent',

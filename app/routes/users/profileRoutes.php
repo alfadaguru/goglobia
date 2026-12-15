@@ -26,7 +26,10 @@ $router->get('/profile', function () use ($SECURE,$db) {
     }
 
     // Get total bookings for sidebar
-    $totalBookings = $db->count('bookings', ['user_id' => $_SESSION['user_id']]);
+    // Real bookings only — exclude unpaid "pending orders" + cancelled/abandoned
+    // rows so the count reflects actual bookings, not inflated by unpaid orders
+    // (Layer C). Per-booking lists still show pending orders, labelled.
+    $totalBookings = user_real_booking_count($db, (string) $_SESSION['user_id']);
 
     // Prepare dashboard data for sidebar
     $dashboardData = [

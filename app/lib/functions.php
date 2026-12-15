@@ -25,6 +25,39 @@ if (!function_exists('supplier_internal_token')) {
     }
 }
 
+if (!function_exists('user_real_booking_count')) {
+    /**
+     * Count a user's REAL bookings for sidebar/dashboard "Total Bookings" widgets.
+     *
+     * A plain count(bookings WHERE user_id) includes UNPAID "pending orders" (a
+     * customer who filled the form but never paid) and CANCELLED/abandoned rows —
+     * inflating the number so an unpaid order reads as a booking. Industry-standard
+     * (owner-approved, Layer C): a pending order is NOT a booking until it is paid.
+     *
+     * "Real" = NOT unpaid AND NOT cancelled. This keeps genuine in-progress paid
+     * states visible: 'awaiting_verification' (manual bank transfer the admin is
+     * confirming) and 'paid' both count; 'unpaid' and any 'cancelled' booking_status
+     * do not. Per-booking LISTS already show the status badge (so pending orders stay
+     * visible + labelled there); this only fixes the aggregate count.
+     */
+    function user_real_booking_count($db, string $userId): int
+    {
+        if ($userId === '') { return 0; }
+        try {
+            return (int) $db->count('bookings', [
+                'user_id'          => $userId,
+                'payment_status[!]' => 'unpaid',
+                'booking_status[!]' => 'cancelled',
+            ]);
+        } catch (\Throwable $e) {
+            error_log('user_real_booking_count: ' . $e->getMessage());
+            // Fail-safe: fall back to the raw count rather than breaking the page.
+            try { return (int) $db->count('bookings', ['user_id' => $userId]); }
+            catch (\Throwable $e2) { return 0; }
+        }
+    }
+}
+
 if (!function_exists('ticket_public_token')) {
     /**
      * HMAC token for a PUBLIC, time-limited ticket-PDF link. Needed so an external

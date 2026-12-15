@@ -48,7 +48,7 @@ $router->get('/loyalty', function () use ($SECURE, $db) {
     $walletCurrency = strtoupper((string) ($user['currency'] ?? ($GLOBALS['app']['default_currency'] ?? 'USD')));
 
     $dashboardData = [
-        'total_bookings' => (int) $db->count('bookings', ['user_id' => $user_id]),
+        'total_bookings' => user_real_booking_count($db, (string) $user_id), // Layer C: real bookings only
         'member_since'   => $user['created_at'] ?? 'N/A',
         'currency'       => $walletCurrency,
         'is_agent'       => strtolower((string) ($user['role'] ?? '')) === 'agent',
