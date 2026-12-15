@@ -334,6 +334,55 @@ if ($isUserLoggedIn) {
     }
 }
 
+// ============================================================================
+// DEFAULT PHONE COUNTRY ISO — reproduced from booking-auth.php (which flights no
+// longer includes, now that the lead contact lives in the one-block lead card).
+// Resolves the sensible country-code default so the phone <select> doesn't fall
+// to Afghanistan. Prefer the logged-in user's country → booking nationality →
+// platform country (settings.country_name) → NG.
+// ============================================================================
+$userPhoneCountryIso = '';
+if ($isUserLoggedIn && !empty($loggedInUser['phone_country_code'])) {
+    $rawPhoneCountry = trim((string) $loggedInUser['phone_country_code']);
+    if (preg_match('/^[A-Za-z]{2}$/', $rawPhoneCountry)) {
+        $userPhoneCountryIso = strtoupper($rawPhoneCountry);
+    } elseif (!empty($countries) && is_array($countries)) {
+        $digits = preg_replace('/\D/', '', $rawPhoneCountry);
+        foreach ($countries as $country) {
+            if ((string) ($country['phonecode'] ?? '') === (string) $digits) {
+                $userPhoneCountryIso = strtoupper((string) ($country['iso'] ?? ''));
+                break;
+            }
+        }
+    }
+    $loggedInUser['phone_country_code'] = $userPhoneCountryIso !== '' ? $userPhoneCountryIso : '';
+}
+$defaultPhoneIso = $userPhoneCountryIso;
+if ($defaultPhoneIso === '') {
+    $natIso = strtoupper(trim((string) ($nationality ?? '')));
+    if ($natIso !== '' && $natIso !== 'NULL' && is_array($countries ?? null)) {
+        foreach ($countries as $country) {
+            if (strtoupper((string) ($country['iso'] ?? '')) === $natIso) { $defaultPhoneIso = $natIso; break; }
+        }
+    }
+}
+if ($defaultPhoneIso === '' && is_array($countries ?? null)) {
+    $platformCountryName = strtolower(trim((string) ($GLOBALS['app']['country_name'] ?? '')));
+    if ($platformCountryName !== '') {
+        foreach ($countries as $country) {
+            if (strtolower(trim((string) ($country['nicename'] ?? ''))) === $platformCountryName) {
+                $defaultPhoneIso = strtoupper((string) ($country['iso'] ?? ''));
+                break;
+            }
+        }
+    }
+}
+if ($defaultPhoneIso === '' && is_array($countries ?? null)) {
+    foreach ($countries as $country) {
+        if (strtoupper((string) ($country['iso'] ?? '')) === 'NG') { $defaultPhoneIso = 'NG'; break; }
+    }
+}
+
 
 // ============================================================================
 // GET PAYMENT GATEWAYS
@@ -478,26 +527,20 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                 // ============================================================================
                 ?>
                 <form @submit.prevent="submitBooking">
-                    <div @guest-updated.window="handleGuestUpdate($event.detail)">
-                        <?php
-                        include views . 'includes/booking/booking-auth.php';
-                        ?>
-                    </div>
+                    <!-- ONE-BLOCK MERGE: the shared Guest Details card (booking-auth.php) is
+                         no longer included on flights. The lead's name + contact now live in
+                         the "Lead passenger & contact" block inside the passengers card below,
+                         bound to formData.primary_guest (bookingForm owns it). The shared
+                         partial stays untouched for the other 9 services. -->
 
                     <!-- ========================================== -->
                     <!-- PASSENGERS DETAILS SECTION                 -->
                     <!-- ========================================== -->
-                    <!-- ONE-BLOCK MERGE: for a DOMESTIC SINGLE-ADULT booking this card
-                         would be empty (lead's name+contact are in the "Lead passenger &
-                         contact" card above, adult DOB is auto-passed+hidden, no passport
-                         domestically, and there are no other passengers). In that case we
-                         hide the whole card so the contact card alone is the single lead
-                         block (spec Tab A). The card renders when it has real content:
-                         international (passport/DOB per pax), OR more than one adult, OR any
-                         child/infant — OR at runtime when "booking for someone else". -->
-                    <?php $__showPaxCard = (!$isDomestic) || ($adults > 1) || ($children > 0) || ($infants > 0); ?>
-                    <div class="card p-0 mb-5"
-                        <?php if (!$__showPaxCard): ?>x-show="formData.booking_for_someone_else" x-cloak<?php endif; ?>>
+                    <!-- This card now ALWAYS renders: the lead block inside it holds the
+                         "Lead passenger & contact" fields (name/email/mobile/verify) plus
+                         DOB(intl)/passport(intl), and any additional passengers. This IS the
+                         single per-passenger block layout from the spec. -->
+                    <div class="card p-0 mb-5">
                         <div class="card-header-responsive">
                             <div>
                                 <span class="card-header-icon">groups</span>
@@ -519,8 +562,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                  booker is entering a DIFFERENT passenger ("someone else"). -->
                             <?php if ($adults > 0): ?>
                                     <div
-                                        class="mb-6 p-4 "
-                                        <?php if ($isDomestic): ?>x-show="formData.booking_for_someone_else" x-cloak<?php endif; ?>>
+                                        class="mb-6 p-4 ">
                                         <h4
                                             class="text-base font-semibold text-gray-800 dark:text-gray-200 mb-4 flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between">
                                             <span class="flex items-center gap-2">
@@ -534,6 +576,83 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                     x-show="formData.booking_for_someone_else"><?= T::editable ?? 'Editable' ?></span>
                                             </small>
                                         </h4>
+
+                                        <!-- ============================================================= -->
+                                        <!-- LEAD PASSENGER & CONTACT — one unified block (spec).             -->
+                                        <!-- Contact fields bound to formData.primary_guest (bookingForm owns  -->
+                                        <!-- it). This REPLACES the shared Guest Details card for flights so    -->
+                                        <!-- the lead's name + contact live in the SAME block as the lead's     -->
+                                        <!-- DOB/passport. Guest path only for now; a small Log-in link stands  -->
+                                        <!-- in for the member path (wired later).                              -->
+                                        <!-- ============================================================= -->
+                                        <div class="flex items-center justify-end mb-3">
+                                            <a href="<?= root ?>login" class="text-xs font-semibold text-blue-600 hover:underline">
+                                                Have an account? <?= T::login ?? 'Log in' ?> ↗
+                                            </a>
+                                        </div>
+                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::title ?? 'Title' ?> *</label>
+                                                <select x-model="formData.primary_guest.title" class="select" required>
+                                                    <option value=""><?= T::select ?></option>
+                                                    <option value="Mr"><?= T::mr ?></option>
+                                                    <option value="Mrs"><?= T::mrs ?></option>
+                                                    <option value="Ms"><?= T::ms ?></option>
+                                                    <option value="Miss"><?= T::miss ?></option>
+                                                </select>
+                                            </div>
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::first ?> <?= T::name ?> *</label>
+                                                <input type="text" x-model="formData.primary_guest.first_name"
+                                                    @input="formData.primary_guest.first_name = formData.primary_guest.first_name.replace(/[0-9]/g,'')"
+                                                    class="input" placeholder="<?= T::first ?> <?= T::name ?>" required>
+                                            </div>
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::last ?> <?= T::name ?> *</label>
+                                                <input type="text" x-model="formData.primary_guest.last_name"
+                                                    @input="formData.primary_guest.last_name = formData.primary_guest.last_name.replace(/[0-9]/g,'')"
+                                                    class="input" placeholder="<?= T::last ?> <?= T::name ?>" required>
+                                            </div>
+                                        </div>
+                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::country_code ?? 'Country Code' ?> *</label>
+                                                <select x-model="formData.primary_guest.country_code" class="select" required>
+                                                    <?php foreach ($countries as $country): ?>
+                                                            <option value="<?= htmlspecialchars($country['iso']) ?>" <?= ($defaultPhoneIso !== '' && $defaultPhoneIso === $country['iso']) ? 'selected' : '' ?>>
+                                                                <?= htmlspecialchars($country['iso']) ?> +<?= htmlspecialchars($country['phonecode']) ?>
+                                                            </option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            </div>
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::phone ?? 'Mobile' ?> <?= T::number ?? 'Number' ?> *</label>
+                                                <input type="tel" x-model="formData.primary_guest.phone" inputmode="numeric"
+                                                    class="input" placeholder="<?= T::phone ?? 'Mobile' ?> <?= T::number ?? '' ?>" required>
+                                            </div>
+                                            <div class="form-control">
+                                                <label class="text-xs"><?= T::email ?? 'Email' ?> *</label>
+                                                <input type="email" x-model="formData.primary_guest.email"
+                                                    class="input" placeholder="<?= T::enter_email ?? 'Contact email address' ?>" required>
+                                            </div>
+                                        </div>
+                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                                            <div class="form-control">
+                                                <label class="text-xs">Verify email address *</label>
+                                                <input type="email" x-model="formData.primary_guest.verify_email"
+                                                    class="input" placeholder="Re-enter email address"
+                                                    @paste.prevent required>
+                                                <p class="text-[11px] text-red-500 mt-1" x-show="formData.primary_guest.verify_email && formData.primary_guest.verify_email.trim().toLowerCase() !== (formData.primary_guest.email||'').trim().toLowerCase()" x-cloak>
+                                                    <?= defined('T::emails_do_not_match') ? T::emails_do_not_match : 'Email addresses do not match.' ?>
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <label class="flex items-start gap-2 text-sm text-gray-700 mb-4 cursor-pointer">
+                                            <input type="checkbox" x-model="formData.booking_for_someone_else" class="mt-1">
+                                            <span><?= T::booking_for_someone_else ?? "I'm booking for someone else" ?>
+                                                <span class="block text-xs text-gray-500">Fill in the traveller's details below if you are booking on behalf of someone else.</span>
+                                            </span>
+                                        </label>
 
                                         <?php
                                         if (!$isDomestic) {
@@ -3225,7 +3344,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     // fall back to a bookingAuth component if one is present (other services /
                     // legacy), but flights no longer requires it — so a missing component is
                     // NOT an error.
-                    const guestComponent = Alpine.$data(document.querySelector('[x-data*="bookingAuth"]')) || null;
+                    // Guard the element first — Alpine.$data(null) THROWS (_x_dataStack),
+                    // so we must check the element exists before calling $data on it.
+                    const __authEl = document.querySelector('[x-data*="bookingAuth"]');
+                    const guestComponent = __authEl ? Alpine.$data(__authEl) : null;
                     const lead = (guestComponent && guestComponent.primary_guest) ? guestComponent.primary_guest : this.formData.primary_guest;
                     // Keep formData.primary_guest in sync with whichever holds the lead.
                     if (lead && lead !== this.formData.primary_guest) { this.formData.primary_guest = { ...this.formData.primary_guest, ...lead }; }
