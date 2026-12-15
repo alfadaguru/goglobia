@@ -786,6 +786,35 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                         </div>
                                                     </div>
 
+                                                    <!-- Per-adult MOBILE number (spec: every adult gives a mobile,
+                                                         domestic & international). Mirrors the lead's country-code +
+                                                         phone pattern from booking-auth.php. Each adult has its own
+                                                         country_code + phone keys. -->
+                                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <div>
+                                                            <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                                <?= T::country_code ?? 'Country Code' ?> <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <select x-model="formData.passengers.adult_<?= $adultIndex ?>.country_code"
+                                                                class="select" required>
+                                                                <?php foreach ($countries as $country): ?>
+                                                                        <option value="<?= htmlspecialchars($country['iso']) ?>" <?= ($defaultPhoneIso !== '' && $defaultPhoneIso === $country['iso']) ? 'selected' : '' ?>>
+                                                                            <?= htmlspecialchars($country['iso']) ?> +<?= htmlspecialchars($country['phonecode']) ?>
+                                                                        </option>
+                                                                <?php endforeach; ?>
+                                                            </select>
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                                <?= T::phone ?? 'Mobile' ?> <?= T::number ?? '' ?> <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <input type="tel"
+                                                                x-model="formData.passengers.adult_<?= $adultIndex ?>.phone"
+                                                                class="input" inputmode="numeric"
+                                                                placeholder="<?= T::phone ?? 'Mobile' ?>" required>
+                                                        </div>
+                                                    </div>
+
                                                     <?php if (!$isDomestic): ?>
                                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                         <div>
@@ -2235,6 +2264,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         passport_issue_month: '01',
                         passport_issue_year: String(y - 5),
                         email: '',
+                        country_code: 'NG',   // per-adult mobile (spec: every adult gives a mobile)
                         phone: ''
                     };
                 }
@@ -3199,11 +3229,17 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     }
 
                     for (const [paxKey, pax] of Object.entries(this.formData.passengers)) {
-                        if (pax.phone && !this.isValidPhoneNumber(guestComponent.primary_guest.country_code, pax.phone)) {
-                            this.showError(`Please enter a valid phone number for ${paxKey.replace('_', ' ')} matching the selected country code.`);
-                            this.submitting = false;
-                            this.showBookingLoader = false;
-                            return;
+                        // Each adult now has its OWN mobile + country_code (spec: every adult
+                        // gives a mobile). Validate the pax's phone against the pax's own
+                        // country code, falling back to the lead's if the pax has none.
+                        if (pax.phone) {
+                            const cc = pax.country_code || guestComponent.primary_guest.country_code;
+                            if (!this.isValidPhoneNumber(cc, pax.phone)) {
+                                this.showError(`Please enter a valid phone number for ${paxKey.replace('_', ' ')} matching the selected country code.`);
+                                this.submitting = false;
+                                this.showBookingLoader = false;
+                                return;
+                            }
                         }
                     }
 
