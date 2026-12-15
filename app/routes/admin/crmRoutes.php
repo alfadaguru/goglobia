@@ -176,6 +176,118 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
     require_once views . "includes/footer.php";
 });
 
+// ================================ SETTINGS ==================================
+// Canned replies (team answer snippets) + SLA policy (hours per priority). SLA
+// policy is stored in settings.crm_sla_policy JSON; canned replies in a table.
+$router->get(admin . '/crm/settings', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_settings', 'edit')) { header('Location: ' . root . admin . '/crm'); exit; }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+    $canned = [];
+    try { $canned = $db->select('crm_canned_replies', '*', ['ORDER' => ['id' => 'DESC'], 'LIMIT' => 200]) ?: []; } catch (\Throwable $e) {}
+    $sla = ['high' => 4, 'urgent' => 4, 'normal' => 24, 'low' => 72];
+    try {
+        $raw = $db->get('settings', ['crm_sla_policy'], ['id' => 1]);
+        if ($raw && !empty($raw['crm_sla_policy'])) { $j = json_decode((string) $raw['crm_sla_policy'], true); if (is_array($j)) { $sla = array_merge($sla, $j); } }
+    } catch (\Throwable $e) { /* column may not exist yet — defaults shown */ }
+    $crmSettings = ['canned' => $canned, 'sla' => $sla, 'csrf' => class_exists('CSRF') ? CSRF::getToken() : ''];
+    $title = 'CRM Settings';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/settings.php";
+    require_once views . "includes/footer.php";
+});
+
+$router->post(admin . '/crm/settings/canned/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+    $id = (int) ($_POST['id'] ?? 0);
+    $title = mb_substr(trim((string) ($_POST['title'] ?? '')), 0, 120);
+    $body  = (string) ($_POST['body'] ?? '');
+    if ($title !== '' && $body !== '') {
+        try {
+            if ($id > 0) { $db->update('crm_canned_replies', ['title' => $title, 'body' => $body], ['id' => $id]); }
+            else { $db->insert('crm_canned_replies', ['title' => $title, 'body' => $body, 'created_at' => date('Y-m-d H:i:s')]); }
+            $_SESSION['message'] = ['type' => 'success', 'text' => 'Canned reply saved.'];
+        } catch (\Throwable $e) { error_log('[crm] canned save: ' . $e->getMessage()); }
+    }
+    header('Location: ' . root . admin . '/crm/settings'); exit;
+});
+
+$router->post(admin . '/crm/settings/canned/delete', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    $id = (int) ($_POST['id'] ?? 0);
+    if ($id > 0) { try { $db->delete('crm_canned_replies', ['id' => $id]); } catch (\Throwable $e) {} }
+    header('Location: ' . root . admin . '/crm/settings'); exit;
+});
+
+$router->post(admin . '/crm/settings/sla/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    // Self-heal the settings column (idempotent).
+    try {
+        $has = $db->query("SHOW COLUMNS FROM `settings` LIKE 'crm_sla_policy'")->fetchAll();
+        if (!$has) { $db->query("ALTER TABLE `settings` ADD COLUMN `crm_sla_policy` TEXT DEFAULT NULL"); }
+    } catch (\Throwable $e) { error_log('[crm] sla col: ' . $e->getMessage()); }
+    $pol = [];
+    foreach (['high', 'urgent', 'normal', 'low'] as $p) {
+        $v = (int) ($_POST['sla_' . $p] ?? 0);
+        if ($v > 0) { $pol[$p] = $v; }
+    }
+    try { $db->update('settings', ['crm_sla_policy' => json_encode($pol)], ['id' => 1]); $_SESSION['message'] = ['type' => 'success', 'text' => 'SLA policy saved.']; }
+    catch (\Throwable $e) { error_log('[crm] sla save: ' . $e->getMessage()); }
+    header('Location: ' . root . admin . '/crm/settings'); exit;
+});
+
+// Canned replies as JSON (for the case reply composer to pull).
+$router->get(admin . '/crm/canned/list', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (!admin_can($db, 'crm_inbox', 'view') && !admin_can($db, 'crm_email', 'view')) { echo json_encode([]); return; }
+    try { echo json_encode($db->select('crm_canned_replies', ['id', 'title', 'body'], ['ORDER' => ['title' => 'ASC'], 'LIMIT' => 200]) ?: []); }
+    catch (\Throwable $e) { echo json_encode([]); }
+});
+
+// ================================ CONTACT 360 ===============================
+// Everything about one contact (keyed by email): their cases, conversations,
+// email threads, tickets and bookings — the 360° history on one page.
+$router->get(admin . '/crm/contact', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_contacts', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
+    if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+
+    $email = strtolower(trim((string) ($_GET['email'] ?? '')));
+    $c = ['email' => $email, 'name' => '', 'phone' => '', 'user_id' => ''];
+    $cases = $convos = $emails = $tickets = $bookings = [];
+    if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        try {
+            $u = $db->get('users', ['user_id', 'first_name', 'last_name', 'phone'], ['email' => $email]);
+            if ($u) {
+                $c['user_id'] = (string) $u['user_id'];
+                $c['name'] = trim(((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? '')));
+                $c['phone'] = (string) ($u['phone'] ?? '');
+            }
+        } catch (\Throwable $e) {}
+        try { $cases = $db->select('crm_cases', ['case_ref', 'channel', 'status', 'resolved_at', 'created_at', 'conv_id'], ['contact_email' => $email, 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
+        try { $emails = $db->select('crm_email_messages', ['direction', 'subject', 'from_email', 'sent_at', 'created_at', 'case_ref'], ['OR' => ['from_email' => $email, 'to_email' => $email], 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
+        try { $tickets = $db->select('tickets', ['ticket_id', 'subject', 'status', 'priority', 'date', 'assigned_to'], ['AND' => ['user_id' => $c['user_id'] ?: '__none__', 'type' => 'parent'], 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
+        try { $bookings = $db->select('bookings', ['invoice_id', 'module', 'booking_status', 'payment_status', 'created_at'], ['email' => $email, 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
+        if (!empty($c['user_id'])) {
+            try { $convos = $db->select('gia_conversations', ['id', 'channel', 'last_message', 'last_at', 'case_ref'], ['user_id' => $c['user_id'], 'ORDER' => ['last_at' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
+        }
+    }
+    $crmContact = compact('c', 'cases', 'convos', 'emails', 'tickets', 'bookings');
+    $title = 'Contact 360';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/contact.php";
+    require_once views . "includes/footer.php";
+});
+
 // ================================ EMAIL: MAILBOX ADMIN ======================
 // Where the admin adds + configures shared mailboxes (one username+password used
 // for IMAP pull AND SMTP send), routes each to a team, picks notified roles, and

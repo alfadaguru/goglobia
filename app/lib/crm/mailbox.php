@@ -47,6 +47,14 @@ if (!function_exists('crm_mailbox_ensure_schema')) {
             UNIQUE KEY `uq_email` (`email`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        $ddl("CREATE TABLE IF NOT EXISTS `crm_canned_replies` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `title` VARCHAR(120) NOT NULL,
+            `body` MEDIUMTEXT NOT NULL,
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         $ddl("CREATE TABLE IF NOT EXISTS `crm_email_messages` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `mailbox_id` INT NOT NULL,

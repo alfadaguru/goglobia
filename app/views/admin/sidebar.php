@@ -455,12 +455,13 @@ $adminMenu = array_merge($adminMenu, [
             ['name' => 'Live Chat Desk', 'icon' => 'headset_mic', 'url' => root.admin.'/support/desk'],
             ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm/email/settings'],
             ['name' => 'Tickets', 'icon' => 'confirmation_number', 'url' => root.admin.'/support/tickets'],
-            ['name' => 'Contacts', 'icon' => 'contacts', 'url' => root.admin.'/support/users'],
+            ['name' => 'Contacts', 'icon' => 'contacts', 'url' => root.admin.'/crm/contact'],
             ['name' => 'Campaigns', 'icon' => 'campaign', 'url' => root.admin.'/support/campaigns'],
             ['name' => 'Conversion', 'icon' => 'trending_up', 'url' => root.admin.'/support/conversion'],
             ['name' => 'GIA controls', 'icon' => 'smart_toy', 'url' => root.admin.'/gia'],
             ['name' => 'GIA channels', 'icon' => 'hub', 'url' => root.admin.'/gia/channels'],
             ['name' => 'Export leads (CSV)', 'icon' => 'download', 'url' => root.admin.'/gia/leads/export'],
+            ['name' => 'Settings', 'icon' => 'tune', 'url' => root.admin.'/crm/settings'],
         ]
     ],
     // ===================== EMPLOYEES — GoGlobia's OWN internal staff =========
@@ -512,6 +513,9 @@ if (function_exists('admin_can')) {
             // Unified CRM (Phase A): the Overview gates on crm_dashboard (aliases to
             // support_dashboard). Its sub-links point at existing /support|/gia paths
             // which match their own rules below, so they stay correctly gated.
+            '#^/crm/settings#'          => 'crm_settings',
+            '#^/crm/contact#'           => 'crm_contacts',
+            '#^/crm/email#'             => 'crm_email_admin',
             '#^/crm(/|$)#'               => 'crm_dashboard',
             '#^/support/desk#'           => 'support_desk',
             '#^/support/tickets#'        => 'support_tickets',

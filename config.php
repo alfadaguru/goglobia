@@ -598,7 +598,9 @@ try {
         // v27: help-desk gaps — tickets gets assigned_to/_at, resolved_by/_at,
         //      status_changed_by/_at, sla_breached_at + 'resolved' status enum
         //      member (ensureSupportTicketExtSchema). Re-run once on deploy.
-        define('APP_SCHEMA_ENSURE_VERSION', 27);
+        // v28: Care CRM pages — crm_canned_replies table (crm_mailbox_ensure_schema)
+        //      + settings.crm_sla_policy (lazy). Re-run once on deploy.
+        define('APP_SCHEMA_ENSURE_VERSION', 28);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);
