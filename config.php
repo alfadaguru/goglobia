@@ -600,7 +600,9 @@ try {
         //      member (ensureSupportTicketExtSchema). Re-run once on deploy.
         // v28: Care CRM pages — crm_canned_replies table (crm_mailbox_ensure_schema)
         //      + settings.crm_sla_policy (lazy). Re-run once on deploy.
-        define('APP_SCHEMA_ENSURE_VERSION', 28);
+        // v29: widen crm_email_messages.direction VARCHAR(4)->(8) — (4) silently
+        //      truncated 'draft' -> 'draf' in non-strict MySQL, breaking drafts.
+        define('APP_SCHEMA_ENSURE_VERSION', 29);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

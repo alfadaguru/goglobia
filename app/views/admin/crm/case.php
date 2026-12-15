@@ -79,12 +79,19 @@ $actLabel = [
         </div>
       <?php endforeach; ?>
 
-      <?php if (!empty($d['can_email']) && !empty($d['reply_to'])): ?>
+      <?php if (!empty($d['can_email']) && !empty($d['reply_to'])): $dft = $d['draft'] ?? ['subject' => '', 'body' => '']; ?>
         <div class="border-t border-gray-100 pt-3 mt-3">
-          <input id="crm-em-subject" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-2" placeholder="Subject (Re: …)">
-          <textarea id="crm-em-body" rows="3" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Reply to <?= htmlspecialchars((string) $d['reply_to']) ?>…"></textarea>
+          <div class="flex items-center gap-2 mb-2">
+            <select id="crm-em-canned" class="border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-600">
+              <option value="">Insert canned reply…</option>
+            </select>
+            <?php if (!empty($dft['body'])): ?><span class="text-[11px] text-violet-600">Draft restored</span><?php endif; ?>
+          </div>
+          <input id="crm-em-subject" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-2" placeholder="Subject (Re: …)" value="<?= htmlspecialchars((string) $dft['subject']) ?>">
+          <textarea id="crm-em-body" rows="3" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Reply to <?= htmlspecialchars((string) $d['reply_to']) ?>…"><?= htmlspecialchars((string) $dft['body']) ?></textarea>
           <div class="flex items-center gap-3 mt-2">
             <button id="crm-em-send" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#6D4AE0">Send reply</button>
+            <button id="crm-em-draft" type="button" class="text-sm font-semibold px-4 py-2 rounded-lg border border-gray-200 text-gray-700">Save draft</button>
             <span id="crm-em-result" class="text-sm"></span>
           </div>
         </div>
@@ -137,11 +144,44 @@ $actLabel = [
   });
 })();
 
-// Email reply
+// Email reply + canned replies + draft
 (function () {
   var send = document.getElementById('crm-em-send');
   if (!send) { return; }
   var out = document.getElementById('crm-em-result');
+  var bodyEl = document.getElementById('crm-em-body');
+  var subjEl = document.getElementById('crm-em-subject');
+  var csrf = <?= json_encode((string) ($d['csrf'] ?? '')) ?>;
+  var ref = <?= json_encode((string) $ref) ?>;
+
+  // Load canned replies into the picker; inserting appends to the body.
+  var picker = document.getElementById('crm-em-canned');
+  if (picker) {
+    fetch('<?= root.admin ?>/crm/canned/list').then(function (r) { return r.json(); }).then(function (list) {
+      (list || []).forEach(function (c) {
+        var o = document.createElement('option'); o.value = c.id; o.textContent = c.title; o._body = c.body; picker.appendChild(o);
+      });
+    }).catch(function () {});
+    picker.addEventListener('change', function () {
+      var opt = picker.options[picker.selectedIndex];
+      if (opt && opt._body) { bodyEl.value = (bodyEl.value ? bodyEl.value + '\n\n' : '') + opt._body; }
+      picker.value = '';
+    });
+  }
+
+  // Save draft
+  var draftBtn = document.getElementById('crm-em-draft');
+  if (draftBtn) draftBtn.addEventListener('click', function () {
+    var fd = new FormData();
+    fd.append('csrf_token', csrf); fd.append('case_ref', ref);
+    fd.append('subject', subjEl.value || ''); fd.append('body', bodyEl.value || '');
+    out.textContent = 'Saving…'; out.style.color = '#6B6B76';
+    fetch('<?= root.admin ?>/crm/email/draft', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { out.textContent = (j && j.message) || '—'; out.style.color = (j && j.ok) ? '#1F9D6B' : '#B4232A'; })
+      .catch(function () { out.textContent = 'Network error.'; out.style.color = '#B4232A'; });
+  });
+
   send.addEventListener('click', function () {
     var body = (document.getElementById('crm-em-body').value || '').trim();
     if (!body) { out.textContent = 'Write a reply first.'; out.style.color = '#B4232A'; return; }

@@ -155,17 +155,22 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
     // Email thread for this case (if any) + whether the viewer may reply by email.
     $emails = [];
     $replyTo = '';
+    $draft = ['subject' => '', 'body' => ''];
     if ($case && !empty($case['case_ref'])) {
         try {
+            // Exclude drafts from the displayed thread (direction in/out only).
             $emails = $db->select('crm_email_messages', ['direction', 'from_email', 'to_email', 'subject', 'body_text', 'staff_id', 'sent_at', 'created_at'],
-                ['case_ref' => $case['case_ref'], 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 100]) ?: [];
+                ['AND' => ['case_ref' => $case['case_ref'], 'direction' => ['in', 'out']], 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 100]) ?: [];
             $lastIn = $db->get('crm_email_messages', ['from_email'], ['AND' => ['case_ref' => $case['case_ref'], 'direction' => 'in'], 'ORDER' => ['id' => 'DESC']]);
             if ($lastIn) { $replyTo = (string) $lastIn['from_email']; }
+            // This staff's saved draft for the case, if any.
+            $dr = $db->get('crm_email_messages', ['subject', 'body_text'], ['AND' => ['case_ref' => $case['case_ref'], 'direction' => 'draft', 'staff_id' => $me]]);
+            if ($dr) { $draft = ['subject' => (string) ($dr['subject'] ?? ''), 'body' => (string) ($dr['body_text'] ?? '')]; }
         } catch (\Throwable $e) { error_log('[crm] case emails: ' . $e->getMessage()); }
     }
     $crmCase = [
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
-        'emails' => $emails, 'reply_to' => $replyTo,
+        'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
@@ -415,7 +420,51 @@ $router->post(admin . '/crm/email/reply', function () use ($SECURE, $db) {
     if (!$mb) { echo json_encode(['ok' => false, 'message' => 'No mailbox linked to this case.']); return; }
 
     $res = crm_mailbox_send_reply($db, $mb, $caseRef, $to, $subject, $body, $me);
+    // On a successful send, clear this staff's saved draft for the case.
+    if (!empty($res['ok'])) {
+        try { $db->delete('crm_email_messages', ['AND' => ['case_ref' => $caseRef, 'direction' => 'draft', 'staff_id' => $me]]); } catch (\Throwable $e) {}
+    }
     echo json_encode($res);
+});
+
+// POST save a draft reply for a case (one draft per case+staff; upsert). Lets an
+// agent save a half-written email and come back to it.
+$router->post(admin . '/crm/email/draft', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_email', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+    $caseRef = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $body    = (string) ($_POST['body'] ?? '');
+    $subject = trim((string) ($_POST['subject'] ?? ''));
+    $me      = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($caseRef === '' || $me === '') { echo json_encode(['ok' => false, 'message' => 'Missing case.']); return; }
+    try {
+        // Resolve the mailbox from the case's inbound mail (for later send-from).
+        $mbId = 0;
+        $last = $db->get('crm_email_messages', ['mailbox_id'], ['AND' => ['case_ref' => $caseRef, 'direction' => 'in'], 'ORDER' => ['id' => 'DESC']]);
+        if ($last) { $mbId = (int) $last['mailbox_id']; }
+        // One draft per (case, staff): update if present else insert.
+        $existing = $db->get('crm_email_messages', ['id'], ['AND' => ['case_ref' => $caseRef, 'direction' => 'draft', 'staff_id' => $me]]);
+        if ($body === '') {
+            // Empty body = discard the draft.
+            if ($existing) { $db->delete('crm_email_messages', ['id' => (int) $existing['id']]); }
+            echo json_encode(['ok' => true, 'message' => 'Draft cleared.']); return;
+        }
+        if ($existing) {
+            $db->update('crm_email_messages', ['body_text' => $body, 'subject' => mb_substr($subject, 0, 512), 'created_at' => date('Y-m-d H:i:s')], ['id' => (int) $existing['id']]);
+        } else {
+            $db->insert('crm_email_messages', [
+                'mailbox_id' => $mbId, 'case_ref' => $caseRef, 'direction' => 'draft',
+                'subject' => mb_substr($subject, 0, 512), 'body_text' => $body,
+                'staff_id' => $me, 'created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        echo json_encode(['ok' => true, 'message' => 'Draft saved.']);
+    } catch (\Throwable $e) { error_log('[crm] draft save: ' . $e->getMessage()); echo json_encode(['ok' => false, 'message' => 'Could not save draft.']); }
 });
 
 // POST resolve a case — stamps resolved_by + resolved_at + logs the participant.

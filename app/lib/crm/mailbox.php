@@ -59,7 +59,7 @@ if (!function_exists('crm_mailbox_ensure_schema')) {
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `mailbox_id` INT NOT NULL,
             `case_ref` VARCHAR(20) DEFAULT NULL,
-            `direction` VARCHAR(4) NOT NULL DEFAULT 'in',
+            `direction` VARCHAR(8) NOT NULL DEFAULT 'in',
             `message_id` VARCHAR(255) DEFAULT NULL,
             `in_reply_to` VARCHAR(255) DEFAULT NULL,
             `from_email` VARCHAR(255) DEFAULT NULL,
@@ -76,6 +76,17 @@ if (!function_exists('crm_mailbox_ensure_schema')) {
             KEY `idx_case` (`case_ref`),
             KEY `idx_mailbox` (`mailbox_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        // Widen `direction` on EXISTING installs (it shipped VARCHAR(4), which
+        // silently truncates 'draft' -> 'draf' in non-strict MySQL). Idempotent:
+        // only ALTERs when still too narrow, and repairs any already-truncated rows.
+        try {
+            $col = $db->query("SHOW COLUMNS FROM `crm_email_messages` LIKE 'direction'")->fetch(\PDO::FETCH_ASSOC);
+            if ($col && preg_match('/varchar\((\d+)\)/i', (string) ($col['Type'] ?? ''), $m) && (int) $m[1] < 8) {
+                $db->query("ALTER TABLE `crm_email_messages` MODIFY COLUMN `direction` VARCHAR(8) NOT NULL DEFAULT 'in'");
+                $db->query("UPDATE `crm_email_messages` SET `direction`='draft' WHERE `direction`='draf'");
+            }
+        } catch (\Throwable $e) { error_log('crm_mailbox_ensure_schema direction widen: ' . $e->getMessage()); }
     }
 }
 
