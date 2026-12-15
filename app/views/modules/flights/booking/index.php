@@ -1566,9 +1566,9 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                 <span x-show="!submitting" class="material-symbols-outlined">lock</span>
                                 <span x-show="submitting"
                                     class="material-symbols-outlined animate-spin">progress_activity</span>
-                                <span x-show="!submitting && !fareExpired"><?= T::confirm ?> <?= T::booking ?></span>
+                                <span x-show="!submitting && !fareExpired">Pay Now</span>
                                 <span x-show="!submitting && fareExpired">Fare expired — search again</span>
-                                <span x-show="submitting"><?= T::processing ?>...</span>
+                                <span x-show="submitting">Opening payment…</span>
                             </button>
 
                             <?php if ($holdSupported): ?>
@@ -3146,7 +3146,13 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                 }
 
                 this.submitting = true;
-                this.showBookingLoader = true;
+                // NO full-page "Processing… Do Not Refresh" overlay on the flights
+                // one-screen flow — the Pay Now button shows its own "Opening payment…"
+                // spinner and the Paystack popup opens right here. The shared
+                // showBookingLoader overlay (used by other modules that do a long server
+                // round-trip) is deliberately left OFF so the customer is never bounced
+                // to a processing/refresh screen. (Owner's explicit one-screen flow.)
+                this.showBookingLoader = false;
 
                 try {
                     const csrfToken = document.querySelector('input[name="csrf_token"]')?.value;
@@ -3431,27 +3437,31 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                 console.error('hold error:', e);
                             }
                         }
-                        if (data.countdown) {
-                            this.showCountdownRedirect(data.redirect_url || '<?= root ?>invoice/flights/' + data.invoice_id);
-                        } else if (!this.holdMode && data.invoice_id && await this.tryInlinePay(data.invoice_id)) {
-                            // One-page checkout: the Paystack popup opened in place (or a
-                            // fallback navigation was scheduled). Don't also redirect.
-                            // CLEAR the full-screen "Processing… Do Not Refresh" overlay —
-                            // it was raised at submit (line ~3029) and every other branch
-                            // drops it, but this inline-popup branch used to leave it up at
-                            // z-9999 BEHIND the popup, so after clicking Pay the customer
-                            // was stuck staring at the loading screen (and if they dismissed
-                            // the popup, a frozen "Do Not Refresh" page). The popup itself is
-                            // the payment UI now; the loader must go.
-                            this.showBookingLoader = false;
-                            this.showSuccess('<?= T::booking ?> <?= T::confirmed ?>! <?= defined('T::opening_payment') ? T::opening_payment : 'Opening secure payment…' ?>');
-                        } else {
-                            this.showSuccess(this.holdMode
-                                ? 'Fare held! Redirecting to your booking...'
-                                : '<?= T::booking ?> <?= T::confirmed ?>! <?= T::redirecting ?>...');
+                        if (this.holdMode) {
+                            // Book-on-hold: the fare was reserved (no payment). This is the
+                            // one place we move the user on — to their held booking.
+                            this.showSuccess('Fare held! Taking you to your booking…');
                             setTimeout(() => {
                                 window.location.href = data.redirect_url || '<?= root ?>invoice/flights/' + data.invoice_id;
-                            }, 2000);
+                            }, 1200);
+                        } else if (data.invoice_id) {
+                            // ONE-SCREEN checkout: open the Paystack popup right here. The
+                            // full-page loader is dropped the moment the popup opens (inside
+                            // tryInlinePay), so there is NO "Processing… Do Not Refresh" page.
+                            // If the popup CANNOT open, tryInlinePay returns false and has
+                            // already shown an inline error — we simply stay on this screen so
+                            // the customer can fix it and tap Pay Now again. We NEVER navigate
+                            // to a separate invoice/processing page (owner's explicit flow).
+                            const opened = await this.tryInlinePay(data.invoice_id);
+                            if (opened) {
+                                this.showBookingLoader = false;
+                                this.showSuccess('<?= defined('T::opening_payment') ? T::opening_payment : 'Opening secure payment…' ?>');
+                            } else {
+                                this.showBookingLoader = false; // error already surfaced inline by tryInlinePay
+                            }
+                        } else {
+                            this.showBookingLoader = false;
+                            this.showError('Something went wrong preparing your payment. Please tap Pay Now again.');
                         }
                     } else {
                         this.showBookingLoader = false;
@@ -3539,29 +3549,34 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                             'Accept': 'application/json'
                         },
                         body: form.toString(),
-                        // 'manual' → a server 302 does NOT get silently followed (which
-                        // would swallow the redirect and strand the customer). An opaque
-                        // redirect response means "go to the invoice page".
+                        // Follow redirects normally; we read the JSON body ourselves. We
+                        // deliberately do NOT bounce the whole page to the invoice on a
+                        // redirect — the owner's flow is ONE screen: the popup opens here,
+                        // and any problem is shown inline so the user can retry in place.
                         redirect: 'manual'
                     });
-                    // A raw redirect (opaque/302) → the server bounced us; go to invoice.
+                    // A raw redirect (opaque/302) → the server wants the invoice page, but
+                    // we keep the user HERE. Surface it inline instead of navigating away.
                     if (res.type === 'opaqueredirect' || res.status === 0 || (res.status >= 300 && res.status < 400)) {
-                        window.location.href = invoiceUrl;
-                        return true;
+                        this.showBookingLoader = false;
+                        this.showError('We couldn\'t open the payment window just now. Please check your details and tap Pay Now again.');
+                        return false;
                     }
                     const data = await res.json().catch(() => null);
-                    // A money-guard block comes back as {status:false, message, redirect}:
-                    // show nothing fancy — just land on the invoice page (which renders the
-                    // payment_notice) so the customer sees the reason. NEVER a dead spinner.
+                    // A money-guard block comes back as {status:false, message, redirect}.
+                    // Show the reason INLINE and stay on the one screen — never navigate to
+                    // a separate invoice/processing page (the owner's explicit flow).
                     if (!data || !data.status || !data.access_code) {
-                        if (data && data.authorization_url) { window.location.href = data.authorization_url; return true; }
-                        window.location.href = (data && data.redirect) ? data.redirect : invoiceUrl;
-                        return true;
+                        this.showBookingLoader = false;
+                        this.showError((data && data.message) ? data.message
+                            : 'We couldn\'t open the payment window just now. Please try again.');
+                        return false;
                     }
                     this.loadPaystackInline((err) => {
                         if (err || !window.PaystackPop) {
-                            if (data.authorization_url) { window.location.href = data.authorization_url; return; }
-                            window.location.href = invoiceUrl;
+                            // Paystack's script didn't load — stay put and let them retry.
+                            this.showBookingLoader = false;
+                            this.showError('The secure payment window could not load. Please check your connection and tap Pay Now again.');
                             return;
                         }
                         try {
@@ -3570,25 +3585,31 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                             // the moment the hold expires (onFareExpired). The remaining
                             // time on the one clock IS the payment window.
                             this._paystackPopup = popup;
+                            // Popup is the payment UI now — drop the full-page loader so the
+                            // customer never sees a "Processing… Do Not Refresh" screen.
+                            this.showBookingLoader = false;
                             popup.resumeTransaction(data.access_code, {
+                                // SUCCESS is the only case we navigate — to the paid
+                                // confirmation/callback. Everything else stays on this screen.
                                 onSuccess: () => { this._paystackPopup = null; window.location.href = data.callback_url || invoiceUrl; },
-                                onCancel:  () => { this._paystackPopup = null; window.location.href = invoiceUrl; },
+                                onCancel:  () => { this._paystackPopup = null; this.showBookingLoader = false; },  // user closed the popup — stay here, let them retry
                                 onError:   () => {
                                     this._paystackPopup = null;
-                                    if (data.authorization_url) { window.location.href = data.authorization_url; return; }
-                                    window.location.href = invoiceUrl;
+                                    this.showBookingLoader = false;
+                                    this.showError('The payment did not go through. Please try again.');
                                 }
                             });
                         } catch (e) {
-                            if (data.authorization_url) { window.location.href = data.authorization_url; return; }
-                            window.location.href = invoiceUrl;
+                            this.showBookingLoader = false;
+                            this.showError('We couldn\'t open the payment window. Please tap Pay Now again.');
                         }
                     });
                     return true;
                 } catch (e) {
                     console.error('[PAYLOG] flight inline pay error', e);
-                    window.location.href = invoiceUrl;
-                    return true;
+                    this.showBookingLoader = false;
+                    this.showError('Network error. Please try again.');
+                    return false;
                 }
             },
 
