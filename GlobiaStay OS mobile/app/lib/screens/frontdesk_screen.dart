@@ -1,0 +1,214 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/theme.dart';
+import '../data/models.dart';
+import '../state/providers.dart';
+import 'widgets.dart';
+import 'reservation_detail_screen.dart';
+import 'reservations_screen.dart';
+import 'walkin_screen.dart';
+
+/// Phase 2 — the front-desk "run the day" board: today's KPIs + arrivals /
+/// departures / in-house. Opened from a property; reads only in this phase.
+class FrontDeskScreen extends ConsumerWidget {
+  final int stayId;
+  final String hotelName;
+  const FrontDeskScreen({super.key, required this.stayId, required this.hotelName});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Pin the active property so the overview/reservations providers scope to it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (ref.read(activeStayProvider) != stayId) {
+        ref.read(activeStayProvider.notifier).state = stayId;
+      }
+    });
+    final overview = ref.watch(overviewProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Text('Front desk'),
+            Text(hotelName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: GsColors.ink3, fontWeight: FontWeight.w400)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'All reservations',
+            icon: const Icon(Icons.receipt_long_outlined, size: 22),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => ReservationsScreen(stayId: stayId, hotelName: hotelName))),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => WalkInScreen(stayId: stayId, hotelName: hotelName))),
+        backgroundColor: GsColors.brand,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.person_add_alt_1),
+        label: const Text('Walk-in'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(overviewProvider);
+          await ref.read(overviewProvider.future);
+        },
+        child: overview.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => _error(context, ref, e.toString()),
+          data: (o) => ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _kpiGrid(o),
+              const SizedBox(height: 20),
+              _sectionHeader(context, stayId, hotelName, 'Arrivals', o.arrivals, Icons.login),
+              ..._list(context, o.arrivalsList, emptyLabel: 'No arrivals due today.'),
+              const SizedBox(height: 16),
+              _sectionHeader(context, stayId, hotelName, 'Departures', o.departures, Icons.logout),
+              ..._list(context, o.departuresList, emptyLabel: 'No departures today.'),
+              const SizedBox(height: 16),
+              _sectionHeader(context, stayId, hotelName, 'In-house', o.inHouse, Icons.hotel),
+              ..._list(context, o.inHouseList, emptyLabel: 'No guests in-house tonight.'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _kpiGrid(FrontDeskOverview o) {
+    final tiles = [
+      _Kpi('Arrivals', '${o.arrivals}', Icons.login, GsColors.brand),
+      _Kpi('Departures', '${o.departures}', Icons.logout, const Color(0xFF7c3aed)),
+      _Kpi('In-house', '${o.inHouse}', Icons.hotel, GsColors.ok),
+      _Kpi('Occupancy', '${o.occupancyPct}%', Icons.donut_large, GsColors.warn),
+    ];
+    return Column(children: [
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.9,
+        children: tiles.map((t) => _kpiTile(t)).toList(),
+      ),
+      const SizedBox(height: 10),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Text('${o.available} of ${o.sellable} rooms available · ${o.held} held',
+            style: const TextStyle(fontSize: 12.5, color: GsColors.ink3)),
+      ),
+    ]);
+  }
+
+  Widget _kpiTile(_Kpi t) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: GsColors.paper,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: GsColors.line),
+        ),
+        child: Row(children: [
+          Container(
+            width: 38, height: 38,
+            decoration: BoxDecoration(color: t.color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+            child: Icon(t.icon, color: t.color, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(t.value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: GsColors.ink)),
+                Text(t.label, style: const TextStyle(fontSize: 12, color: GsColors.ink3)),
+              ],
+            ),
+          ),
+        ]),
+      );
+
+  Widget _sectionHeader(BuildContext context, int stayId, String name, String title, int n, IconData icon) => Padding(
+        padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+        child: Row(children: [
+          Icon(icon, size: 18, color: GsColors.ink3),
+          const SizedBox(width: 8),
+          Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: GsColors.ink)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(color: GsColors.brandWash, borderRadius: BorderRadius.circular(999)),
+            child: Text('$n', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GsColors.brand700)),
+          ),
+        ]),
+      );
+
+  List<Widget> _list(BuildContext context, List<ResvSummary> items, {required String emptyLabel}) {
+    if (items.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
+          child: Text(emptyLabel, style: const TextStyle(fontSize: 13.5, color: GsColors.ink3)),
+        ),
+      ];
+    }
+    return items.map((r) => _resvRow(context, r)).toList();
+  }
+
+  Widget _resvRow(BuildContext context, ResvSummary r) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => ReservationDetailScreen(invoiceId: r.invoiceId))),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(r.guestName,
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: GsColors.ink)),
+                    const SizedBox(height: 2),
+                    Text('${fmtDate(r.checkin)} → ${fmtDate(r.checkout)} · ${r.adults}+${r.children} · ${fmtMoney(r.amount, r.currency)}',
+                        style: const TextStyle(fontSize: 12.5, color: GsColors.ink3)),
+                    const SizedBox(height: 7),
+                    Row(children: [StayStateChip(r), const SizedBox(width: 6), PayChip(r.paymentStatus)]),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: GsColors.ink3),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _error(BuildContext context, WidgetRef ref, String msg) => ListView(children: [
+        const SizedBox(height: 80),
+        const Icon(Icons.wifi_off, size: 44, color: GsColors.ink3),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 30),
+          child: Text(msg, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: GsColors.ink2)),
+        ),
+        const SizedBox(height: 14),
+        Center(child: OutlinedButton(onPressed: () => ref.invalidate(overviewProvider), child: const Text('Try again'))),
+      ]);
+}
+
+class _Kpi {
+  final String label, value;
+  final IconData icon;
+  final Color color;
+  _Kpi(this.label, this.value, this.icon, this.color);
+}

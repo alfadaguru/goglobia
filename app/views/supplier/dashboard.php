@@ -2,11 +2,16 @@
 
 <div class="max-w-6xl mx-auto px-4 py-8 space-y-6">
 
-  <!-- Header -->
+  <!-- Header — GlobiaStay OS branding -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div>
-      <h1 class="text-2xl font-bold text-gray-900">Supplier Dashboard</h1>
-      <p class="text-sm text-gray-600">
+      <div class="flex items-center gap-2">
+        <h1 class="text-2xl font-bold tracking-tight text-gray-900">GlobiaStay&nbsp;OS</h1>
+        <span class="text-xs font-semibold text-primary-700 bg-primary-50 px-2 py-0.5 rounded-full">by GoGlobia</span>
+      </div>
+      <p class="text-sm font-medium text-primary-700 mt-0.5">One Platform. Every Property. Total Control.</p>
+      <p class="text-xs text-gray-500 mt-0.5">Hospitality PMS · ERP · POS · Channel Manager · AI</p>
+      <p class="text-sm text-gray-600 mt-2">
         Welcome back, <?= htmlspecialchars(trim(($supplier['first_name'] ?? '') . ' ' . ($supplier['last_name'] ?? ''))) ?>.
       </p>
     </div>
