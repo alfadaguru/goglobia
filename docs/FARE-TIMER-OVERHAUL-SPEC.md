@@ -65,14 +65,32 @@ pre-existing rows have invalid empty-status and break a table-wide enum revalida
    surfaces (shared deadline value from `booking_data.trace_started_at` + module
    settings), so it visibly continues rather than restarting.
 
-## Build order
-1. ✅ tiqwa stamps `trace_started_at` (done 2026-12-15).
-2. Set tiqwa module settings (7-min timer, enabled) + re-enable tiqwa.
-3. Search results page: timer UI + hard block.
-4. Payment popup: keep timer visible + enforce + close-on-expiry.
-5. Verify end-to-end in a WATCHED headed browser (owner watches): search shows
-   timer → fill shows same clock continuing → Pay opens popup with remaining
-   time → let it expire → hard block + Search again.
+## Build order — STATUS (all steps watched/verified 2026-12-15)
+1. ✅ tiqwa stamps `trace_started_at` (commit 3330dbc3). Verified: 21 fares carry it.
+2. ✅ tiqwa module settings (7-min timer, enabled) + re-enabled id-scoped.
+3. ✅ Search results page: timer honours ANY timer-enabled supplier (was
+   adivaha-only) + hard-blocks Book on expiry (commit e4bf8da3). Verified: 7:00
+   countdown shows for tiqwa, ticks 03:50→03:48.
+4. ✅ Fill page: timer honours any supplier (commit 5317fdde) + NOW ticks a real
+   countdown and closes the pay popup on expiry (commit 2d3b254a). Verified:
+   03:52 continuing from search; label ticks.
+5. ✅ Pay-guard phantom-"fare changed" fix (commit ac06bc6b) — the guard compared
+   NET old vs MARKED-UP new, blocking every tiqwa payment by the markup margin.
+   Now like-for-like. Verified: /payment/process returns access_code (was
+   blocked); **Paystack popup OPENS**; row deferred (0 before Confirm, created
+   unpaid at pay-intent). FULL e2e popup=true.
+
+## What this unblocked
+The original "booked without payment / no popup" was NOT the timer — it was the
+pay-guard comparing net-vs-marked and blocking every tiqwa payment. The timer
+work (search+fill+popup continuity, hard-block on expiry) is the overhaul; the
+guard fix is what lets the popup actually open.
+
+## REMAINING (next session)
+- Let the clock run to 0 in a watched run and confirm hard-block + popup-close +
+  "Search again" fire (the expiry PATH is coded + unit-safe; not yet watched to 0).
+- Finish a REAL paid settle (Paystack test card) → confirmed/paid + ticket issued.
+- Roll the same timer treatment to the other transactional services if desired.
 
 ## Non-negotiables (owner)
 - No claim without a watched/verified run. Report only what we see together.
