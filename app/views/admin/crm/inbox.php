@@ -1,0 +1,63 @@
+<?php
+// app/views/admin/crm/inbox.php — unified CRM inbox (Phase B).
+// One queue across every channel; each row opens its Case. $crmInbox set by route.
+@$SECURE or die('Access Denied!');
+$d = $crmInbox ?? ['rows' => [], 'filter' => 'all', 'me' => '', 'can_edit' => false];
+$filters = [
+    'all' => 'All', 'unassigned' => 'Unassigned', 'mine' => 'Assigned to me',
+    'needs_human' => 'Needs human',
+    'channel:web' => 'Web', 'channel:whatsapp' => 'WhatsApp',
+    'channel:telegram' => 'Telegram', 'channel:messenger' => 'Messenger', 'channel:email' => 'Email',
+];
+$chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'messenger' => 'forum', 'email' => 'mail'];
+?>
+<div class="container my-4">
+  <div class="mb-4 flex items-center gap-3">
+    <span class="w-9 h-9 rounded-lg bg-violet-100 flex items-center justify-center"><span class="material-symbols-outlined text-violet-600">forum</span></span>
+    <div>
+      <h1 class="text-xl font-bold text-gray-900">Inbox</h1>
+      <p class="text-sm text-gray-500 mt-0.5">Every conversation, every channel — one queue.</p>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap gap-2 mb-4">
+    <?php foreach ($filters as $key => $label): $on = ($d['filter'] === $key) || ($d['filter'] === '' && $key === 'all'); ?>
+      <a href="<?= root.admin ?>/crm/inbox?filter=<?= urlencode($key) ?>"
+         class="text-xs font-medium px-3 py-1.5 rounded-full border <?= $on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-600 border-gray-200 hover:border-violet-300' ?>">
+        <?= htmlspecialchars($label) ?>
+      </a>
+    <?php endforeach; ?>
+  </div>
+
+  <div class="bg-white border border-gray-100 rounded-xl overflow-hidden">
+    <?php if (empty($d['rows'])): ?>
+      <div class="p-8 text-center text-sm text-gray-400">No conversations in this view.</div>
+    <?php else: foreach ($d['rows'] as $r):
+      $ch = (string) ($r['channel'] ?? 'web');
+      $icon = $chIcon[$ch] ?? 'chat_bubble';
+      $who = $r['channel_user_id'] ?: ($r['user_id'] ?: 'Guest');
+      $msg = trim((string) ($r['last_message'] ?? '')) ?: '(no message yet)';
+    ?>
+      <a href="<?= root.admin ?>/crm/case/<?= (int) $r['id'] ?>"
+         class="flex items-center gap-3 px-4 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50 transition">
+        <span class="material-symbols-outlined !text-[20px] text-gray-400 flex-shrink-0"><?= htmlspecialchars($icon) ?></span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-900 truncate"><?= htmlspecialchars((string) $who) ?></span>
+            <span class="text-[10px] uppercase tracking-wide text-gray-400"><?= htmlspecialchars($ch) ?></span>
+            <?php if (!empty($r['case_ref'])): ?>
+              <span class="text-[10px] font-mono text-violet-600 bg-violet-50 rounded px-1.5 py-0.5"><?= htmlspecialchars($r['case_ref']) ?></span>
+            <?php endif; ?>
+          </div>
+          <div class="text-xs text-gray-500 truncate"><?= htmlspecialchars(mb_strimwidth($msg, 0, 90, '…')) ?></div>
+        </div>
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <?php if (!empty($r['needs_human'])): ?><span class="text-[10px] font-semibold text-orange-700 bg-orange-100 rounded px-2 py-0.5">needs human</span><?php endif; ?>
+          <?php if (!empty($r['staff_active'])): ?><span class="text-[10px] font-semibold text-green-700 bg-green-100 rounded px-2 py-0.5">staff active</span><?php endif; ?>
+          <?php if (!empty($r['assigned_staff_id'])): ?><span class="material-symbols-outlined !text-[16px] text-gray-400" title="assigned">person</span><?php endif; ?>
+        </div>
+      </a>
+    <?php endforeach; endif; ?>
+  </div>
+  <p class="text-xs text-gray-400 mt-3">Showing up to 100 most-recent open conversations.</p>
+</div>

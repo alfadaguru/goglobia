@@ -10,7 +10,7 @@ $crm = $crm ?? [];
 // Tiles mirror the §4 menu groups. 'live' = reachable now (existing screen or this
 // phase); 'coming' = lands in a later phase. 'show' = the viewer's crm_* grant.
 $tiles = [
-    ['icon' => 'forum',               'name' => 'Inbox',        'blurb' => 'Every conversation — web, WhatsApp, Telegram, Messenger, email — in one queue.', 'url' => root.admin.'/support/desk',      'show' => !empty($crm['can_inbox']),     'state' => 'live'],
+    ['icon' => 'forum',               'name' => 'Inbox',        'blurb' => 'Every conversation — web, WhatsApp, Telegram, Messenger, email — in one queue.', 'url' => root.admin.'/crm/inbox',          'show' => !empty($crm['can_inbox']),     'state' => 'live'],
     ['icon' => 'mail',                'name' => 'Email',        'blurb' => 'Shared team mailboxes: read, assign and reply in-app.',                          'url' => root.admin.'/crm',                'show' => !empty($crm['can_email']),     'state' => 'coming'],
     ['icon' => 'confirmation_number', 'name' => 'Tickets',      'blurb' => 'Formal cases with SLA — reply, resolve, escalate.',                              'url' => root.admin.'/support/tickets',    'show' => !empty($crm['can_tickets']),   'state' => 'live'],
     ['icon' => 'contacts',            'name' => 'Contacts',     'blurb' => 'Customers & leads with a 360° history view.',                                    'url' => root.admin.'/support/users',      'show' => !empty($crm['can_contacts']),  'state' => 'live'],

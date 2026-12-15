@@ -75,3 +75,108 @@ $router->get(admin . '/crm/gia', function () use ($SECURE, $db) {
     header('Location: ' . root . admin . '/gia');
     exit;
 });
+
+// ================================ UNIFIED INBOX =============================
+// One queue over every channel (web/WhatsApp/Telegram/Messenger). Reads
+// gia_conversations; each row shows its Case ID (if opened) and handoff state.
+// Filters: all | unassigned | mine | needs_human | channel:<x>.
+$router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_inbox', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
+    if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
+
+    $me     = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $filter = preg_replace('/[^a-z_:]/', '', strtolower((string) ($_GET['filter'] ?? 'all')));
+    $where  = ['closed' => 0];
+    if ($filter === 'unassigned')      { $where['assigned_staff_id'] = null; }
+    elseif ($filter === 'mine')        { $where['assigned_staff_id'] = $me; }
+    elseif ($filter === 'needs_human') { $where['needs_human'] = 1; }
+    elseif (strpos($filter, 'channel:') === 0) {
+        $ch = substr($filter, 8);
+        if (in_array($ch, ['web', 'whatsapp', 'telegram', 'messenger', 'email'], true)) { $where['channel'] = $ch; }
+    }
+    $where['ORDER'] = ['last_at' => 'DESC'];
+    $where['LIMIT'] = 100;
+
+    $rows = [];
+    try {
+        $rows = $db->select('gia_conversations', [
+            'id', 'channel', 'channel_user_id', 'last_message', 'last_at',
+            'needs_human', 'staff_active', 'assigned_staff_id', 'case_ref', 'user_id',
+        ], $where) ?: [];
+    } catch (\Throwable $e) { error_log('[crm] inbox list: ' . $e->getMessage()); }
+
+    $crmInbox = [
+        'rows' => $rows, 'filter' => $filter, 'me' => $me,
+        'can_edit' => admin_can($db, 'crm_inbox', 'edit'),
+    ];
+    $title = 'CRM Inbox';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/inbox.php";
+    require_once views . "includes/footer.php";
+});
+
+// ================================ CASE DETAIL ===============================
+// A conversation's Case record: header + people-involved trail + a resolve action.
+// Opens (idempotently) a case for the conversation if one isn't linked yet, and
+// logs the viewing staff as a 'viewed' participant.
+$router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_cases', 'view') && !admin_can($db, 'crm_inbox', 'view')) {
+        header('Location: ' . root . admin . '/crm'); exit;
+    }
+    $convId = (int) $convId;
+    $conv = $db->get('gia_conversations', '*', ['id' => $convId]);
+    if (!$conv) { header('Location: ' . root . admin . '/crm/inbox'); exit; }
+
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    // Ensure a case exists for this conversation (idempotent).
+    $case = null;
+    if (function_exists('crm_case_open')) {
+        $case = crm_case_open($db, [
+            'channel'         => (string) ($conv['channel'] ?? 'web'),
+            'origin'          => 'chat',
+            'conv_id'         => $convId,
+            'contact_user_id' => (string) ($conv['user_id'] ?? '') ?: null,
+            'subject'         => (string) ($conv['last_message'] ?? '') ?: null,
+        ]);
+    }
+    if ($case && $me !== '' && function_exists('crm_case_participant_add')) {
+        crm_case_participant_add($db, $case['case_ref'], $me, 'viewed');
+        $case = crm_case_get($db, $case['case_ref']); // refresh trail
+    }
+    // Transcript (recent).
+    $messages = [];
+    try {
+        $messages = $db->select('gia_messages', ['role', 'text', 'is_staff', 'staff_id', 'created_at'],
+            ['conv_id' => $convId, 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 200]) ?: [];
+    } catch (\Throwable $e) { error_log('[crm] case transcript: ' . $e->getMessage()); }
+
+    $crmCase = [
+        'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
+        'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
+        'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
+    ];
+    $title = 'Case ' . ($case['case_ref'] ?? '');
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/case.php";
+    require_once views . "includes/footer.php";
+});
+
+// POST resolve a case — stamps resolved_by + resolved_at + logs the participant.
+$router->post(admin . '/crm/case/resolve', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) {
+            echo json_encode(['ok' => false, 'message' => 'Session expired. Refresh and retry.']); return;
+        }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_cases', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $ref  = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $note = trim((string) ($_POST['note'] ?? ''));
+    $me   = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($ref === '' || $me === '' || !function_exists('crm_case_resolve')) { echo json_encode(['ok' => false, 'message' => 'Missing case.']); return; }
+    $ok = crm_case_resolve($db, $ref, $me, $note);
+    echo json_encode(['ok' => $ok, 'message' => $ok ? 'Case resolved.' : 'Could not resolve.']);
+});
