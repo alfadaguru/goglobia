@@ -1652,41 +1652,17 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             if ($autoDiscount > 0 && $discountRow && function_exists('discount_record_use')) {
                 discount_record_use($db, $discountRow);
             }
-            // Trigger booking confirmed webhook
-            triggerWebhook('flights/booking', 'flights.booking.confirmed', [
-                'booking_id' => $bookingId,
-                'invoice_id' => $invoiceId,
-                'user_id' => $userId,
-                'customer_name' => ($primaryGuest['first_name'] ?? '') . ' ' . ($primaryGuest['last_name'] ?? ''),
-                'customer_email' => $primaryGuest['email'] ?? '',
-                'customer_phone' => $primaryGuest['phone'] ?? '',
-                'total_amount' => $finalTotalBase,
-                'currency' => $baseCurrency,
-                'adults' => $adultsCount,
-                'children' => $childrenCount,
-                'infants' => $infantsCount,
-                'payment_gateway' => $paymentGateway,
-                'from' => $flightData['from'] ?? '',
-                'to' => $flightData['to'] ?? '',
-                'departure_date' => $flightData['departure_date'] ?? '',
-                'return_date' => $flightData['return_date'] ?? '',
-                'timestamp' => date('Y-m-d H:i:s')
-            ]);
-            
-            // Generate PDF invoice
-            $pdfPath = GENERATE_BOOKING_PDF($invoiceId);
-            
-            if (!$pdfPath || !file_exists($pdfPath)) {
-                error_log("Failed to generate PDF for flight booking: $invoiceId");
-            } else {
-                // Trigger PDF generated webhook
-                triggerWebhook('flights/invoice', 'flights.invoice.pdf_generated', [
-                    'invoice_id' => $invoiceId,
-                    'booking_id' => $bookingId,
-                    'pdf_path' => $pdfPath,
-                    'timestamp' => date('Y-m-d H:i:s')
-                ]);
-            }
+            // LAYER A (no-booking-before-payment): do NOT fire the "booking confirmed"
+            // webhook or generate the e-ticket PDF for an UNPAID order at submit. The
+            // flights.booking.confirmed webhook routes to app/webhooks/flights/booking.php
+            // which sends the customer a "Booking Received" email + PDF (NOTIFY::booking) —
+            // that was going out BEFORE any payment (the owner's "booking without payment").
+            // These now run ONLY after payment verifies: handle_payment_callback calls
+            // pg_notify_customer_paid, and app/webhooks/flights/payment.php regenerates BOTH
+            // the invoice + e-ticket PDFs and sends them (payment.php:52-53,82). So nothing
+            // is lost — the premature, pre-payment notification is simply removed.
+            // (Was: triggerWebhook flights.booking.confirmed + GENERATE_BOOKING_PDF +
+            //  flights.invoice.pdf_generated webhook — all moved to the paid path.)
 
             // ================================================================
             // SEND NOTIFICATIONS USING NOTIFY LIBRARY

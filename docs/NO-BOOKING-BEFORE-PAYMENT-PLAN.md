@@ -1,5 +1,41 @@
 # No booking before payment — the one-screen pay design (all 12 services)
 
+## FINAL DECISION (2026-12 — owner-approved): build ALL FOUR layers, industry-standard
+
+The owner approved the complete industry-standard pending-order treatment. Build
+order is lowest-risk → highest-risk, each a separate committed + live-tested
+checkpoint, flights first and fully proven before any other service:
+
+- **Layer A — confirmed webhook + PDF move to after-payment.** Stop firing
+  `*.booking.confirmed` and generating the e-ticket PDF for an UNPAID order; they
+  run only after payment verifies (callback). (flights: bookingRoutes.php:1656, 1677.)
+- **Layer B — sweep abandoned unpaid orders.** Cron deletes unpaid rows older than
+  a TTL so none linger. Idempotent; never touches paid/awaiting_verification.
+- **Layer C — exclude unpaid orders from booking lists/counts.** A shared filter so
+  an unpaid "pending order" is never shown/counted as a real booking across the
+  ~66 list/count sites — while PRESERVING legitimate admin "pending payment" /
+  `awaiting_verification` (manual bank transfer) views.
+- **Layer D — full row-less rebuild (gateway path).** The literal "no bookings row
+  until payment": the gateway (Paystack/Stripe) popup path creates the row only
+  inside the payment callback AFTER payment verifies, from the logs_bookings draft.
+  Wallet (customer) + agent-wallet paths KEEP the row at submit — verified: their
+  settle pages read the row, so they cannot be row-less. The submit stores the
+  fully-computed row payload into the draft (no re-derivation → no divergence);
+  the callback inserts it idempotently (ON DUPLICATE KEY on invoice_id).
+
+Verified actor matrix (who can be row-less):
+| Actor + method | Row created | Why |
+|---|---|---|
+| Guest + gateway (Paystack/Stripe) | in callback, after payment | one-screen popup — row-less ✓ |
+| Customer + gateway | in callback, after payment | same ✓ |
+| Customer + wallet | at submit (pre-exists) | wallet settle (invoice page) reads the row |
+| Agent + wallet | at submit (pre-exists) | agent pay page reads the row (agentBookingCentreRoutes.php:258) |
+
+Checkpoint 1 already committed: 5d512ad6 (extract row payload to a named var, zero
+behaviour change).
+
+---
+
 Governing plan. Every statement below was verified against the actual source
 (file:line given). The agreed UX is the three-step flow from the checkout artifact:
 
