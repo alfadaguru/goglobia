@@ -535,8 +535,19 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
                 $__frFd    = is_array($__frBd['flight_data'] ?? null) ? $__frBd['flight_data'] : [];
                 $__frSp    = is_array($__frBd['search_params'] ?? null) ? $__frBd['search_params']
                            : (is_array($__frBd['flight_data']['search_params'] ?? null) ? $__frBd['flight_data']['search_params'] : []);
-                $__frOld   = (float) ($booking['price_original'] ?? 0);
-                $__frCur   = strtoupper((string) ($booking['currency_original'] ?? $booking['currency_markup'] ?? 'USD'));
+                // COMPARE LIKE-FOR-LIKE. The supplier revalidate returns new_price =
+                // the MARKED-UP price (actual_price = the net). So old_price MUST also
+                // be the marked-up price the customer agreed to (bookings.price_markup
+                // — which is exactly what Paystack charges, see line ~699), NOT the net
+                // price_original. Passing the net here compared net-old vs marked-up-new
+                // and reported a phantom "fare changed" on EVERY revalidate equal to the
+                // markup margin (e.g. a flat +3% on tiqwa) — which, with a 0% tolerance,
+                // blocked every payment. Verified live: 6/6 tiqwa offers drift 0.00% at
+                // confirm, yet the net-vs-marked compare fired "fare changed".
+                // Fall back to net only if no marked-up price is stored.
+                $__frMarked = (float) ($booking['price_markup'] ?? 0);
+                $__frOld   = $__frMarked > 0 ? $__frMarked : (float) ($booking['price_original'] ?? 0);
+                $__frCur   = strtoupper((string) ($booking['currency_markup'] ?? $booking['currency_original'] ?? 'USD'));
                 if (!empty($__frFd)) {
                     $__rv     = flightCallSupplierRevalidate($db, $__frFd, $__frSupplier, $__frOld, $__frCur, $__frSp, 8);
                     $__rvData = is_array($__rv['data'] ?? null) ? $__rv['data'] : [];
