@@ -531,12 +531,19 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                         }
                                         ?>
 
-                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                                        <!-- Lead name is collected ONCE in the Guest Details block above and
+                                             synced into adult_0 (syncLeadTravelerWithGuest). To match the spec's
+                                             single "Lead passenger & contact" block we do NOT repeat Title/First/
+                                             Last here in the normal case. They appear ONLY when the booker is
+                                             booking for SOMEONE ELSE (then the passenger name differs from the
+                                             account holder and must be entered). This removes the duplicate name
+                                             fields the owner flagged. -->
+                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4" x-show="formData.booking_for_someone_else" x-cloak>
                                             <div class="form-control">
                                                 <label class="text-xs"><?= T::title ?? 'Title' ?> *</label>
                                                 <select x-model="formData.passengers.adult_0.title" class="select"
                                                     :class="passportFieldClass('adult_0', 'title')"
-                                                    :disabled="!formData.booking_for_someone_else" required>
+                                                    :required="formData.booking_for_someone_else">
                                                     <option value=""><?= T::select ?></option>
                                                     <option value="Mr"><?= T::mr ?></option>
                                                     <option value="Mrs"><?= T::mrs ?></option>
@@ -548,13 +555,13 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                 <label class="text-xs"><?= T::first ?>         <?= T::name ?> *</label>
                                                 <input type="text" x-model="formData.passengers.adult_0.first_name"
                                                     class="input" :class="passportFieldClass('adult_0', 'first_name')"
-                                                    :disabled="!formData.booking_for_someone_else" required>
+                                                    :required="formData.booking_for_someone_else">
                                             </div>
                                             <div class="form-control">
                                                 <label class="text-xs"><?= T::last ?>         <?= T::name ?> *</label>
                                                 <input type="text" x-model="formData.passengers.adult_0.last_name" class="input"
                                                     :class="passportFieldClass('adult_0', 'last_name')"
-                                                    :disabled="!formData.booking_for_someone_else" required>
+                                                    :required="formData.booking_for_someone_else">
                                             </div>
                                         </div>
 
