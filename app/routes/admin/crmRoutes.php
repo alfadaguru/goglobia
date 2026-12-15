@@ -152,9 +152,22 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
             ['conv_id' => $convId, 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 200]) ?: [];
     } catch (\Throwable $e) { error_log('[crm] case transcript: ' . $e->getMessage()); }
 
+    // Email thread for this case (if any) + whether the viewer may reply by email.
+    $emails = [];
+    $replyTo = '';
+    if ($case && !empty($case['case_ref'])) {
+        try {
+            $emails = $db->select('crm_email_messages', ['direction', 'from_email', 'to_email', 'subject', 'body_text', 'staff_id', 'sent_at', 'created_at'],
+                ['case_ref' => $case['case_ref'], 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 100]) ?: [];
+            $lastIn = $db->get('crm_email_messages', ['from_email'], ['AND' => ['case_ref' => $case['case_ref'], 'direction' => 'in'], 'ORDER' => ['id' => 'DESC']]);
+            if ($lastIn) { $replyTo = (string) $lastIn['from_email']; }
+        } catch (\Throwable $e) { error_log('[crm] case emails: ' . $e->getMessage()); }
+    }
     $crmCase = [
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
+        'emails' => $emails, 'reply_to' => $replyTo,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
+        'can_email' => admin_can($db, 'crm_email', 'edit'),
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Case ' . ($case['case_ref'] ?? '');
@@ -259,6 +272,38 @@ $router->post(admin . '/crm/email/settings/delete', function () use ($SECURE, $d
     $id = (int) ($_POST['id'] ?? 0);
     if ($id > 0) { try { $db->delete('crm_mailboxes', ['id' => $id]); $_SESSION['message'] = ['type' => 'success', 'text' => 'Mailbox removed.']; } catch (\Throwable $e) {} }
     header('Location: ' . root . admin . '/crm/email/settings'); exit;
+});
+
+// POST send an email reply from a case (Phase D). Uses the case's mailbox SMTP.
+$router->post(admin . '/crm/email/reply', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_email', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+
+    $caseRef = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $to      = trim((string) ($_POST['to'] ?? ''));
+    $subject = trim((string) ($_POST['subject'] ?? ''));
+    $body    = trim((string) ($_POST['body'] ?? ''));
+    $me      = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($caseRef === '' || $body === '' || !function_exists('crm_mailbox_send_reply')) {
+        echo json_encode(['ok' => false, 'message' => 'Missing case or message.']); return;
+    }
+    // Resolve the mailbox from the case's last inbound email (which mailbox it came to).
+    $mb = null;
+    try {
+        $last = $db->get('crm_email_messages', ['mailbox_id', 'from_email'], ['AND' => ['case_ref' => $caseRef, 'direction' => 'in'], 'ORDER' => ['id' => 'DESC']]);
+        if ($last) {
+            $mb = $db->get('crm_mailboxes', '*', ['id' => (int) $last['mailbox_id']]);
+            if ($to === '') { $to = (string) $last['from_email']; }
+        }
+    } catch (\Throwable $e) { error_log('[crm] reply mailbox resolve: ' . $e->getMessage()); }
+    if (!$mb) { echo json_encode(['ok' => false, 'message' => 'No mailbox linked to this case.']); return; }
+
+    $res = crm_mailbox_send_reply($db, $mb, $caseRef, $to, $subject, $body, $me);
+    echo json_encode($res);
 });
 
 // POST resolve a case — stamps resolved_by + resolved_at + logs the participant.

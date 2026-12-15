@@ -62,6 +62,36 @@ $actLabel = [
       <?php endforeach; endif; ?>
     </div>
 
+    <!-- Email thread + reply (only when the case has email) -->
+    <?php $emails = $d['emails'] ?? []; if (!empty($emails)): ?>
+    <div class="lg:col-span-2 bg-white border border-gray-100 rounded-xl p-5">
+      <h2 class="text-sm font-semibold text-gray-900 mb-3">Email</h2>
+      <?php foreach ($emails as $em): $out = ($em['direction'] ?? 'in') === 'out'; ?>
+        <div class="mb-3 rounded-lg border <?= $out ? 'border-violet-100 bg-violet-50/40' : 'border-gray-100' ?> p-3">
+          <div class="text-[11px] text-gray-500 mb-1">
+            <strong><?= $out ? 'Sent' : 'Received' ?></strong>
+            · from <?= htmlspecialchars((string) ($em['from_email'] ?? '')) ?>
+            <?= !empty($em['to_email']) ? '→ ' . htmlspecialchars((string) $em['to_email']) : '' ?>
+            · <?= htmlspecialchars((string) ($em['sent_at'] ?: $em['created_at'])) ?>
+          </div>
+          <div class="text-xs font-medium text-gray-700"><?= htmlspecialchars((string) ($em['subject'] ?? '')) ?></div>
+          <div class="text-sm text-gray-800 mt-1 whitespace-pre-wrap"><?= htmlspecialchars(mb_strimwidth((string) ($em['body_text'] ?? ''), 0, 1200, '…')) ?></div>
+        </div>
+      <?php endforeach; ?>
+
+      <?php if (!empty($d['can_email']) && !empty($d['reply_to'])): ?>
+        <div class="border-t border-gray-100 pt-3 mt-3">
+          <input id="crm-em-subject" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-2" placeholder="Subject (Re: …)">
+          <textarea id="crm-em-body" rows="3" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Reply to <?= htmlspecialchars((string) $d['reply_to']) ?>…"></textarea>
+          <div class="flex items-center gap-3 mt-2">
+            <button id="crm-em-send" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#6D4AE0">Send reply</button>
+            <span id="crm-em-result" class="text-sm"></span>
+          </div>
+        </div>
+      <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
     <!-- People involved -->
     <div class="bg-white border border-gray-100 rounded-xl p-5">
       <h2 class="text-sm font-semibold text-gray-900 mb-3">People involved</h2>
@@ -104,6 +134,31 @@ $actLabel = [
         else { alert((j && j.message) || 'Could not resolve.'); btn.disabled = false; btn.textContent = 'Mark resolved'; }
       })
       .catch(function () { alert('Network error.'); btn.disabled = false; btn.textContent = 'Mark resolved'; });
+  });
+})();
+
+// Email reply
+(function () {
+  var send = document.getElementById('crm-em-send');
+  if (!send) { return; }
+  var out = document.getElementById('crm-em-result');
+  send.addEventListener('click', function () {
+    var body = (document.getElementById('crm-em-body').value || '').trim();
+    if (!body) { out.textContent = 'Write a reply first.'; out.style.color = '#B4232A'; return; }
+    send.disabled = true; out.textContent = 'Sending…'; out.style.color = '#6B6B76';
+    var fd = new FormData();
+    fd.append('csrf_token', <?= json_encode((string) ($d['csrf'] ?? '')) ?>);
+    fd.append('case_ref', <?= json_encode((string) $ref) ?>);
+    fd.append('to', <?= json_encode((string) ($d['reply_to'] ?? '')) ?>);
+    fd.append('subject', document.getElementById('crm-em-subject').value || '');
+    fd.append('body', body);
+    fetch('<?= root.admin ?>/crm/email/reply', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.ok) { location.reload(); }
+        else { out.textContent = (j && j.message) || 'Could not send.'; out.style.color = '#B4232A'; send.disabled = false; }
+      })
+      .catch(function () { out.textContent = 'Network error.'; out.style.color = '#B4232A'; send.disabled = false; });
   });
 })();
 </script>

@@ -288,6 +288,109 @@ if (!function_exists('crm_mailbox_poll_one')) {
     }
 }
 
+if (!function_exists('crm_mailbox_send_reply')) {
+    /**
+     * Send a staff reply FROM a shared mailbox over its own SMTP (same login as
+     * IMAP), threaded to the customer's original email via In-Reply-To/References
+     * so it lands in their existing thread. Stores the sent copy in
+     * crm_email_messages (direction=out) under the case, and logs a 'replied'
+     * participant. Returns ['ok'=>bool, 'message'=>string]. Fail-soft.
+     *
+     * @param array  $mb       the crm_mailboxes row (password_enc decrypted here)
+     * @param string $caseRef  case this reply belongs to
+     * @param string $toEmail  recipient
+     * @param string $subject  reply subject (we prefix Re: if missing)
+     * @param string $bodyText plain-text reply
+     * @param string $staffId  acting staff user_id
+     */
+    function crm_mailbox_send_reply($db, array $mb, string $caseRef, string $toEmail, string $subject, string $bodyText, string $staffId): array
+    {
+        if (!class_exists('\\PHPMailer\\PHPMailer\\PHPMailer')) {
+            return ['ok' => false, 'message' => 'Mailer not available.'];
+        }
+        $toEmail = trim($toEmail);
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['ok' => false, 'message' => 'A valid recipient email is required.'];
+        }
+        $pass = crm_mailbox_dec((string) ($mb['password_enc'] ?? ''));
+        $smtpHost = (string) ($mb['smtp_host'] ?? '') ?: (string) ($mb['imap_host'] ?? '');
+        $smtpPort = (int) ($mb['smtp_port'] ?? 465) ?: 465;
+        if ($smtpHost === '' || ($mb['username'] ?? '') === '' || $pass === '') {
+            return ['ok' => false, 'message' => 'Mailbox SMTP is not fully configured.'];
+        }
+
+        // Find the message we're replying to (newest inbound in this case) to set
+        // In-Reply-To / References for correct client-side threading.
+        $parentMid = '';
+        try {
+            $parent = $db->get('crm_email_messages', ['message_id'], [
+                'AND' => ['case_ref' => $caseRef, 'direction' => 'in'],
+                'ORDER' => ['id' => 'DESC'],
+            ]);
+            if ($parent && !empty($parent['message_id'])) { $parentMid = (string) $parent['message_id']; }
+        } catch (\Throwable $e) {}
+
+        if ($subject === '') { $subject = 'Re: your message'; }
+        elseif (stripos($subject, 're:') !== 0) { $subject = 'Re: ' . $subject; }
+
+        // Our own Message-ID so the thread can be followed on future replies.
+        $domain = substr(strrchr((string) $mb['email'], '@'), 1) ?: 'localhost';
+        try { $ourMid = bin2hex(random_bytes(12)) . '@' . $domain; }
+        catch (\Throwable $e) { $ourMid = md5(uniqid('', true)) . '@' . $domain; }
+
+        try {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host       = preg_replace('#^https?://#i', '', $smtpHost);
+            $mail->Port       = $smtpPort;
+            $mail->SMTPAuth   = true;
+            $mail->Username   = (string) $mb['username'];
+            $mail->Password   = $pass;
+            $mail->SMTPSecure = ($smtpPort === 465)
+                ? \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS
+                : \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->CharSet    = 'UTF-8';
+            $mail->setFrom((string) $mb['email'], (string) ($mb['label'] ?: 'Customer Care'));
+            $mail->addAddress($toEmail);
+            $mail->Subject = $subject;
+            $sig = trim((string) ($mb['signature'] ?? ''));
+            $mail->Body    = $bodyText . ($sig !== '' ? "\n\n" . $sig : '');
+            $mail->MessageID = '<' . $ourMid . '>';
+            if ($parentMid !== '') {
+                $mail->addCustomHeader('In-Reply-To', '<' . $parentMid . '>');
+                $mail->addCustomHeader('References', '<' . $parentMid . '>');
+            }
+            $mail->send();
+        } catch (\Throwable $e) {
+            error_log('crm_mailbox_send_reply: ' . $e->getMessage());
+            return ['ok' => false, 'message' => 'Send failed: ' . $e->getMessage()];
+        }
+
+        // Store the sent copy + log the participant (best-effort; send already OK).
+        try {
+            crm_mailbox_ensure_schema($db);
+            $db->insert('crm_email_messages', [
+                'mailbox_id'  => (int) $mb['id'],
+                'case_ref'    => $caseRef !== '' ? $caseRef : null,
+                'direction'   => 'out',
+                'message_id'  => $ourMid,
+                'in_reply_to' => $parentMid !== '' ? $parentMid : null,
+                'from_email'  => (string) $mb['email'],
+                'to_email'    => $toEmail,
+                'subject'     => mb_substr($subject, 0, 512),
+                'body_text'   => $bodyText,
+                'staff_id'    => $staffId !== '' ? $staffId : null,
+                'sent_at'     => date('Y-m-d H:i:s'),
+                'created_at'  => date('Y-m-d H:i:s'),
+            ]);
+        } catch (\Throwable $e) { error_log('crm_mailbox_send_reply store: ' . $e->getMessage()); }
+        if ($caseRef !== '' && $staffId !== '' && function_exists('crm_case_participant_add')) {
+            crm_case_participant_add($db, $caseRef, $staffId, 'replied', 'email reply');
+        }
+        return ['ok' => true, 'message' => 'Reply sent.'];
+    }
+}
+
 if (!function_exists('crm_mailbox_poll_sweep')) {
     /** Cron entry: poll every active mailbox whose poll interval has elapsed. */
     function crm_mailbox_poll_sweep($db): array
