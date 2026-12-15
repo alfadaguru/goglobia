@@ -184,3 +184,33 @@ action** below — one of them changes how cron endpoints must be called.
 > dispatcher, the shift nudge, etc.), not just the support one. If you would rather
 > keep crons open for now, remove `CRON_SECRET` from `.env` — the gate then fails
 > open by design so nothing breaks (but the endpoints are then unauthenticated again).
+
+---
+
+## Unified Care CRM (new — built 2026-12-15, 7 commits A–F)
+
+A single **Care CRM** (admin sidebar → "Care CRM") now replaces the old split
+**GIA Assistant** + **Support** menus. It unifies every customer conversation
+(web/WhatsApp/Telegram/Messenger + a new shared **email** inbox), adds **Case IDs**
+with full who-handled-what / who-resolved-when tracking, and reuses the existing
+desk/tickets/campaigns/GIA engines. PHP logic + new tables only — **no manual DB
+tool needed** (the tables self-heal on first page load via `APP_SCHEMA_ENSURE_VERSION`
+26). Install the 7 `CRM Phase A…F` commits via `/updates` in order like the rest.
+
+**What's live after deploy:** Overview, unified Inbox (all channels), Case records
+(open/resolve + staff trail), Tickets, Contacts, Campaigns/Conversion, and the GIA
+controls — all under one menu. Existing role grants keep working automatically
+(the `crm_*` permissions alias to the old `support_*`/`gia` grants); **GIA controls
+stay Admin-only** by design.
+
+> ### ⚠️ OPERATOR ACTION — add your shared mailbox(es) to turn on email
+> Email **sending** already works via your configured providers, but **receiving**
+> needs you to add each shared mailbox once: **Care CRM → Email → Shared mailboxes**,
+> enter the address + the **one username & password** (for Gmail/Workspace use an
+> **app-password**) — the same login is used for both IMAP (receive) and SMTP (send).
+> Click **Test connection** to confirm, pick which team/role it routes to and who's
+> notified, and save. A cron (`crm_mailbox_poll`, every ~2 min — presents the same
+> `CRON_SECRET` as the other crons) then imports new mail, threads it to a Case, and
+> WhatsApps online agents. **Until a mailbox is added, the email inbox is simply
+> empty — nothing errors.** (The email send/receive path ships code-complete but was
+> not end-to-end tested without a live mailbox; verify with a real `care@` account.)
