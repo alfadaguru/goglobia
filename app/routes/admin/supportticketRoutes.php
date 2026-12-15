@@ -87,7 +87,9 @@ $router->post(admin.'/support/tickets/create', function () use ($SECURE,$db) {
         // Generate ticket ID
         $ticket_id = date('dmy') . str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
 
-        // Handle attachment upload
+        // Handle attachment upload. If a file WAS provided but fails validation or
+        // the move, surface the error and bounce back — do NOT silently create the
+        // ticket with no attachment and report success (the admin would lose it).
         $attachment = null;
         if (isset($_FILES['attachment']) && $_FILES['attachment']['error'] === UPLOAD_ERR_OK) {
             $upload_dir = 'uploads/tickets/';
@@ -96,14 +98,20 @@ $router->post(admin.'/support/tickets/create', function () use ($SECURE,$db) {
             }
 
             $chk = secureUploadCheck($_FILES['attachment'], ['jpg', 'jpeg', 'png', 'gif', 'pdf', 'zip'], 5 * 1024 * 1024);
-            if ($chk['ok']) {
-                $file_name = 'ticket_' . bin2hex(random_bytes(8)) . '.' . $chk['ext'];
-                $upload_path = $upload_dir . $file_name;
-                if (move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
-                    @chmod($upload_path, 0644);
-                    $attachment = json_encode([$upload_path]);
-                }
+            if (!$chk['ok']) {
+                $_SESSION['ticket_error'] = $chk['error'] ?? 'Invalid attachment. Allowed: JPG, PNG, GIF, PDF, ZIP (max 5MB).';
+                header('Location: ' . root . admin . '/support/ticket/new');
+                exit;
             }
+            $file_name = 'ticket_' . bin2hex(random_bytes(8)) . '.' . $chk['ext'];
+            $upload_path = $upload_dir . $file_name;
+            if (!move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
+                $_SESSION['ticket_error'] = 'Could not save the attachment. Please try again.';
+                header('Location: ' . root . admin . '/support/ticket/new');
+                exit;
+            }
+            @chmod($upload_path, 0644);
+            $attachment = json_encode([$upload_path]);
         }
 
         // Soft SLA deadline by priority (so the ticket list SLA badge is meaningful
@@ -161,7 +169,7 @@ $router->post(admin.'/support/tickets/create', function () use ($SECURE,$db) {
                     $emailSubject = "New Support Ticket Assigned - #$ticket_id";
                     SENDEMAIL($assignedUser['email'], $receiverName, $emailSubject, $emailBody);
                     
-                    error_log("Ticket notification sent to user: {$assignedUser['email']} for ticket: $ticket_id");
+                    error_log("Ticket notification sent to user: " . (function_exists('maskEmail') ? maskEmail($assignedUser['email']) : '[redacted]') . " for ticket: $ticket_id");
                 }
             } catch (Exception $emailError) {
                 error_log('Failed to send ticket notification email: ' . $emailError->getMessage());
@@ -313,10 +321,13 @@ $router->post(admin.'/support/tickets/reply', function () use ($SECURE,$db) {
             $file_name = uniqid('reply_') . '_' . bin2hex(random_bytes(4)) . '.' . $chk['ext'];
             $upload_path = $upload_dir . $file_name;
 
-            if (move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
-                @chmod($upload_path, 0644);
-                $attachment = json_encode([$upload_path]);
+            if (!move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
+                // Surface the failure instead of silently adding the reply without it.
+                echo json_encode(['success' => false, 'message' => 'Could not save the attachment. Please try again.']);
+                exit;
             }
+            @chmod($upload_path, 0644);
+            $attachment = json_encode([$upload_path]);
         }
 
         // Insert reply
@@ -367,7 +378,7 @@ $router->post(admin.'/support/tickets/reply', function () use ($SECURE,$db) {
                     $emailSubject = "New Reply on Ticket #$ticket_id";
                     SENDEMAIL($ticketOwner['email'], $receiverName, $emailSubject, $emailBody);
                     
-                    error_log("Reply notification sent to user: {$ticketOwner['email']} for ticket: $ticket_id");
+                    error_log("Reply notification sent to user: " . (function_exists('maskEmail') ? maskEmail($ticketOwner['email']) : '[redacted]') . " for ticket: $ticket_id");
                 }
               } // end if (!$isInternal && $notifyEmail)
             } catch (Exception $emailError) {

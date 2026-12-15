@@ -40,6 +40,16 @@ if (!function_exists('_cron_secret_ok')) {
     {
         $expected = (string) (getenv('CRON_SECRET') ?: '');
         if ($expected === '') {
+            // The app never putenv()s .env (see functions.php), so getenv() is blank
+            // even when CRON_SECRET IS set in .env — which silently left this gate
+            // fail-open on real deployments. Read .env the way the rest of the app
+            // does (parse_ini_file) before giving up.
+            try {
+                $__cronEnv = @parse_ini_file(__DIR__ . '/../../../.env') ?: [];
+                $expected = (string) ($__cronEnv['CRON_SECRET'] ?? '');
+            } catch (\Throwable $e) { $expected = ''; }
+        }
+        if ($expected === '') {
             // Fallback to a DB-held secret (settings.cron_secret) if present.
             try {
                 $expected = (string) ($GLOBALS['app']['cron_secret']

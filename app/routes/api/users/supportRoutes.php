@@ -150,10 +150,14 @@ $router->post('/api/users/support/ticket/create', function () use ($db) {
         $file_name = 'ticket_' . bin2hex(random_bytes(8)) . '_' . $user_id . '.' . $chk['ext'];
         $upload_path = $upload_dir . $file_name;
 
-        if (move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
-            @chmod($upload_path, 0644);
-            $attachment = json_encode([$upload_path]);
+        if (!move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
+            // Don't create the ticket reporting success while silently dropping the file.
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'Could not save the attachment. Please try again.']);
+            exit;
         }
+        @chmod($upload_path, 0644);
+        $attachment = json_encode([$upload_path]);
     }
 
     // Soft SLA deadline by priority (self-heal the column first).
@@ -272,10 +276,14 @@ $router->post('/api/users/support/ticket/reply', function () use ($db) {
         $file_name = uniqid('reply_') . '_' . $user_id . '_' . bin2hex(random_bytes(4)) . '.' . $chk['ext'];
         $upload_path = $upload_dir . $file_name;
 
-        if (move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
-            @chmod($upload_path, 0644);
-            $attachment = json_encode([$upload_path]);
+        if (!move_uploaded_file($_FILES['attachment']['tmp_name'], $upload_path)) {
+            // Don't add the reply reporting success while silently dropping the file.
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => 'Could not save the attachment. Please try again.']);
+            exit;
         }
+        @chmod($upload_path, 0644);
+        $attachment = json_encode([$upload_path]);
     }
 
     $result = $db->insert('tickets', [

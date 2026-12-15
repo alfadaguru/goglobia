@@ -67,16 +67,18 @@ $router->post('/api/gia/chat', function () use ($db) {
         $input = [];
     }
     $csrf = (string) ($input['csrf_token'] ?? ($_POST['csrf_token'] ?? ''));
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
-        if (!CSRF::validateToken($csrf)) {
-            $respond(403, [
-                'status' => false,
-                'reply' => 'Your session expired. Please refresh and try again.',
-                'error_code' => 'CSRF_INVALID',
-                'tool_runs' => [],
-            ]);
-            return;
-        }
+    // Fail CLOSED: deny if the CSRF guard is unavailable OR the token is invalid.
+    // (Previously the whole check was skipped when the class was missing — fail-open
+    // on a public, money-capable endpoint. CSRF is require_once'd in config.php, so
+    // the deny-on-missing branch is a belt, never hit in normal operation.)
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
+        $respond(403, [
+            'status' => false,
+            'reply' => 'Your session expired. Please refresh and try again.',
+            'error_code' => 'CSRF_INVALID',
+            'tool_runs' => [],
+        ]);
+        return;
     }
 
     // --- COST-ABUSE GUARD (same limiter + policy as /api/ai/search). Every call
@@ -820,7 +822,7 @@ $router->post('/api/gia/umrah/passport', function () use ($db) {
     }
     // CSRF (multipart: token in POST field or header).
     $csrf = (string) ($_POST['csrf_token'] ?? '');
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken') && !CSRF::validateToken($csrf)) {
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
         $respond(403, ['ok' => false, 'reply' => 'Your session expired. Please refresh and try again.', 'error_code' => 'CSRF_INVALID']);
         return;
     }
@@ -910,7 +912,7 @@ $router->post('/api/gia/umrah/pay', function () use ($db) {
     $in = json_decode($raw, true);
     if (!is_array($in)) { $in = []; }
     $csrf = (string) ($in['csrf_token'] ?? ($_POST['csrf_token'] ?? ''));
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken') && !CSRF::validateToken($csrf)) {
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
         $respond(403, ['ok' => false, 'message' => 'Your session expired. Please refresh and try again.', 'error_code' => 'CSRF_INVALID']);
         return;
     }
@@ -1164,7 +1166,7 @@ $router->post('/api/gia/reset', function () use ($db) {
     $input = json_decode($raw, true);
     if (!is_array($input)) { $input = []; }
     $csrf = (string) ($input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken') && !CSRF::validateToken($csrf)) {
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
         http_response_code(403);
         echo json_encode(['status' => false, 'message' => 'Your session expired. Please refresh.']);
         return;
@@ -1230,7 +1232,7 @@ $router->post('/api/gia/lead', function () use ($db) {
         $input = [];
     }
     $csrf = (string) ($input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken') && !CSRF::validateToken($csrf)) {
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
         $respond(403, ['status' => false, 'message' => 'Your session expired. Please refresh.']);
         return;
     }
@@ -1301,7 +1303,7 @@ $__giaVoiceGate = function ($db, string $bucket, array $input) {
 
     // CSRF (JSON body or X-CSRF-TOKEN header).
     $csrf = (string) ($input['csrf_token'] ?? ($_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')));
-    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken') && !CSRF::validateToken($csrf)) {
+    if (!class_exists('CSRF') || !method_exists('CSRF', 'validateToken') || !CSRF::validateToken($csrf)) {
         $deny(403, ['status' => false, 'fallback' => false, 'error_code' => 'CSRF_INVALID']);
         return false;
     }

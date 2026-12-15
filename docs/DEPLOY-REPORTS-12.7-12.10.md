@@ -152,3 +152,35 @@ that has the fix, they should pass.
 > 68e77235 → 12e1bd9c → eca803fd → e3c2d97b → 0765297e → 1bc85dde → b8d9bb9f → c95f7aaa → 642eea79),
 > **no database tool needed** (the referee tables self-create on first load), then
 > re-test. The bugs keep reappearing only because the server is still on the old code.
+
+---
+
+## Support + GIA security hardening (separate batch — audit 2026-12-15)
+
+These five fixes came out of a full file-by-file audit of the admin **Support** and
+**GIA** modules. They are **PHP logic only — no database changes.** Deploy them the
+same way (`/updates`, install in order). After installing, read the **⚠️ operator
+action** below — one of them changes how cron endpoints must be called.
+
+| Fix | What it does |
+|---|---|
+| Unauthenticated nudge cron | `GET /support_shift_nudge` (which WhatsApps staff) now requires the cron secret when one is configured — previously any anonymous caller could trigger it. |
+| Cron-secret gate repaired (platform-wide) | The shared cron gate only read `getenv('CRON_SECRET')`, but the app never puts `.env` into the process environment — so the gate was **silently open on every cron** even with a secret set. It now also reads `CRON_SECRET` from `.env` directly. |
+| Email no longer logged in the clear | Support-ticket notification logs now mask the customer email (`c***r@e***e.com`) instead of writing it in full to `error_log`. |
+| GIA CSRF now fails closed | The GIA chat/payment endpoints skipped CSRF entirely if the guard class wasn't loaded; they now **deny** in that case. No effect in normal operation (the guard is always loaded) — it removes a fail-open edge on a money-capable endpoint. |
+| Attachments no longer silently dropped | If a support-ticket attachment fails to save, the create/reply now returns an error instead of creating the ticket and reporting success with the file missing. |
+
+> ### ⚠️ OPERATOR ACTION REQUIRED — cron secret
+> Your `.env` **already contains a `CRON_SECRET`.** Before this batch, the cron gate
+> never actually read it, so your scheduled cron URLs worked without presenting it.
+> **After this batch, every cron endpoint that uses the shared gate is LOCKED** and
+> will return **403** unless the request presents the secret. You must update your
+> cron scheduler (crontab / cPanel cron / uptime pinger) to pass it, as either:
+> - a query param: `…/support_shift_nudge?key=<CRON_SECRET>`, **or**
+> - a header: `X-Cron-Secret: <CRON_SECRET>`
+>
+> The `<CRON_SECRET>` value is the one already in your `.env`. This affects **all**
+> cron endpoints sharing the gate (credits reminders, the central `/cron/run`
+> dispatcher, the shift nudge, etc.), not just the support one. If you would rather
+> keep crons open for now, remove `CRON_SECRET` from `.env` — the gate then fails
+> open by design so nothing breaks (but the endpoints are then unauthenticated again).

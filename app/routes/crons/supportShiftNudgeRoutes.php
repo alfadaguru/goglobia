@@ -11,6 +11,18 @@
 
 $router->get('/support_shift_nudge', function () use ($SECURE, $db) {
     header('Content-Type: application/json');
+
+    // GATE: this endpoint sends WhatsApp nudges (SENDWHATSAPP) and writes nudge
+    // state, so an anonymous caller could drive it. Require the shared cron secret
+    // when one is configured (CRON_SECRET / settings.cron_secret), matching every
+    // other cron route. _cron_secret_ok() fails OPEN only when NO secret is set, so
+    // an existing live schedule keeps working until the operator locks it down.
+    if (function_exists('_cron_secret_ok') && !_cron_secret_ok($db)) {
+        http_response_code(403);
+        echo json_encode(['status' => false, 'message' => 'Forbidden']);
+        return;
+    }
+
     $nudged = 0; $skipped = 0;
     if (function_exists('support_shift_nudge_due')) {
         $r = support_shift_nudge_due($db);
