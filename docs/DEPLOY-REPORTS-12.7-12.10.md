@@ -204,13 +204,38 @@ controls — all under one menu. Existing role grants keep working automatically
 stay Admin-only** by design.
 
 > ### ⚠️ OPERATOR ACTION — add your shared mailbox(es) to turn on email
-> Email **sending** already works via your configured providers, but **receiving**
-> needs you to add each shared mailbox once: **Care CRM → Email → Shared mailboxes**,
-> enter the address + the **one username & password** (for Gmail/Workspace use an
-> **app-password**) — the same login is used for both IMAP (receive) and SMTP (send).
-> Click **Test connection** to confirm, pick which team/role it routes to and who's
-> notified, and save. A cron (`crm_mailbox_poll`, every ~2 min — presents the same
-> `CRON_SECRET` as the other crons) then imports new mail, threads it to a Case, and
-> WhatsApps online agents. **Until a mailbox is added, the email inbox is simply
-> empty — nothing errors.** (The email send/receive path ships code-complete but was
-> not end-to-end tested without a live mailbox; verify with a real `care@` account.)
+> Add each shared mailbox once: **Care CRM → Email → Shared mailboxes**, enter the
+> address + the **one username & password** (the full email address is the username;
+> the same login is used for both IMAP receive and SMTP send). Click **Test
+> connection** to confirm, pick which team/role it routes to and who's notified, and
+> save. A cron (`crm_mailbox_poll`, every ~2 min — presents the same `CRON_SECRET` as
+> the other crons) then imports new mail, threads it to a Case, and WhatsApps online
+> agents. Until a mailbox is added, the email inbox is simply empty — nothing errors.
+>
+> **Real mail-server settings (goglobia.com — verified against the live server):**
+>
+> | Field | Value |
+> |---|---|
+> | IMAP host (receive) | `imap.goglobia.com` |
+> | IMAP port | `993` (SSL) |
+> | SMTP host (send) | `smtp.goglobia.com` |
+> | SMTP port | `465` (SSL) |
+> | Username | the full email address (e.g. `support@goglobia.com`) |
+> | Password | that mailbox's password |
+>
+> The shared mailboxes to add: `hello@`, `hi@`, `reservation@`, `sales@`,
+> `reservations@`, `careers@`, `internships@`, `support@` (all `@goglobia.com`).
+>
+> **Status — verified end-to-end (2026-12-15):** receive + send were both tested
+> against the live `goglobia.com` server. 7 of the 8 mailboxes logged in and imported
+> real mail into Cases; a real reply was sent `support@ → hi@` and confirmed delivered.
+> Two notes for go-live:
+> 1. **`reservation@goglobia.com` failed to authenticate** during testing — a wrong/
+>    mistyped password (the server returned `AUTHENTICATIONFAILED`, so it's a
+>    credential issue, not a code one). Use the correct password when you add it.
+> 2. **TLS cert note:** the mail server's Sectigo cert couldn't be verified by a host
+>    with a stale CA bundle, so the engine falls back to connecting without cert
+>    validation *only* when it hits a cert-chain error (it validates normally
+>    otherwise). The Test-connection result flags this. For the strongest security,
+>    update the server's CA bundle so the cert validates — then the fallback never
+>    triggers.
