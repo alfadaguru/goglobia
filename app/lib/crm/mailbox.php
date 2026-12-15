@@ -288,6 +288,62 @@ if (!function_exists('crm_mailbox_poll_one')) {
     }
 }
 
+if (!function_exists('crm_mailbox_notify_new_email')) {
+    /**
+     * Notify the care team that a new email arrived (Phase E). Reuses the existing
+     * agent-nudge plumbing: WhatsApps up to 5 ONLINE agents (dedicated nudge_phone
+     * else account phone), linking to the CRM inbox. Scoped to the mailbox's
+     * notify_roles when set (CSV of role slugs); otherwise any online agent with
+     * crm_inbox.edit. Fire-and-forget, fully fail-soft. Returns count nudged.
+     */
+    function crm_mailbox_notify_new_email($db, array $mb, string $caseRef, string $fromEmail, string $subject): int
+    {
+        if (!function_exists('support_who_online') || !function_exists('SENDWHATSAPP')) { return 0; }
+        $roster = \support_who_online($db);
+        if (!is_array($roster) || $roster === []) { return 0; }
+
+        // Optional per-mailbox role scoping.
+        $wantRoles = [];
+        $nr = trim((string) ($mb['notify_roles'] ?? ''));
+        if ($nr !== '') { $wantRoles = array_filter(array_map('trim', explode(',', $nr))); }
+
+        $base  = defined('root') ? root : '/';
+        $inbox = $base . (defined('admin') ? admin : 'admin') . '/crm/inbox';
+        $label = (string) ($mb['label'] ?: $mb['email']);
+        $subjShort = $subject !== '' ? ('"' . mb_strimwidth($subject, 0, 60, '…') . '"') : 'a new email';
+
+        $nudged = 0;
+        foreach ($roster as $r) {
+            if ($nudged >= 5) { break; }
+            $uid = (string) ($r['staff_id'] ?? '');
+            if ($uid === '') { continue; }
+            // Must be allowed to work the inbox (crm_inbox.edit aliases to support_desk.edit).
+            if (function_exists('admin_user_can') && !\admin_user_can($db, $uid, 'crm_inbox', 'edit')) { continue; }
+            // Role scope: if notify_roles is set, the agent's role slug must be in it.
+            if (!empty($wantRoles)) {
+                try {
+                    $ur = $db->get('users', ['role', 'role_id'], ['user_id' => $uid]);
+                    $slug = '';
+                    if ($ur && !empty($ur['role_id'])) { $slug = (string) ($db->get('users_roles', ['slug'], ['id' => (int) $ur['role_id']])['slug'] ?? ''); }
+                    if ($slug === '' && $ur) { $slug = strtolower((string) ($ur['role'] ?? '')); }
+                    if ($slug === '' || !in_array($slug, $wantRoles, true)) { continue; }
+                } catch (\Throwable $e) { /* on error, don't exclude — better to over-notify than miss */ }
+            }
+            try { $u = $db->get('users', ['first_name', 'phone', 'nudge_phone'], ['user_id' => $uid]); }
+            catch (\Throwable $e) { $u = $db->get('users', ['first_name', 'phone'], ['user_id' => $uid]); }
+            if (!$u) { continue; }
+            $phone = trim((string) ($u['nudge_phone'] ?? '')) ?: trim((string) ($u['phone'] ?? ''));
+            if ($phone === '') { continue; }
+            $name = trim((string) ($u['first_name'] ?? '')) ?: 'there';
+            $msg = 'Hi ' . $name . " — new email to " . $label . ' (' . $subjShort . ')'
+                . ($caseRef !== '' ? ' · ' . $caseRef : '')
+                . '. Open the CRM inbox: ' . $inbox;
+            try { \SENDWHATSAPP($phone, $name, $msg); $nudged++; } catch (\Throwable $e) { /* per-agent soft */ }
+        }
+        return $nudged;
+    }
+}
+
 if (!function_exists('crm_mailbox_send_reply')) {
     /**
      * Send a staff reply FROM a shared mailbox over its own SMTP (same login as
