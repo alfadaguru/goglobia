@@ -9,8 +9,17 @@ checkpoint, flights first and fully proven before any other service:
 - **Layer A — confirmed webhook + PDF move to after-payment.** Stop firing
   `*.booking.confirmed` and generating the e-ticket PDF for an UNPAID order; they
   run only after payment verifies (callback). (flights: bookingRoutes.php:1656, 1677.)
-- **Layer B — sweep abandoned unpaid orders.** Cron deletes unpaid rows older than
-  a TTL so none linger. Idempotent; never touches paid/awaiting_verification.
+- **Layer B — sweep abandoned unpaid orders. ALREADY EXISTS (verified).** The
+  platform already has `abandoned_booking_sweep($db)` (app/lib/cron_jobs.php:471,
+  added in commit 2aa145c8), registered in the cron registry (cron_registry.php:79,
+  enabled) with route `/abandoned_booking_sweep`. It selects unpaid+pending bookings
+  past a grace window (settings.abandoned_booking_grace_minutes, default 180min;
+  agent grace default 48h for funding transfers), excludes Pay-Later + umrah/ai_trip,
+  and CANCELS them (booking_status='cancelled', releases holds) — it does not delete.
+  Covers flights. Verified it runs: `{status:true,grace_minutes:180,scanned:0,...}`.
+  → NO new code needed for Layer B. (Note: it cancels, not deletes; cancelled rows
+  persist as cancelled. If the owner wants truly-abandoned ones DELETED rather than
+  cancelled, that is a small addition — flag for decision.)
 - **Layer C — exclude unpaid orders from booking lists/counts.** A shared filter so
   an unpaid "pending order" is never shown/counted as a real booking across the
   ~66 list/count sites — while PRESERVING legitimate admin "pending payment" /
