@@ -23,7 +23,23 @@ class FrontDeskScreen extends ConsumerWidget {
         ref.read(activeStayProvider.notifier).state = stayId;
       }
     });
+    // When connectivity returns, drain the offline write outbox automatically.
+    ref.listen(connectivityProvider, (prev, next) {
+      final wasOffline = prev?.value == false;
+      final nowOnline = next.value == true;
+      if (wasOffline && nowOnline) {
+        drainOutbox(ref).then((n) {
+          if (n > 0 && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('Back online — synced $n queued ${n == 1 ? 'action' : 'actions'}.'),
+              behavior: SnackBarBehavior.floating, backgroundColor: GsColors.ok));
+          }
+        });
+      }
+    });
     final overview = ref.watch(overviewProvider);
+    final online = ref.watch(isOnlineProvider);
+    final pending = ref.watch(pendingWritesProvider).value ?? 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,6 +55,8 @@ class FrontDeskScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          if (pending > 0)
+            _SyncBadge(count: pending, onTap: () => drainOutbox(ref)),
           IconButton(
             tooltip: 'All reservations',
             icon: const Icon(Icons.receipt_long_outlined, size: 22),
@@ -55,7 +73,10 @@ class FrontDeskScreen extends ConsumerWidget {
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Walk-in'),
       ),
-      body: RefreshIndicator(
+      body: Column(children: [
+        if (!online || pending > 0) _offlineBanner(online, pending),
+        Expanded(
+          child: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(overviewProvider);
           await ref.read(overviewProvider.future);
@@ -79,7 +100,30 @@ class FrontDeskScreen extends ConsumerWidget {
             ],
           ),
         ),
-      ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _offlineBanner(bool online, int pending) {
+    final offline = !online;
+    final bg = offline ? const Color(0xFFfff7ed) : GsColors.brandWash;
+    final fg = offline ? const Color(0xFF9a3412) : GsColors.brand700;
+    final text = offline
+        ? (pending > 0
+            ? 'Offline — $pending ${pending == 1 ? 'action' : 'actions'} queued, will sync when back online.'
+            : 'Offline — showing the last loaded data.')
+        : '$pending ${pending == 1 ? 'action' : 'actions'} waiting to sync…';
+    return Container(
+      width: double.infinity,
+      color: bg,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(children: [
+        Icon(offline ? Icons.cloud_off_outlined : Icons.sync, size: 16, color: fg),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg))),
+      ]),
     );
   }
 
@@ -211,4 +255,27 @@ class _Kpi {
   final IconData icon;
   final Color color;
   _Kpi(this.label, this.value, this.icon, this.color);
+}
+
+/// App-bar badge showing the count of queued offline writes; tap to force a sync.
+class _SyncBadge extends StatelessWidget {
+  final int count;
+  final VoidCallback onTap;
+  const _SyncBadge({required this.count, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(children: [
+              const Icon(Icons.sync, size: 18, color: GsColors.warn),
+              const SizedBox(width: 4),
+              Text('$count', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: GsColors.warn)),
+            ]),
+          ),
+        ),
+      );
 }

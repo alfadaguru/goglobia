@@ -1,8 +1,51 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/local_store.dart';
+import '../core/sync_service.dart';
 import '../data/supplier_repository.dart';
 import '../data/models.dart';
 
 final repoProvider = Provider<SupplierRepository>((ref) => SupplierRepository());
+
+// ---- offline-first: connectivity + outbox sync ----
+
+/// Live connectivity. `true` = at least one usable transport is up.
+/// Starts optimistic (true) so the first read hits the network.
+final connectivityProvider = StreamProvider<bool>((ref) async* {
+  final conn = Connectivity();
+  bool up(List<ConnectivityResult> r) => r.any((c) => c != ConnectivityResult.none);
+  yield up(await conn.checkConnectivity());
+  yield* conn.onConnectivityChanged.map(up);
+});
+
+/// Simple sync-of-truth bool for the UI (defaults online while loading).
+final isOnlineProvider = Provider<bool>((ref) =>
+    ref.watch(connectivityProvider).maybeWhen(data: (v) => v, orElse: () => true));
+
+final syncServiceProvider = Provider<SyncService>(
+    (ref) => SyncService(ref.read(repoProvider), LocalStore.instance));
+
+/// Number of writes waiting in the offline outbox (drives the sync badge).
+class PendingWrites extends AsyncNotifier<int> {
+  @override
+  Future<int> build() => ref.read(repoProvider).pendingWrites();
+  Future<void> refresh() async {
+    state = AsyncData(await ref.read(repoProvider).pendingWrites());
+  }
+}
+final pendingWritesProvider = AsyncNotifierProvider<PendingWrites, int>(PendingWrites.new);
+
+/// Drain the outbox; returns how many flushed. Refreshes the badge + reads.
+/// Takes a [WidgetRef] since it's driven from the UI (tap / reconnect listener).
+Future<int> drainOutbox(WidgetRef ref) async {
+  final flushed = await ref.read(syncServiceProvider).drain();
+  if (flushed > 0) {
+    ref.invalidate(overviewProvider);
+    ref.invalidate(reservationsProvider);
+  }
+  await ref.read(pendingWritesProvider.notifier).refresh();
+  return flushed;
+}
 
 /// Whether a refresh-token session exists on device (decides login vs home on boot).
 final sessionProvider = FutureProvider<bool>((ref) async {
@@ -88,31 +131,37 @@ class FrontDeskActions {
   FrontDeskActions(this.ref);
   final Ref ref;
 
-  void _refreshAround(String invoiceId) {
+  Future<void> _refreshAround(String invoiceId) async {
     ref.invalidate(reservationDetailProvider(invoiceId));
     ref.invalidate(overviewProvider);
     ref.invalidate(reservationsProvider);
+    await ref.read(pendingWritesProvider.notifier).refresh();
   }
 
-  Future<ActionResult> checkIn(String invoiceId, {int? physicalRoomId}) async {
-    final r = await ref.read(repoProvider).checkIn(invoiceId, physicalRoomId: physicalRoomId);
-    _refreshAround(invoiceId);
+  Future<ActionResult> checkIn(String invoiceId, {int? physicalRoomId, String? guestName}) async {
+    final r = await ref.read(repoProvider)
+        .checkInQueued(invoiceId, physicalRoomId: physicalRoomId, guestName: guestName);
+    await _refreshAround(invoiceId);
     return r;
   }
 
-  Future<ActionResult> checkOut(String invoiceId) async {
-    final r = await ref.read(repoProvider).checkOut(invoiceId);
-    _refreshAround(invoiceId);
+  Future<ActionResult> checkOut(String invoiceId, {String? guestName}) async {
+    final r = await ref.read(repoProvider).checkOutQueued(invoiceId, guestName: guestName);
+    await _refreshAround(invoiceId);
     return r;
   }
 
-  Future<ActionResult> takePayment(String invoiceId, {double? amount, required String tender}) async {
-    final r = await ref.read(repoProvider).takePayment(invoiceId, amount: amount, tender: tender);
-    _refreshAround(invoiceId);
+  Future<ActionResult> takePayment(String invoiceId, {double? amount, required String tender, String? guestName}) async {
+    final r = await ref.read(repoProvider)
+        .takePaymentQueued(invoiceId, amount: amount, tender: tender, guestName: guestName);
+    await _refreshAround(invoiceId);
     return r;
   }
 
   Future<Map> createWalkIn(Map<String, dynamic> body) async {
+    // Walk-in is not queued offline: it needs the engine's server-side pricing,
+    // oversell hold and invoice id, none of which can be produced on-device. The
+    // repository throws when offline and the UI surfaces that honestly.
     final data = await ref.read(repoProvider).createWalkIn(body);
     ref.invalidate(overviewProvider);
     ref.invalidate(reservationsProvider);

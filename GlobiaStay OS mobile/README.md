@@ -54,6 +54,37 @@ Overview KPIs (arrivals / departures / in-house / occupancy), reservation list
 Check-in (+ room assignment), check-out, take-payment, and walk-in create — plus
 58mm Sunmi receipt printing and on-device ID / passport (MRZ) scan.
 
+### Phase 4 — offline-first ✅ built & unit-tested
+A Wi-Fi blip at the desk can't stop a check-in.
+- **Reads cache-first**: every successful overview / reservations / detail GET is
+  cached (`sqflite`); when the network call *throws* (offline/unreachable) the
+  read falls back to the last cached copy. A returned non-2xx stays a business
+  error (`ApiException`), never cached.
+- **Writes queue offline**: check-in / check-out / payment are tried live; on a
+  transport failure they're appended to a local **outbox** (with their
+  idempotency ref) and the desk gets an optimistic "queued" result. Walk-in is
+  **not** queued — it needs the engine's server-side pricing + invoice id, so it
+  honestly refuses offline.
+- **Drain on reconnect**: `connectivity_plus` flips online → the outbox drains
+  FIFO, replaying each write against the live API. Because the server dedupes on
+  the idempotency ref, replaying a write that actually landed is a safe no-op
+  (returns `duplicate`). A business-rejected replay is dropped (can't wedge the
+  queue); a transport error is kept for the next drain.
+- **UI**: an offline/sync banner on the front desk + an app-bar badge with the
+  queued count (tap to force a sync); a snackbar confirms "synced N" on reconnect.
+
+> **Plan said `drift`; I used `sqflite`.** `drift`'s codegen (`drift_dev`)
+> fails version-solving against this Flutter's pinned `meta 1.17.0`
+> (`drift_dev` needs `meta ^1.18.0`). Rather than pin an old drift, I used
+> `sqflite` (no codegen) for the two tiny tables (`cache`, `outbox`) — same
+> outcome, no fragile build step. The store degrades to in-memory if the native
+> sqlite lib is absent (e.g. a unit-test host), so the app still runs.
+
+Verified: `flutter analyze` → No issues; `flutter test` → 4 pass (boot smoke +
+3 outbox: FIFO order, per-invoice count, idempotency ref, remove). The outbox
+drain/replay is proven by the unit tests against the in-memory store; a live
+airplane-mode round-trip needs a real device (not run here).
+
 **Verified live against stay 240 (the Kano hotel), end to end:**
 - **Payment** — posted a cash payment; folio `charges 54000 / payments 54000 /
   balance 0`; `bookings.payment_status` flipped to `paid`.
@@ -82,9 +113,11 @@ Check-in (+ room assignment), check-out, take-payment, and walk-in create — pl
 core/     config · theme (brand tokens) · api_client (dio + secure token + auto-refresh)
           receipt_printer (Sunmi 58mm, Android-only no-op elsewhere)
           id_scanner (camera still → ML Kit OCR → mrz_parser, on-device)
-data/     models · supplier_repository
+          local_store (sqflite cache + outbox) · sync_service (outbox drain/replay)
+data/     models · supplier_repository (cache-first reads, outbox-aware writes)
 state/    providers (session, me, properties, overview, reservations, detail,
-          assignable/sellable/walk-in rooms, FrontDeskActions)
+          assignable/sellable/walk-in rooms, FrontDeskActions, connectivity,
+          isOnline, syncService, pendingWrites, drainOutbox)
 screens/  login · properties · frontdesk (KPI board + walk-in FAB) · reservations
           · reservation_detail (+ action bar) · frontdesk_action_sheets
           (check-in / payment / check-out) · walkin · id_scan · widgets
@@ -128,8 +161,8 @@ Android Keystore / iOS Keychain (`flutter_secure_storage`).
 
 ## Dependencies
 `dio` · `flutter_secure_storage` · `flutter_riverpod` · `intl` ·
-`sunmi_printer_plus` · `camera` · `google_mlkit_text_recognition` · `mrz_parser`.
-(Still on the roadmap, not yet added: `drift` + `connectivity_plus` for offline.)
+`sunmi_printer_plus` · `camera` · `google_mlkit_text_recognition` · `mrz_parser` ·
+`sqflite` + `path` + `path_provider` (offline cache + outbox) · `connectivity_plus`.
 
 ---
 

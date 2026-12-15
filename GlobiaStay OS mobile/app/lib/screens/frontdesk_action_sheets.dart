@@ -95,7 +95,8 @@ class _CheckInSheetState extends ConsumerState<_CheckInSheet> {
   Future<void> _submit(ResvDetail d) async {
     setState(() => _busy = true);
     try {
-      final res = await ref.read(frontDeskActionsProvider).checkIn(d.invoiceId, physicalRoomId: _roomId);
+      final res = await ref.read(frontDeskActionsProvider)
+          .checkIn(d.invoiceId, physicalRoomId: _roomId, guestName: d.guestName);
       if (!mounted) return;
       Navigator.of(context).pop(true);
       _toast(context, res.message, good: res.ok);
@@ -213,7 +214,8 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
     }
     setState(() => _busy = true);
     try {
-      final res = await ref.read(frontDeskActionsProvider).takePayment(d.invoiceId, amount: amt, tender: _tender);
+      final res = await ref.read(frontDeskActionsProvider)
+          .takePayment(d.invoiceId, amount: amt, tender: _tender, guestName: d.guestName);
       if (!mounted) return;
       Navigator.of(context).pop(true);
       _toast(context, res.message, good: res.ok);
@@ -246,7 +248,7 @@ Future<bool> confirmAndCheckOut(BuildContext context, WidgetRef ref, ResvDetail 
   );
   if (go != true) return false;
   try {
-    final res = await ref.read(frontDeskActionsProvider).checkOut(d.invoiceId);
+    final res = await ref.read(frontDeskActionsProvider).checkOut(d.invoiceId, guestName: d.guestName);
     if (context.mounted) _toast(context, res.message, good: res.ok);
     await ReceiptPrinter.instance.printCheckOutSlip(
       hotelName: d.hotelName, invoiceId: d.invoiceId, guestName: d.guestName, detail: d,
