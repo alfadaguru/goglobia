@@ -1567,13 +1567,20 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
 
         // (Age-band validation already ran earlier, before the supplier revalidate.)
 
-        // Insert into bookings table
-        $db->insert('bookings', [
+        // ────────────────────────────────────────────────────────────────────
+        // BUILD the bookings-row payload. Kept as a named variable (not inlined
+        // into $db->insert) so the SAME fully-computed row can be created either
+        // HERE (legacy/transition) or — for the no-booking-before-payment design —
+        // later, inside the payment callback AFTER payment verifies. Building it
+        // here and inserting it later carries the IDENTICAL computed values, so
+        // there is no pricing/data divergence between the two code paths.
+        // ────────────────────────────────────────────────────────────────────
+        $flightBookingRowPayload = [
             'invoice_id' => $invoiceId,
             'language' => getCurrentLanguage(),
             'booking_status' => 'pending',
             'payment_status' => 'unpaid',
-            
+
             // Pricing breakdown (all in BASE currency)
             'price_original' => $actualPriceBase,      // ACTUAL PRICE IN BASE CURRENCY
             'price_markup' => $finalTotalBase,         // MARKUP PRICE + TAX IN BASE CURRENCY
@@ -1619,7 +1626,10 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             'booking_date' => date('Y-m-d'),
             'promo_codes' => $promoCodeJson,
             'discount' => (int) round($autoDiscount)
-        ]);
+        ];
+
+        // Insert into bookings table (unchanged behaviour at this checkpoint).
+        $db->insert('bookings', $flightBookingRowPayload);
 
         $bookingId = $db->id();
 
