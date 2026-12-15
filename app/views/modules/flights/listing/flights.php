@@ -150,17 +150,19 @@ try {
     $minMinutes = null;
     $maxBuffer  = null;
     foreach (($ftRows ?: []) as $ftRow) {
-        // Only hard-expiry suppliers drive the strict results countdown. Adivaha is
-        // the one with a real search-trace TTL; others (tiqwa, own-inventory) are soft.
-        $sup = strtolower((string) ($ftRow['name'] ?? ''));
-        $hardExpirySupplier = ($sup === 'adivaha');
-        if ($hardExpirySupplier && ((string) ($ftRow['fare_timer_enabled'] ?? '0')) === '1') {
+        // ANY supplier with fare_timer_enabled drives the strict results countdown —
+        // each on its OWN configured window (tiqwa 7 min, adivaha 15 min). When more
+        // than one such supplier is in the results we take the SHORTEST window (the
+        // first fare to go stale governs the whole page — most conservative), and the
+        // LARGEST buffer (most runway for the pay round-trip). This replaced an
+        // adivaha-only hardcode that left tiqwa-only result sets with NO visible timer
+        // even though tiqwa fares drift at pay-time (see FARE-TIMER-OVERHAUL-SPEC.md).
+        if (((string) ($ftRow['fare_timer_enabled'] ?? '0')) === '1') {
             $resultsFareTimerEnabled = true;
             $m = (int) ($ftRow['fare_timer_minutes'] ?? 15);
-            if ($m < 1) $m = 1;
-            if ($m > 15) $m = 15; // Adivaha's trace truly dies ~15 min — never promise longer
+            if ($m < 1)  $m = 1;
+            if ($m > 30) $m = 30; // sane ceiling; a supplier trace rarely outlives this
             if ($minMinutes === null || $m < $minMinutes) $minMinutes = $m;
-            // Use the LARGEST buffer among active hard-expiry suppliers (most conservative).
             $b = (int) ($ftRow['fare_timer_buffer_sec'] ?? 180);
             if ($b < 0)   $b = 0;
             if ($b > 600) $b = 600;
@@ -688,7 +690,7 @@ try {
                 </div>
             </div>
             <!-- Expired state: the fare window lapsed; a fresh search is genuinely required. -->
-            <div class="container" x-show="fareTimerEnabled && fareTimerExpired" x-cloak>
+            <div id="fare-timer-expired-banner" class="container" x-show="fareTimerEnabled && fareTimerExpired" x-cloak>
                 <div class="rounded-xl border border-gray-300 bg-gray-50 dark:bg-gray-800 dark:border-gray-600 px-4 py-2.5 flex items-center justify-between gap-3">
                     <div class="flex items-center gap-3">
                         <span class="material-symbols-outlined text-gray-500 shrink-0" style="font-size: 22px;">update</span>
@@ -2760,6 +2762,18 @@ try {
             // BOOK NOW - Save to logs_bookings and redirect to checkout
             // ============================================
             async bookNow(flight, index) {
+
+                // HARD BLOCK on an expired fare hold. The countdown banner already
+                // tells the user to search again; this stops a stale fare from ever
+                // entering the booking flow (the fare would be re-priced/rejected at
+                // pay-time anyway, but we cut it off here so they re-search up front —
+                // owner decision: "force user to search again"). See
+                // FARE-TIMER-OVERHAUL-SPEC.md.
+                if (this.fareTimerEnabled && this.fareTimerExpired) {
+                    try { document.getElementById('fare-timer-expired-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+                    alert('This fare hold has expired. Please search again for current prices.');
+                    return;
+                }
 
                 if (flight.curl_enabled && flight.curl_enabled === 1 && flight.redirect_url) {
 
