@@ -378,6 +378,22 @@ $router->post('/payment/process', function () use ($SECURE, $db) {
     $booking = $db->get('bookings', '*', ['invoice_id' => $invoiceId]);
     $gateway = $db->get('payment_gateways', '*', ['id' => $gatewayId]);
 
+    // LAYER D — PAYMENT-INTENT ROW CREATION (flights deferred gateway path).
+    // When the flights booking was deferred (no bookings row created at submit —
+    // the one-screen "no booking before payment" flow), the client sends the draft
+    // hash. Create the row NOW from the stashed payload: this is the payment-intent
+    // moment (the customer committed to pay, the token/popup is about to run). The
+    // helper is IDEMPOTENT (reuses an existing row), so a retry/second Pay is safe.
+    // Abandoned intents (popup closed, never paid) are swept by abandoned_booking_sweep.
+    if (!$booking && !empty($_POST['booking_hash'])) {
+        require_once 'app/lib/flight_deferred_booking.php';
+        $__defRes = flight_create_deferred_booking($db, (string) $_POST['booking_hash'], (string) $invoiceId);
+        paylog('process:DEFERRED-ROW', ['invoice_id' => $invoiceId, 'ok' => $__defRes['ok'] ?? false, 'created' => $__defRes['created'] ?? false, 'msg' => $__defRes['message'] ?? '']);
+        if (!empty($__defRes['ok']) && is_array($__defRes['booking'] ?? null)) {
+            $booking = $__defRes['booking'];
+        }
+    }
+
     if (!$booking || !$gateway) {
         paylog('process:ABORT invalid-payment-data', ['invoice_id' => $invoiceId, 'booking' => (bool) $booking, 'gateway' => (bool) $gateway]);
         if ($__wantsInline) { header('Content-Type: application/json'); echo json_encode(['status' => false, 'message' => 'Invalid payment data.']); exit; }

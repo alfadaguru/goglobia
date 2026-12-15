@@ -24,13 +24,31 @@ checkpoint, flights first and fully proven before any other service:
   an unpaid "pending order" is never shown/counted as a real booking across the
   ~66 list/count sites — while PRESERVING legitimate admin "pending payment" /
   `awaiting_verification` (manual bank transfer) views.
-- **Layer D — full row-less rebuild (gateway path).** The literal "no bookings row
-  until payment": the gateway (Paystack/Stripe) popup path creates the row only
-  inside the payment callback AFTER payment verifies, from the logs_bookings draft.
-  Wallet (customer) + agent-wallet paths KEEP the row at submit — verified: their
-  settle pages read the row, so they cannot be row-less. The submit stores the
-  fully-computed row payload into the draft (no re-derivation → no divergence);
-  the callback inserts it idempotently (ON DUPLICATE KEY on invoice_id).
+- **Layer D — row-less gateway path (payment-intent model). APPROVED, in progress.**
+  The literal "no bookings row until payment" for the GATEWAY (Paystack/Stripe) path.
+  Verified design (file:line):
+  - At SUBMIT (bookingRoutes.php, the branch at the current insert line 1632):
+    resolve the chosen gateway ($paymentGateway = formData.selected_payment, line
+    1245) + payment_actor_is_agent($db). IF it is a GATEWAY payment (gateway type
+    ≠ internal_wallet AND not an agent) → do NOT insert; instead STORE the fully-
+    computed $flightBookingRowPayload into the draft (logs_bookings.data.
+    pending_booking_row), skip the post-insert side-effects, return {ok, invoice_id,
+    booking_hash, defer_payment:true}. No bookings row exists.
+  - WALLET (customer) + AGENT paths → insert at submit exactly as today (unchanged):
+    their settle pages (summary.php / agentBookingCentreRoutes.php:258) READ the row,
+    so they cannot be row-less. Verified actor matrix below.
+  - At /payment/process, the "payment intent" moment is line 633 ("GUARDS-PASSED
+    creating token") — AFTER every money-safety guard passes, right before the token
+    is minted. CREATE the bookings row there from the draft's pending_booking_row
+    (idempotent — if the row already exists, reuse it). This is the industry-standard
+    PaymentIntent moment: the customer has committed to pay, the gateway init is
+    about to run. Creating here (not in the callback) AVOIDS the "money-taken-but-
+    insert-failed" race (the callback trace flagged this). Abandoned intents (popup
+    closed, never paid) are swept by Layer B.
+  - The guard fields /payment/process reads before line 633 (booking_data,
+    currency_markup, currency_original, module, module_type, payment_status,
+    price_original) are sourced from the draft when no row exists yet — verified the
+    draft contains them.
 
 Verified actor matrix (who can be row-less):
 | Actor + method | Row created | Why |

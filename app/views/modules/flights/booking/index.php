@@ -3339,6 +3339,11 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     form.set('gateway_id', gwId);
                     form.set('inline', '1');
                     form.set('csrf_token', csrfToken);
+                    // LAYER D: for the deferred (no-row-until-payment) gateway path, send
+                    // the draft hash so /payment/process can CREATE the bookings row from
+                    // the stashed payload at the payment-intent moment. Harmless for the
+                    // legacy path (ignored when a row already exists).
+                    if (this.bookingHash) { form.set('booking_hash', this.bookingHash); }
                     const res = await fetch('<?= root ?>payment/process', {
                         method: 'POST',
                         headers: {

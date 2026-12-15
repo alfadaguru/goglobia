@@ -1628,7 +1628,90 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             'discount' => (int) round($autoDiscount)
         ];
 
-        // Insert into bookings table (unchanged behaviour at this checkpoint).
+        // ────────────────────────────────────────────────────────────────────
+        // LAYER D — NO BOOKINGS ROW UNTIL PAYMENT (gateway path only).
+        // Decide HERE whether to create the row now or defer it to pay-initiation:
+        //   • GATEWAY payment (Paystack/Stripe, i.e. an external card/bank gateway)
+        //     by a non-agent  → DEFER. Do NOT insert. Stash the fully-computed row
+        //     payload into the draft; the row is created at /payment/process (the
+        //     payment-intent moment) from this payload. No unpaid bookings row exists
+        //     from merely clicking Confirm. Abandoned intents are swept (Layer B).
+        //   • WALLET (internal_wallet) or AGENT  → create the row now, exactly as
+        //     before — their settle pages (invoice summary / agent pay centre) READ
+        //     the row, so they cannot be row-less. (Verified: agentBookingCentre:258,
+        //     invoice/summary.php.)
+        // The payload is IDENTICAL either way (built above) — no pricing/data
+        // divergence between the deferred and the immediate path.
+        // ────────────────────────────────────────────────────────────────────
+        $__deferToPayment = false;
+        try {
+            $__isAgentActor = function_exists('payment_actor_is_agent') && payment_actor_is_agent($db);
+            $__gwType = '';
+            if (!$__isAgentActor && $paymentGateway !== '') {
+                $__gwRow = $db->get('payment_gateways', ['type'], ['id' => $paymentGateway]);
+                $__gwType = strtolower((string) ($__gwRow['type'] ?? ''));
+            }
+            // An external gateway = NOT internal_wallet and not one of the on-invoice
+            // settle methods (pay_later / bank_transfer / cash / manual). Those keep a
+            // row at submit like wallet. A real card/bank gateway (paystack/stripe/…)
+            // with a non-wallet type is the deferrable one.
+            $__nonDeferTypes = ['internal_wallet', 'pay_later', 'pay_small_small', 'bank_transfer', 'cash', 'manual_payment', 'voucher', 'invoice'];
+            if (!$__isAgentActor && $__gwType !== '' && !in_array($__gwType, $__nonDeferTypes, true)) {
+                $__deferToPayment = true;
+            }
+        } catch (\Throwable $__e) {
+            // Any resolution error → fail SAFE to the legacy behaviour (create the row
+            // now). Never let the defer decision break a booking.
+            error_log('flight submit defer-decision: ' . $__e->getMessage());
+            $__deferToPayment = false;
+        }
+
+        if ($__deferToPayment) {
+            // DEFER: stash the ready-to-insert row payload INTO the draft, do NOT
+            // create the bookings row. /payment/process will create it from here at
+            // the payment-intent moment. Return success so the client proceeds to pay.
+            try {
+                $__draftData = is_array($draftData ?? null) ? $draftData : (json_decode($draft['data'] ?? '[]', true) ?: []);
+                $__draftData['pending_booking_row'] = $flightBookingRowPayload;
+                $__draftData['pending_invoice_id']  = $invoiceId;
+                // Context the pay-intent row-creation needs to replicate the submit's
+                // post-insert side-effects (promo/discount usage recording). Only the
+                // small, serialisable facts — not objects.
+                $__draftData['pending_ctx'] = [
+                    'promo_code'     => $promoCodeStr ?? '',
+                    'promo_discount' => (float) ($promoDiscount ?? 0),
+                    'promo_data'     => is_array($promoData ?? null) ? $promoData : null,
+                    'auto_discount'  => (float) ($autoDiscount ?? 0),
+                    'discount_row'   => is_array($discountRow ?? null) ? $discountRow : null,
+                    'user_id'        => (string) ($userId ?? ''),
+                    'email'          => (string) ($primaryGuest['email'] ?? ''),
+                    'base_currency'  => (string) ($baseCurrency ?? ''),
+                ];
+                $db->update('logs_bookings', ['data' => json_encode($__draftData)], ['hash' => $input['booking_hash']]);
+            } catch (\Throwable $__e) {
+                // If we cannot stash the payload, fail safe: create the row the old way
+                // rather than losing the booking.
+                error_log('flight submit defer-stash failed, creating row: ' . $__e->getMessage());
+                $__deferToPayment = false;
+            }
+        }
+
+        if ($__deferToPayment) {
+            // No row created. Tell the client to open payment for this invoice_id;
+            // the row is born at /payment/process from the stashed payload.
+            ob_clean();
+            echo json_encode([
+                'success'       => true,
+                'invoice_id'    => $invoiceId,
+                'booking_hash'  => $input['booking_hash'],
+                'defer_payment' => true,
+                'redirect_url'  => null,
+                'message'       => 'Proceed to payment',
+            ]);
+            exit;
+        }
+
+        // WALLET / AGENT path (or fail-safe): create the row now, as before.
         $db->insert('bookings', $flightBookingRowPayload);
 
         $bookingId = $db->id();
