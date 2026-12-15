@@ -269,18 +269,20 @@ $fareTimerMinutes = 15;
 $fareTimerBufferSec = 180;    // runway for the payment round-trip (admin-settable)
 $fareTimerDeadlineTs = 0;
 try {
-    // Only Adivaha drives the strict booking-page countdown (real trace TTL).
-    // Use the DECODED real supplier — the masked token never equals 'adivaha'.
-    $__supLc = strtolower((string) $realSupplier);
-    if ($__supLc === 'adivaha') {
+    // ANY supplier with fare_timer_enabled drives the booking-page countdown, on
+    // its OWN configured window (tiqwa 7 min, adivaha 15 min). Use the DECODED real
+    // supplier — the masked token never equals the real name. This replaced an
+    // adivaha-only hardcode that left tiqwa bookings with NO visible timer even
+    // though tiqwa fares drift at pay-time (see FARE-TIMER-OVERHAUL-SPEC.md).
+    if ($realSupplier !== '') {
         $ftRow = $db->get('modules', ['fare_timer_enabled', 'fare_timer_minutes', 'fare_timer_buffer_sec'], [
             'name' => $realSupplier, 'type' => 'flights',
         ]);
         if ($ftRow) {
             $fareTimerEnabled = ((string) ($ftRow['fare_timer_enabled'] ?? '0')) === '1';
             $m = (int) ($ftRow['fare_timer_minutes'] ?? 15);
-            if ($m < 1) $m = 1;
-            if ($m > 15) $m = 15; // never promise longer than Adivaha's real 15-min trace
+            if ($m < 1)  $m = 1;
+            if ($m > 30) $m = 30; // sane ceiling; a supplier trace rarely outlives this
             $fareTimerMinutes = $m;
             $b = (int) ($ftRow['fare_timer_buffer_sec'] ?? 180);
             if ($b < 0)   $b = 0;
