@@ -1,0 +1,273 @@
+<?php
+// app/lib/crm/cases.php — CRM Case engine (Phase B).
+//
+// A "Case" is the organising spine of the Care CRM: one human-readable Case ID
+// (CASE-XXXXXX) that ties a contact to every interaction (GIA conversation, ticket,
+// email, walk-in) across any channel, PLUS a full staff-involvement trail — who
+// opened/viewed/replied/joined/took-over/attended/escalated/resolved, each stamped
+// with the acting staff and a timestamp. Resolution records resolved_by +
+// resolved_at as first-class fields (the "who solved it and when" requirement).
+//
+// Design-of-record: the CRM spec artifact §3 (data model) + §6 (case tracking).
+// Follows the repo ensure-* convention: SHOW COLUMNS / CREATE TABLE guarded per
+// statement, request-static so it runs once, fail-soft to error_log. Loaded in
+// config.php. All functions are global + function_exists-guarded.
+//
+// NOTE: no @$SECURE guard — this is a bootstrap library (like admin_rbac.php /
+// livedesk.php); guarding it would kill the app at include time.
+
+if (!function_exists('crm_case_ensure_schema')) {
+    /**
+     * Idempotently create crm_cases + crm_case_participants and add case_ref to the
+     * two interaction tables that can originate a case (gia_conversations, tickets).
+     * Runs once per request.
+     */
+    function crm_case_ensure_schema($db): void
+    {
+        static $done = false;
+        if ($done) { return; }
+        $done = true;
+
+        // Each statement in its OWN try so one failure can't abort the rest (the
+        // ensureAdminRbacSchema lesson). Fire-and-forget DDL.
+        $ddl = function (string $sql) use ($db) {
+            try { $db->query($sql); }
+            catch (\Throwable $e) { error_log('crm_case_ensure_schema: ' . $e->getMessage()); }
+        };
+
+        $ddl("CREATE TABLE IF NOT EXISTS `crm_cases` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `case_ref` VARCHAR(20) NOT NULL,
+            `subject` VARCHAR(255) DEFAULT NULL,
+            `contact_user_id` VARCHAR(255) DEFAULT NULL,
+            `contact_name` VARCHAR(255) DEFAULT NULL,
+            `contact_email` VARCHAR(255) DEFAULT NULL,
+            `contact_phone` VARCHAR(64) DEFAULT NULL,
+            `channel` VARCHAR(16) DEFAULT NULL,
+            `origin` VARCHAR(24) DEFAULT NULL,
+            `conv_id` INT DEFAULT NULL,
+            `ticket_id` VARCHAR(255) DEFAULT NULL,
+            `booking_invoice` VARCHAR(64) DEFAULT NULL,
+            `priority` VARCHAR(12) NOT NULL DEFAULT 'normal',
+            `status` VARCHAR(16) NOT NULL DEFAULT 'open',
+            `owner_staff_id` VARCHAR(255) DEFAULT NULL,
+            `sla_due_at` DATETIME DEFAULT NULL,
+            `resolved_by` VARCHAR(255) DEFAULT NULL,
+            `resolved_at` DATETIME DEFAULT NULL,
+            `closed_by` VARCHAR(255) DEFAULT NULL,
+            `closed_at` DATETIME DEFAULT NULL,
+            `created_at` DATETIME NOT NULL,
+            `updated_at` DATETIME DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_case_ref` (`case_ref`),
+            KEY `idx_contact` (`contact_user_id`),
+            KEY `idx_conv` (`conv_id`),
+            KEY `idx_ticket` (`ticket_id`),
+            KEY `idx_status` (`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        $ddl("CREATE TABLE IF NOT EXISTS `crm_case_participants` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `case_ref` VARCHAR(20) NOT NULL,
+            `staff_id` VARCHAR(255) NOT NULL,
+            `staff_name` VARCHAR(255) DEFAULT NULL,
+            `action` VARCHAR(24) NOT NULL,
+            `detail` VARCHAR(255) DEFAULT NULL,
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `idx_case` (`case_ref`),
+            KEY `idx_staff` (`staff_id`),
+            KEY `idx_created` (`created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        // Link columns on the interaction tables (idempotent — skip if present).
+        foreach (['gia_conversations', 'tickets'] as $tbl) {
+            try {
+                $has = $db->query("SHOW COLUMNS FROM `$tbl` LIKE 'case_ref'")->fetchAll();
+                if (!$has) { $ddl("ALTER TABLE `$tbl` ADD COLUMN `case_ref` VARCHAR(20) DEFAULT NULL"); }
+            } catch (\Throwable $e) { error_log('crm_case_ensure_schema link ' . $tbl . ': ' . $e->getMessage()); }
+        }
+    }
+}
+
+if (!function_exists('crm_case_ref_new')) {
+    /** Generate a fresh unguessable case reference: CASE- + 6 uppercase hex. */
+    function crm_case_ref_new(): string
+    {
+        try { $h = strtoupper(bin2hex(random_bytes(3))); }
+        catch (\Throwable $e) { $h = strtoupper(substr(md5(uniqid('', true)), 0, 6)); }
+        return 'CASE-' . $h;
+    }
+}
+
+if (!function_exists('crm_case_open')) {
+    /**
+     * Open a case (or return the existing one) for a source interaction. Idempotent
+     * per (conv_id) or (ticket_id): if that interaction already carries a case_ref,
+     * that case is returned rather than a second one created. Returns the case row
+     * (array) or null on failure (fail-soft — never throws into a request).
+     *
+     * @param array $in  { channel, origin, conv_id?, ticket_id?, contact_user_id?,
+     *                      contact_name?, contact_email?, contact_phone?,
+     *                      booking_invoice?, subject?, priority? }
+     */
+    function crm_case_open($db, array $in): ?array
+    {
+        try {
+            crm_case_ensure_schema($db);
+
+            // Reuse an existing case for this interaction if one is already linked.
+            $convId   = isset($in['conv_id']) ? (int) $in['conv_id'] : 0;
+            $ticketId = isset($in['ticket_id']) ? trim((string) $in['ticket_id']) : '';
+            if ($convId > 0) {
+                $existing = $db->get('crm_cases', '*', ['conv_id' => $convId]);
+                if ($existing) { return $existing; }
+            }
+            if ($ticketId !== '') {
+                $existing = $db->get('crm_cases', '*', ['ticket_id' => $ticketId]);
+                if ($existing) { return $existing; }
+            }
+
+            // Mint a unique ref (retry on the rare collision).
+            $ref = '';
+            for ($i = 0; $i < 5; $i++) {
+                $cand = crm_case_ref_new();
+                if (!$db->has('crm_cases', ['case_ref' => $cand])) { $ref = $cand; break; }
+            }
+            if ($ref === '') { return null; }
+
+            $now = date('Y-m-d H:i:s');
+            $db->insert('crm_cases', [
+                'case_ref'        => $ref,
+                'subject'         => isset($in['subject']) ? mb_substr((string) $in['subject'], 0, 255) : null,
+                'contact_user_id' => $in['contact_user_id'] ?? null,
+                'contact_name'    => $in['contact_name'] ?? null,
+                'contact_email'   => $in['contact_email'] ?? null,
+                'contact_phone'   => $in['contact_phone'] ?? null,
+                'channel'         => $in['channel'] ?? null,
+                'origin'          => $in['origin'] ?? null,
+                'conv_id'         => $convId > 0 ? $convId : null,
+                'ticket_id'       => $ticketId !== '' ? $ticketId : null,
+                'booking_invoice' => $in['booking_invoice'] ?? null,
+                'priority'        => in_array(($in['priority'] ?? 'normal'), ['low', 'normal', 'high', 'urgent'], true) ? ($in['priority'] ?? 'normal') : 'normal',
+                'status'          => 'open',
+                'created_at'      => $now,
+                'updated_at'      => $now,
+            ]);
+
+            // Stamp the link back onto the interaction so it's a two-way join.
+            if ($convId > 0) {
+                try { $db->update('gia_conversations', ['case_ref' => $ref], ['id' => $convId]); } catch (\Throwable $e) {}
+            }
+            if ($ticketId !== '') {
+                try { $db->update('tickets', ['case_ref' => $ref], ['ticket_id' => $ticketId]); } catch (\Throwable $e) {}
+            }
+
+            return $db->get('crm_cases', '*', ['case_ref' => $ref]);
+        } catch (\Throwable $e) {
+            error_log('crm_case_open: ' . $e->getMessage());
+            return null;
+        }
+    }
+}
+
+if (!function_exists('crm_case_participant_add')) {
+    /**
+     * Record a staff involvement on a case. action ∈ opened|viewed|replied|assigned|
+     * joined|took_over|attended|escalated|note|resolved|reopened|closed. De-duped so
+     * the same staff repeating the same passive action (e.g. viewed) within the same
+     * minute isn't logged twice. Fail-soft.
+     */
+    function crm_case_participant_add($db, string $caseRef, string $staffId, string $action, string $detail = '', string $staffName = ''): void
+    {
+        if ($caseRef === '' || $staffId === '' || $action === '') { return; }
+        try {
+            crm_case_ensure_schema($db);
+            // Light de-dup for passive actions: skip an identical (case,staff,action)
+            // logged in the last 60s so a page refresh doesn't spam the trail.
+            if (in_array($action, ['viewed', 'opened'], true)) {
+                $recent = $db->get('crm_case_participants', ['created_at'], [
+                    'AND' => ['case_ref' => $caseRef, 'staff_id' => $staffId, 'action' => $action],
+                    'ORDER' => ['id' => 'DESC'],
+                ]);
+                if ($recent && (time() - strtotime((string) $recent['created_at'])) < 60) { return; }
+            }
+            if ($staffName === '') {
+                try {
+                    $u = $db->get('users', ['first_name', 'last_name', 'title'], ['user_id' => $staffId]);
+                    if ($u) { $staffName = trim(((string) ($u['title'] ?? '')) ?: (((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? '')))); }
+                } catch (\Throwable $e) {}
+            }
+            $db->insert('crm_case_participants', [
+                'case_ref'   => $caseRef,
+                'staff_id'   => $staffId,
+                'staff_name' => $staffName !== '' ? mb_substr($staffName, 0, 255) : null,
+                'action'     => mb_substr($action, 0, 24),
+                'detail'     => $detail !== '' ? mb_substr($detail, 0, 255) : null,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            // First toucher with no owner becomes the owner (soft).
+            if (in_array($action, ['assigned', 'took_over', 'attended', 'replied'], true)) {
+                try {
+                    $c = $db->get('crm_cases', ['owner_staff_id'], ['case_ref' => $caseRef]);
+                    if ($c && empty($c['owner_staff_id'])) {
+                        $db->update('crm_cases', ['owner_staff_id' => $staffId, 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $caseRef]);
+                    }
+                } catch (\Throwable $e) {}
+            }
+        } catch (\Throwable $e) {
+            error_log('crm_case_participant_add: ' . $e->getMessage());
+        }
+    }
+}
+
+if (!function_exists('crm_case_resolve')) {
+    /**
+     * Mark a case resolved: stamp resolved_by + resolved_at (the "who solved it and
+     * when"), set status, and log a 'resolved' participant row. Idempotent — a
+     * second resolve won't overwrite the original resolver/time. Returns bool.
+     */
+    function crm_case_resolve($db, string $caseRef, string $staffId, string $note = ''): bool
+    {
+        if ($caseRef === '' || $staffId === '') { return false; }
+        try {
+            crm_case_ensure_schema($db);
+            $c = $db->get('crm_cases', ['id', 'status', 'resolved_at'], ['case_ref' => $caseRef]);
+            if (!$c) { return false; }
+            if (!empty($c['resolved_at']) && $c['status'] === 'resolved') {
+                return true; // already resolved — don't re-stamp
+            }
+            $now = date('Y-m-d H:i:s');
+            $db->update('crm_cases', [
+                'status'      => 'resolved',
+                'resolved_by' => $staffId,
+                'resolved_at' => $now,
+                'updated_at'  => $now,
+            ], ['case_ref' => $caseRef]);
+            crm_case_participant_add($db, $caseRef, $staffId, 'resolved', $note);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('crm_case_resolve: ' . $e->getMessage());
+            return false;
+        }
+    }
+}
+
+if (!function_exists('crm_case_get')) {
+    /** Fetch a case row + its participants (chronological). Null if not found. */
+    function crm_case_get($db, string $caseRef): ?array
+    {
+        try {
+            crm_case_ensure_schema($db);
+            $case = $db->get('crm_cases', '*', ['case_ref' => $caseRef]);
+            if (!$case) { return null; }
+            $case['participants'] = $db->select('crm_case_participants', '*', [
+                'case_ref' => $caseRef, 'ORDER' => ['id' => 'ASC'],
+            ]) ?: [];
+            return $case;
+        } catch (\Throwable $e) {
+            error_log('crm_case_get: ' . $e->getMessage());
+            return null;
+        }
+    }
+}
