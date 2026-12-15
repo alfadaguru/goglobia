@@ -445,40 +445,22 @@ $adminMenu = array_merge($adminMenu, [
     // see it unchanged; sub-items each gate on their own crm_* key.
     [
         'icon' => 'hub', 'name' => 'Care CRM', 'url' => root.admin.'/crm',
+        // The ONE customer-care home (Phase F: this replaced the old GIA + Support
+        // top-level groups). The deep /support/* and /gia/* routes stay live and are
+        // linked here; RBAC crm_* keys alias to the old support_*/gia grants so no
+        // role loses access. GIA controls remain Admin-only (crm_gia has no alias).
         'submenu' => [
             ['name' => 'Overview', 'icon' => 'dashboard', 'url' => root.admin.'/crm'],
             ['name' => 'Inbox', 'icon' => 'forum', 'url' => root.admin.'/crm/inbox'],
+            ['name' => 'Live Chat Desk', 'icon' => 'headset_mic', 'url' => root.admin.'/support/desk'],
             ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm/email/settings'],
             ['name' => 'Tickets', 'icon' => 'confirmation_number', 'url' => root.admin.'/support/tickets'],
             ['name' => 'Contacts', 'icon' => 'contacts', 'url' => root.admin.'/support/users'],
             ['name' => 'Campaigns', 'icon' => 'campaign', 'url' => root.admin.'/support/campaigns'],
-        ]
-    ],
-    // GIA — the AI travel assistant gets its own top-level section (reports,
-    // conversations, leads, controls + live handoff).
-    [
-        'icon' => 'smart_toy', 'name' => 'GIA Assistant', 'url' => root.admin.'/gia',
-        'submenu' => [
-            ['name' => 'Overview &amp; reports', 'icon' => 'insights', 'url' => root.admin.'/gia'],
-            ['name' => 'Conversations', 'icon' => 'forum', 'url' => root.admin.'/gia#conversations'],
-            ['name' => 'Channels', 'icon' => 'hub', 'url' => root.admin.'/gia/channels'],
-            ['name' => 'Leads', 'icon' => 'contact_mail', 'url' => root.admin.'/gia#leads'],
-            ['name' => 'Export leads (CSV)', 'icon' => 'download', 'url' => root.admin.'/gia/leads/export'],
-            ['name' => 'AI settings', 'icon' => 'tune', 'url' => root.admin.'/settings#ai'],
-        ]
-    ],
-    [
-        'icon' => 'support_agent', 'name' => 'Support', 'url' => root.'#',
-        // Support is OPERATIONAL only now (live desk, tickets, campaigns).
-        // Staff management (Attendance / Shifts / Targets / Roles / Staff /
-        // Activity) moved to the dedicated top-level "Employees" section below.
-        'submenu' => [
-            ['name' => 'Support Home', 'icon' => 'dashboard', 'url' => root.admin.'/support'],
-            ['name' => 'Live Chat Desk', 'icon' => 'forum', 'url' => root.admin.'/support/desk'],
-            ['name' => 'Support Tickets', 'icon' => 'confirmation_number', 'url' => root.admin.'/support/tickets'],
-            ['name' => 'Ad Campaigns', 'icon' => 'campaign', 'url' => root.admin.'/support/campaigns'],
             ['name' => 'Conversion', 'icon' => 'trending_up', 'url' => root.admin.'/support/conversion'],
-            ['name' => 'Users', 'icon' => 'group', 'url' => root.admin.'/support/users'],
+            ['name' => 'GIA controls', 'icon' => 'smart_toy', 'url' => root.admin.'/gia'],
+            ['name' => 'GIA channels', 'icon' => 'hub', 'url' => root.admin.'/gia/channels'],
+            ['name' => 'Export leads (CSV)', 'icon' => 'download', 'url' => root.admin.'/gia/leads/export'],
         ]
     ],
     // ===================== EMPLOYEES — GoGlobia's OWN internal staff =========
