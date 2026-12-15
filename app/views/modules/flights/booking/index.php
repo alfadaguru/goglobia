@@ -2004,6 +2004,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     first_name: '<?= $isUserLoggedIn ? addslashes($loggedInUser['first_name']) : '' ?>',
                     last_name: '<?= $isUserLoggedIn ? addslashes($loggedInUser['last_name']) : '' ?>',
                     email: '<?= $isUserLoggedIn ? addslashes($loggedInUser['email']) : '' ?>',
+                    verify_email: '<?= $isUserLoggedIn ? addslashes($loggedInUser['email']) : '' ?>',
                     country_code: '<?= $isUserLoggedIn && !empty($loggedInUser['phone_country_code']) ? htmlspecialchars($loggedInUser['phone_country_code'], ENT_QUOTES) : htmlspecialchars(($defaultPhoneIso ?? 'NG') ?: 'NG', ENT_QUOTES) ?>',
                     phone: '<?= $isUserLoggedIn && !empty($loggedInUser['phone']) ? addslashes($loggedInUser['phone']) : '' ?>'
                 },
@@ -3219,27 +3220,30 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         return;
                     }
 
-                    // Get guest details early for phone validation + revalidation
-                    const guestComponent = Alpine.$data(document.querySelector('[x-data*="bookingAuth"]'));
-                    if (!guestComponent) {
-                        this.showError('Guest details component not found.');
-                        this.submitting = false;
-                        this.showBookingLoader = false;
-                        return;
-                    }
+                    // Lead contact is now collected on THIS form (one-block layout), bound
+                    // to formData.primary_guest. Use that as the source of truth. We still
+                    // fall back to a bookingAuth component if one is present (other services /
+                    // legacy), but flights no longer requires it — so a missing component is
+                    // NOT an error.
+                    const guestComponent = Alpine.$data(document.querySelector('[x-data*="bookingAuth"]')) || null;
+                    const lead = (guestComponent && guestComponent.primary_guest) ? guestComponent.primary_guest : this.formData.primary_guest;
+                    // Keep formData.primary_guest in sync with whichever holds the lead.
+                    if (lead && lead !== this.formData.primary_guest) { this.formData.primary_guest = { ...this.formData.primary_guest, ...lead }; }
+                    const g = this.formData.primary_guest;
 
-                    if (!guestComponent.primary_guest.first_name || !guestComponent.primary_guest.last_name || !guestComponent.primary_guest.email) {
+                    if (!g.first_name || !g.last_name || !g.email) {
                         this.showError('<?= T::please_fill_required_fields ?? "Please fill in all required guest details." ?>');
                         this.submitting = false;
                         this.showBookingLoader = false;
                         return;
                     }
 
-                    // VERIFY EMAIL (guest only): the e-ticket goes to this address and a
-                    // guest can't recover a typo. Block submit if the confirmation differs.
-                    if (guestComponent.bookingType === 'guest') {
-                        const em = (guestComponent.primary_guest.email || '').trim().toLowerCase();
-                        const ve = (guestComponent.primary_guest.verify_email || '').trim().toLowerCase();
+                    // VERIFY EMAIL: the e-ticket goes to this address and a guest can't
+                    // recover a typo. Block submit if the confirmation differs. (Only when a
+                    // verify_email value is present — logged-in members skip it.)
+                    if (typeof g.verify_email !== 'undefined' && g.verify_email !== '') {
+                        const em = (g.email || '').trim().toLowerCase();
+                        const ve = (g.verify_email || '').trim().toLowerCase();
                         if (ve !== em) {
                             this.showError('<?= defined('T::emails_do_not_match') ? T::emails_do_not_match : "Email addresses do not match. Please re-enter the same email." ?>');
                             this.submitting = false;
@@ -3248,7 +3252,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         }
                     }
 
-                    if (!this.isValidPhoneNumber(guestComponent.primary_guest.country_code, guestComponent.primary_guest.phone)) {
+                    if (!this.isValidPhoneNumber(g.country_code, g.phone)) {
                         this.showError('Please enter a valid phone number for the selected country code. Do not mix country codes (e.g. use 712345678 for Kenya +254, or 4155552671 for US +1).');
                         this.submitting = false;
                         this.showBookingLoader = false;
@@ -3260,7 +3264,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         // gives a mobile). Validate the pax's phone against the pax's own
                         // country code, falling back to the lead's if the pax has none.
                         if (pax.phone) {
-                            const cc = pax.country_code || guestComponent.primary_guest.country_code;
+                            const cc = pax.country_code || g.country_code;
                             if (!this.isValidPhoneNumber(cc, pax.phone)) {
                                 this.showError(`Please enter a valid phone number for ${paxKey.replace('_', ' ')} matching the selected country code.`);
                                 this.submitting = false;
@@ -3435,9 +3439,9 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                             guest_details: {
                                 ...this.formData,
                                 passengers: finalPassengers,
-                                primary_guest: guestComponent.primary_guest,
-                                booking_for_someone_else: guestComponent.booking_for_someone_else,
-                                booking_type: guestComponent.bookingType || 'guest'
+                                primary_guest: g,
+                                booking_for_someone_else: this.formData.booking_for_someone_else,
+                                booking_type: (guestComponent && guestComponent.bookingType) ? guestComponent.bookingType : 'guest'
                             },
 
                             // Pricing breakdown (all in BASE currency for storage)
