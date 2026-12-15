@@ -650,6 +650,33 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                 </div>
                                             </div>
                                         </div>
+                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                            <div>
+                                                <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                    Passport Issue Date <span class="text-red-500">*</span>
+                                                </label>
+                                                <div class="flex gap-1">
+                                                    <select x-model="formData.passengers.adult_0.passport_issue_day"
+                                                        class="select w-[30%]" :class="passportFieldClass('adult_0', 'passport_issue')" required>
+                                                        <?php for ($d = 1; $d <= 31; $d++): ?>
+                                                                <option value="<?= sprintf('%02d', $d) ?>"><?= sprintf('%02d', $d) ?></option>
+                                                        <?php endfor; ?>
+                                                    </select>
+                                                    <select x-model="formData.passengers.adult_0.passport_issue_month"
+                                                        class="select w-[35%]" required>
+                                                        <?php for ($m = 1; $m <= 12; $m++): ?>
+                                                                <option value="<?= sprintf('%02d', $m) ?>"><?= date('M', mktime(0, 0, 0, $m, 1)) ?></option>
+                                                        <?php endfor; ?>
+                                                    </select>
+                                                    <select x-model="formData.passengers.adult_0.passport_issue_year"
+                                                        class="select w-[35%]" required>
+                                                        <?php for ($y = date('Y'); $y >= date('Y') - 15; $y--): ?>
+                                                                <option value="<?= $y ?>"><?= $y ?></option>
+                                                        <?php endfor; ?>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                        </div>
                                         <?php endif; ?>
 
                                         <!-- Help text for lead traveler -->
@@ -799,6 +826,33 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                                     x-model="formData.passengers.adult_<?= $adultIndex ?>.passport_expiry_year"
                                                                     class="select w-[35%]" required>
                                                                     <?php for ($y = date('Y'); $y <= date('Y') + 15; $y++): ?>
+                                                                            <option value="<?= $y ?>"><?= $y ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                                        <div>
+                                                            <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                                Passport Issue Date <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <div class="flex gap-1">
+                                                                <select x-model="formData.passengers.adult_<?= $adultIndex ?>.passport_issue_day"
+                                                                    class="select w-[30%]" required>
+                                                                    <?php for ($d = 1; $d <= 31; $d++): ?>
+                                                                            <option value="<?= sprintf('%02d', $d) ?>"><?= sprintf('%02d', $d) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.adult_<?= $adultIndex ?>.passport_issue_month"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($m = 1; $m <= 12; $m++): ?>
+                                                                            <option value="<?= sprintf('%02d', $m) ?>"><?= date('M', mktime(0, 0, 0, $m, 1)) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.adult_<?= $adultIndex ?>.passport_issue_year"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($y = date('Y'); $y >= date('Y') - 15; $y--): ?>
                                                                             <option value="<?= $y ?>"><?= $y ?></option>
                                                                     <?php endfor; ?>
                                                                 </select>
@@ -955,6 +1009,33 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                             </div>
                                                         </div>
                                                     </div>
+                                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                                        <div>
+                                                            <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                                Passport Issue Date <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <div class="flex gap-1">
+                                                                <select x-model="formData.passengers.child_<?= $childIndex ?>.passport_issue_day"
+                                                                    class="select w-[30%]" required>
+                                                                    <?php for ($d = 1; $d <= 31; $d++): ?>
+                                                                            <option value="<?= sprintf('%02d', $d) ?>"><?= sprintf('%02d', $d) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.child_<?= $childIndex ?>.passport_issue_month"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($m = 1; $m <= 12; $m++): ?>
+                                                                            <option value="<?= sprintf('%02d', $m) ?>"><?= date('M', mktime(0, 0, 0, $m, 1)) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.child_<?= $childIndex ?>.passport_issue_year"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($y = date('Y'); $y >= date('Y') - 15; $y--): ?>
+                                                                            <option value="<?= $y ?>"><?= $y ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                            </div>
+                                                        </div>
+                                                    </div>
                                                     <?php endif; ?>
                                                 </div>
                                             </div>
@@ -1101,6 +1182,33 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                                     x-model="formData.passengers.infant_<?= $infantIndex ?>.passport_expiry_year"
                                                                     class="select w-[35%]" required>
                                                                     <?php for ($y = date('Y'); $y <= date('Y') + 15; $y++): ?>
+                                                                            <option value="<?= $y ?>"><?= $y ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                                        <div>
+                                                            <label class="block text-sm font-medium text-slate-700 mb-2">
+                                                                Passport Issue Date <span class="text-red-500">*</span>
+                                                            </label>
+                                                            <div class="flex gap-1">
+                                                                <select x-model="formData.passengers.infant_<?= $infantIndex ?>.passport_issue_day"
+                                                                    class="select w-[30%]" required>
+                                                                    <?php for ($d = 1; $d <= 31; $d++): ?>
+                                                                            <option value="<?= sprintf('%02d', $d) ?>"><?= sprintf('%02d', $d) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.infant_<?= $infantIndex ?>.passport_issue_month"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($m = 1; $m <= 12; $m++): ?>
+                                                                            <option value="<?= sprintf('%02d', $m) ?>"><?= date('M', mktime(0, 0, 0, $m, 1)) ?></option>
+                                                                    <?php endfor; ?>
+                                                                </select>
+                                                                <select x-model="formData.passengers.infant_<?= $infantIndex ?>.passport_issue_year"
+                                                                    class="select w-[35%]" required>
+                                                                    <?php for ($y = date('Y'); $y >= date('Y') - 15; $y--): ?>
                                                                             <option value="<?= $y ?>"><?= $y ?></option>
                                                                     <?php endfor; ?>
                                                                 </select>
@@ -2123,6 +2231,9 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         passport_expiry_day: '01',
                         passport_expiry_month: '01',
                         passport_expiry_year: '2030',
+                        passport_issue_day: '01',
+                        passport_issue_month: '01',
+                        passport_issue_year: String(y - 5),
                         email: '',
                         phone: ''
                     };
@@ -2140,7 +2251,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         passport_number: '',
                         passport_expiry_day: '01',
                         passport_expiry_month: '01',
-                        passport_expiry_year: '2030'
+                        passport_expiry_year: '2030',
+                        passport_issue_day: '01',
+                        passport_issue_month: '01',
+                        passport_issue_year: String(y - 3)
                     };
                 }
 
@@ -2156,7 +2270,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                         passport_number: '',
                         passport_expiry_day: '01',
                         passport_expiry_month: '01',
-                        passport_expiry_year: '2030'
+                        passport_expiry_year: '2030',
+                        passport_issue_day: '01',
+                        passport_issue_month: '01',
+                        passport_issue_year: String(y - 1)
                     };
                 }
             },
@@ -2499,6 +2616,9 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
 
                 splitDate(data.date_of_birth, 'dob_day', 'dob_month', 'dob_year', 'dob');
                 splitDate(data.expiry_date, 'passport_expiry_day', 'passport_expiry_month', 'passport_expiry_year', 'passport_expiry');
+                // Passport ISSUE date — required by document-enforcing suppliers (Tiqwa).
+                // Prefill from the scan when it reports one (field name varies by OCR).
+                splitDate(data.issue_date || data.issuing_date || data.date_of_issue, 'passport_issue_day', 'passport_issue_month', 'passport_issue_year', 'passport_issue');
 
                 // Keep lead traveler guest sync consistent
                 if (passengerKey === 'adult_0' && !this.formData.booking_for_someone_else) {

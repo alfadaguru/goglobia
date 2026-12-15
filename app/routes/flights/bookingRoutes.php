@@ -1274,6 +1274,15 @@ $router->post('/api/flight/booking/submit', function () use ($SECURE, $db) {
             if (isset($pax['passport_expiry_year']) && isset($pax['passport_expiry_month']) && isset($pax['passport_expiry_day'])) {
                 $passengers[$key]['passport_expiry'] = $pax['passport_expiry_year'] . '-' . $pax['passport_expiry_month'] . '-' . $pax['passport_expiry_day'];
             }
+
+            // Construct Passport ISSUE Date for database save. Suppliers that enforce
+            // document-required (international) routes — Tiqwa in particular — reject
+            // the /book with "issuing_date: Not a valid date" when this is absent. The
+            // booking form now collects it (passport_issue_{day,month,year}); assemble
+            // the ISO date the same way as dob/expiry so it flows to the supplier.
+            if (isset($pax['passport_issue_year']) && isset($pax['passport_issue_month']) && isset($pax['passport_issue_day'])) {
+                $passengers[$key]['passport_issue'] = $pax['passport_issue_year'] . '-' . $pax['passport_issue_month'] . '-' . $pax['passport_issue_day'];
+            }
         }
 
         // Generate invoice ID
