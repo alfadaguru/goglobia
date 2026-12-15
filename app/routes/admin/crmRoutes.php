@@ -163,6 +163,104 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
     require_once views . "includes/footer.php";
 });
 
+// ================================ EMAIL: MAILBOX ADMIN ======================
+// Where the admin adds + configures shared mailboxes (one username+password used
+// for IMAP pull AND SMTP send), routes each to a team, picks notified roles, and
+// tests the connection. Admin-level: crm_email_admin.edit (no alias => admins only
+// unless explicitly granted).
+$router->get(admin . '/crm/email/settings', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_email_admin', 'edit')) { header('Location: ' . root . admin . '/crm'); exit; }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+    $boxes = [];
+    try { $boxes = $db->select('crm_mailboxes', ['id', 'label', 'email', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'username', 'team_role', 'notify_roles', 'poll_seconds', 'active', 'last_poll_at', 'last_error'], ['ORDER' => ['id' => 'ASC']]) ?: []; }
+    catch (\Throwable $e) { error_log('[crm] mailbox list: ' . $e->getMessage()); }
+    $roles = [];
+    try { $roles = $db->select('users_roles', ['slug', 'type_name'], ['base_type' => 'employee']) ?: []; } catch (\Throwable $e) {}
+    $crmMail = ['boxes' => $boxes, 'roles' => $roles, 'csrf' => class_exists('CSRF') ? CSRF::getToken() : '', 'imap' => function_exists('imap_open')];
+    $title = 'CRM Mailboxes';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/email-settings.php";
+    require_once views . "includes/footer.php";
+});
+
+// POST save/add a mailbox. The password is only re-encrypted when a new one is
+// typed (blank = keep existing), so editing other fields never loses the secret.
+$router->post(admin . '/crm/email/settings/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_email_admin', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
+
+    $id    = (int) ($_POST['id'] ?? 0);
+    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+    $row = [
+        'label'        => mb_substr(trim((string) ($_POST['label'] ?? '')), 0, 80),
+        'email'        => mb_substr($email, 0, 255),
+        'imap_host'    => mb_substr(trim((string) ($_POST['imap_host'] ?? '')), 0, 190),
+        'imap_port'    => (int) ($_POST['imap_port'] ?? 993) ?: 993,
+        'smtp_host'    => mb_substr(trim((string) ($_POST['smtp_host'] ?? '')), 0, 190) ?: null,
+        'smtp_port'    => (int) ($_POST['smtp_port'] ?? 465) ?: 465,
+        'username'     => mb_substr(trim((string) ($_POST['username'] ?? '')), 0, 255),
+        'team_role'    => mb_substr(trim((string) ($_POST['team_role'] ?? '')), 0, 60) ?: null,
+        'notify_roles' => mb_substr(trim((string) (is_array($_POST['notify_roles'] ?? null) ? implode(',', $_POST['notify_roles']) : ($_POST['notify_roles'] ?? ''))), 0, 255) ?: null,
+        'signature'    => (string) ($_POST['signature'] ?? '') ?: null,
+        'poll_seconds' => max(60, (int) ($_POST['poll_seconds'] ?? 120)),
+        'active'       => !empty($_POST['active']) ? 1 : 0,
+        'updated_at'   => date('Y-m-d H:i:s'),
+    ];
+    if ($row['email'] === '' || $row['imap_host'] === '' || $row['username'] === '') {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Email, IMAP host and username are required.'];
+        header('Location: ' . root . admin . '/crm/email/settings'); exit;
+    }
+    $newPass = (string) ($_POST['password'] ?? '');
+    if ($newPass !== '' && function_exists('crm_mailbox_enc')) { $row['password_enc'] = crm_mailbox_enc($newPass); }
+
+    try {
+        if ($id > 0) { $db->update('crm_mailboxes', $row, ['id' => $id]); }
+        else { $row['created_at'] = date('Y-m-d H:i:s'); $db->insert('crm_mailboxes', $row); }
+        $_SESSION['message'] = ['type' => 'success', 'text' => 'Mailbox saved.'];
+    } catch (\Throwable $e) {
+        error_log('[crm] mailbox save: ' . $e->getMessage());
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'Could not save (is the email already configured?).'];
+    }
+    header('Location: ' . root . admin . '/crm/email/settings'); exit;
+});
+
+// POST test a mailbox's IMAP login (JSON). Tests the typed password if given, else
+// the stored one — so you can verify BEFORE saving.
+$router->post(admin . '/crm/email/settings/test', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_email_admin', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    if (!function_exists('crm_mailbox_test')) { echo json_encode(['ok' => false, 'message' => 'Mailbox engine unavailable.']); return; }
+    $mb = [
+        'imap_host' => trim((string) ($_POST['imap_host'] ?? '')),
+        'imap_port' => (int) ($_POST['imap_port'] ?? 993) ?: 993,
+        'username'  => trim((string) ($_POST['username'] ?? '')),
+        'password_enc' => '',
+    ];
+    $typed = (string) ($_POST['password'] ?? '');
+    if ($typed === '' && (int) ($_POST['id'] ?? 0) > 0) {
+        $stored = $db->get('crm_mailboxes', ['imap_host', 'imap_port', 'username', 'password_enc'], ['id' => (int) $_POST['id']]);
+        if ($stored) { $mb = $stored; $typed = null; }
+    }
+    echo json_encode(crm_mailbox_test($db, $mb, $typed));
+});
+
+// POST delete a mailbox.
+$router->post(admin . '/crm/email/settings/delete', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_email_admin', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    $id = (int) ($_POST['id'] ?? 0);
+    if ($id > 0) { try { $db->delete('crm_mailboxes', ['id' => $id]); $_SESSION['message'] = ['type' => 'success', 'text' => 'Mailbox removed.']; } catch (\Throwable $e) {} }
+    header('Location: ' . root . admin . '/crm/email/settings'); exit;
+});
+
 // POST resolve a case — stamps resolved_by + resolved_at + logs the participant.
 $router->post(admin . '/crm/case/resolve', function () use ($SECURE, $db) {
     ADMIN_AUTH();

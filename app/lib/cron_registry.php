@@ -65,6 +65,10 @@ if (!function_exists('cron_registry')) {
              'lib' => '/lib/support/shifts.php', 'run' => 'support_shift_nudge_due',
              'enabled' => true, 'secret' => false, 'legacy' => '/support_shift_nudge'],
 
+            ['key' => 'crm_mailbox_poll', 'label' => 'CRM shared-mailbox IMAP poll', 'interval' => 120,
+             'lib' => '/lib/crm/mailbox.php', 'run' => 'crm_mailbox_poll_sweep',
+             'enabled' => true, 'secret' => false, 'legacy' => '/crm_mailbox_poll'],
+
             // ---- email campaigns (select-and-loop special case) ----
             ['key' => 'campaigns', 'label' => 'Email campaign dispatch', 'interval' => 300,
              'lib' => '/lib/campaigns.php', 'run' => 'cron_run_campaigns',

@@ -448,7 +448,7 @@ $adminMenu = array_merge($adminMenu, [
         'submenu' => [
             ['name' => 'Overview', 'icon' => 'dashboard', 'url' => root.admin.'/crm'],
             ['name' => 'Inbox', 'icon' => 'forum', 'url' => root.admin.'/crm/inbox'],
-            ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm'],
+            ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm/email/settings'],
             ['name' => 'Tickets', 'icon' => 'confirmation_number', 'url' => root.admin.'/support/tickets'],
             ['name' => 'Contacts', 'icon' => 'contacts', 'url' => root.admin.'/support/users'],
             ['name' => 'Campaigns', 'icon' => 'campaign', 'url' => root.admin.'/support/campaigns'],

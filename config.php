@@ -217,6 +217,7 @@ require_once 'app/lib/notify_heartbeat.php'; // fallback scheduler: runs due not
 // (support_roles/support_staff) was removed in the Employee RBAC consolidation (S3).
 require_once 'app/lib/support/livedesk.php'; // Customer Support — Phase 2 Live Chat Desk engine (channel-aware staff reply/takeover)
 require_once 'app/lib/crm/cases.php';        // Care CRM — Phase B case engine (Case IDs + staff-involvement/resolution tracking)
+require_once 'app/lib/crm/mailbox.php';      // Care CRM — Phase C shared-mailbox engine (IMAP receive + threading)
 require_once 'app/lib/support/attendance.php'; // Customer Support — Phase 3 attendance/presence/shift engine (clock-in/out + heartbeat + nudge data)
 require_once 'app/lib/support/shifts.php';     // Customer Support — Phase 3 shift roster + nudge-due helpers (schema owned by attendance.php)
 require_once 'app/lib/support/campaigns.php';  // Customer Support — Phase 4 ad campaign registry + GIA attribution (schema owned here)
@@ -592,7 +593,9 @@ try {
         // v25: Care CRM Phase B — create crm_cases + crm_case_participants and add the
         //      case_ref link column to gia_conversations + tickets (crm_case_ensure_schema).
         //      Re-run once so the case engine's tables exist on deploy.
-        define('APP_SCHEMA_ENSURE_VERSION', 25);
+        // v26: Care CRM Phase C — create crm_mailboxes + crm_email_messages
+        //      (crm_mailbox_ensure_schema) for the shared team email inbox.
+        define('APP_SCHEMA_ENSURE_VERSION', 26);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);
@@ -747,6 +750,10 @@ try {
     // case_ref link columns. Idempotent; runs once per request (request-static).
     if (function_exists('crm_case_ensure_schema')) {
         crm_case_ensure_schema($db);
+    }
+    // Care CRM (Phase C) — shared-mailbox tables (crm_mailboxes/crm_email_messages).
+    if (function_exists('crm_mailbox_ensure_schema')) {
+        crm_mailbox_ensure_schema($db);
     }
     // Employee activity log (S7) — one row per gated admin/employee request.
     if (function_exists('ensureAdminActivitySchema')) {
