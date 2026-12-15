@@ -582,6 +582,10 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                             </div>
                                             <?php endif; ?>
 
+                                            <?php if (!$isDomestic): ?>
+                                            <!-- Adult DOB is shown ONLY on international (owner rule). On domestic
+                                                 it is hidden and AUTO-PASSED: initializePassengers seeds a valid
+                                                 default adult DOB (~30y) that still submits, for faster booking. -->
                                             <div>
                                                 <label class="block text-sm font-medium text-slate-700 mb-2">
                                                     <?= T::date ?>         <?= T::of ?>         <?= T::birth ?> <span
@@ -612,6 +616,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                     </select>
                                                 </div>
                                             </div>
+                                            <?php endif; ?>
                                         </div>
 
                                         <?php if (!$isDomestic): ?>
@@ -761,6 +766,9 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                         </div>
                                                         <?php endif; ?>
 
+                                                        <?php if (!$isDomestic): ?>
+                                                        <!-- Additional-adult DOB: international only (owner rule). On
+                                                             domestic it is hidden + auto-passed (seeded default DOB). -->
                                                         <div>
                                                             <label class="block text-sm font-medium text-slate-700 mb-2">
                                                                 <?= T::date ?>                 <?= T::of ?>                 <?= T::birth ?> <span
@@ -791,6 +799,7 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                                 </select>
                                                             </div>
                                                         </div>
+                                                        <?php endif; ?>
                                                     </div>
 
                                                     <!-- Per-adult MOBILE number (spec: every adult gives a mobile,
