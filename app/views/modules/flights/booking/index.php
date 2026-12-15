@@ -487,14 +487,17 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                     <!-- ========================================== -->
                     <!-- PASSENGERS DETAILS SECTION                 -->
                     <!-- ========================================== -->
-                    <!-- PURPOSE: COLLECT PASSENGER INFO FOR FLIGHT -->
-                    <!-- FEATURES:                                  -->
-                    <!--   - SEPARATE FORMS FOR EACH PASSENGER TYPE -->
-                    <!--   - ADULTS, CHILDREN, INFANTS              -->
-                    <!--   - PASSPORT AND DOB REQUIRED FOR FLIGHTS  -->
-                    <!--   - LEAD PASSENGER AUTO-SYNCS WITH GUEST   -->
-                    <!-- ========================================== -->
-                    <div class="card p-0 mb-5">
+                    <!-- ONE-BLOCK MERGE: for a DOMESTIC SINGLE-ADULT booking this card
+                         would be empty (lead's name+contact are in the "Lead passenger &
+                         contact" card above, adult DOB is auto-passed+hidden, no passport
+                         domestically, and there are no other passengers). In that case we
+                         hide the whole card so the contact card alone is the single lead
+                         block (spec Tab A). The card renders when it has real content:
+                         international (passport/DOB per pax), OR more than one adult, OR any
+                         child/infant — OR at runtime when "booking for someone else". -->
+                    <?php $__showPaxCard = (!$isDomestic) || ($adults > 1) || ($children > 0) || ($infants > 0); ?>
+                    <div class="card p-0 mb-5"
+                        <?php if (!$__showPaxCard): ?>x-show="formData.booking_for_someone_else" x-cloak<?php endif; ?>>
                         <div class="card-header-responsive">
                             <div>
                                 <span class="card-header-icon">groups</span>
@@ -506,10 +509,18 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                             </div>
                         </div>
                         <div class="card-body">
-                            <!-- Lead Traveler (Adult 1) -->
+                            <!-- Lead Traveler (Adult 1).
+                                 ONE-BLOCK MERGE: the lead's name + contact are collected in the
+                                 "Lead passenger & contact" (Guest Details) card above. On DOMESTIC
+                                 the lead adds nothing here (DOB auto-passed + hidden, no passport),
+                                 so this sub-block would be EMPTY — we hide it so the contact card
+                                 alone is the single lead block (matches spec Tab A). It renders when
+                                 INTERNATIONAL (adds DOB + nationality + passport + scan) or when the
+                                 booker is entering a DIFFERENT passenger ("someone else"). -->
                             <?php if ($adults > 0): ?>
                                     <div
-                                        class="mb-6 p-4 ">
+                                        class="mb-6 p-4 "
+                                        <?php if ($isDomestic): ?>x-show="formData.booking_for_someone_else" x-cloak<?php endif; ?>>
                                         <h4
                                             class="text-base font-semibold text-gray-800 dark:text-gray-200 mb-4 flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between">
                                             <span class="flex items-center gap-2">
