@@ -86,9 +86,19 @@ pay-guard comparing net-vs-marked and blocking every tiqwa payment. The timer
 work (search+fill+popup continuity, hard-block on expiry) is the overhaul; the
 guard fix is what lets the popup actually open.
 
+## Expiry path — VERIFIED to zero (2026-12-15, watched)
+Tested by temporarily setting tiqwa to a 1-min window (buffer 0) so the deadline
+is reached in ~60s real time, then RESTORED to 7-min/180s. All watched:
+- Fill-page countdown ticked 00:51→…→00:00, fareExpired flipped TRUE at 00:00,
+  Confirm button became disabled, "Fare expired — search again" text shown.
+- onFareExpired() strips the Paystack iframe + clears _paystackPopup (direct call:
+  iframes 1→0, popupRef true→false).
+- NATURAL tick with popup OPEN: clock 00:04→00:01→expiry, Paystack iframe auto
+  removed (count 1→0) with NO manual intervention. (A transient Alpine-read `null`
+  at the exact expiry second is a test-harness race with the iframe teardown, not a
+  code failure — the iframe-count poll confirms the close.)
+
 ## REMAINING (next session)
-- Let the clock run to 0 in a watched run and confirm hard-block + popup-close +
-  "Search again" fire (the expiry PATH is coded + unit-safe; not yet watched to 0).
 - Finish a REAL paid settle (Paystack test card) → confirmed/paid + ticket issued.
 - Roll the same timer treatment to the other transactional services if desired.
 
