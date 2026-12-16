@@ -619,7 +619,9 @@ try {
         //      crm_business_hours lazy col) via crm_case_ensure_schema.
         // v36: Care CRM saved views — crm_saved_views table (crm_views_ensure_schema).
         // v37: Care CRM knowledge base — crm_kb_articles table (crm_kb_ensure_schema).
-        define('APP_SCHEMA_ENSURE_VERSION', 37);
+        // v38: Care CRM customer portal — crm_cases.portal_token (+backfill) via
+        //      crm_case_ensure_schema.
+        define('APP_SCHEMA_ENSURE_VERSION', 38);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

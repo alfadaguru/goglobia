@@ -470,3 +470,15 @@ $router->get('help/([a-z0-9\-]{1,80})', function ($slug) use ($SECURE, $db) {
     require_once views . "crm/help.php";
     require_once views . "includes/footer.php";
 });
+
+// ============================================================================
+// PUBLIC case status portal (token-scoped; no login). Lets a customer track a
+// case: GET /crm/case-status/{token}.
+// ============================================================================
+$router->get('crm/case-status/([a-f0-9]{8,64})', function ($token) use ($SECURE, $db) {
+    $view = function_exists('crm_case_by_portal_token') ? crm_case_by_portal_token($db, $token) : null;
+    $crmPortal = ['data' => $view];
+    require_once views . "includes/header.php";
+    require_once views . "crm/case-status.php";
+    require_once views . "includes/footer.php";
+});
