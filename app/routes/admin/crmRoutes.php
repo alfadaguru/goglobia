@@ -157,6 +157,7 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
         'can_edit' => admin_can($db, 'crm_inbox', 'edit'),
         'row_tags' => $rowTags,
         'all_tags' => function_exists('crm_tags_all') ? crm_tags_all($db, 40) : [],
+        'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'CRM Inbox';
     require_once views . "includes/header.php";
@@ -221,6 +222,7 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
         'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),
+        'macros' => (admin_can($db, 'crm_inbox', 'edit') && function_exists('crm_macros_list')) ? crm_macros_list($db) : [],
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Case ' . ($case['case_ref'] ?? '');
@@ -243,7 +245,7 @@ $router->get(admin . '/crm/settings', function () use ($SECURE, $db) {
         $raw = $db->get('settings', ['crm_sla_policy'], ['id' => 1]);
         if ($raw && !empty($raw['crm_sla_policy'])) { $j = json_decode((string) $raw['crm_sla_policy'], true); if (is_array($j)) { $sla = array_merge($sla, $j); } }
     } catch (\Throwable $e) { /* column may not exist yet — defaults shown */ }
-    $crmSettings = ['canned' => $canned, 'sla' => $sla, 'csrf' => class_exists('CSRF') ? CSRF::getToken() : ''];
+    $crmSettings = ['canned' => $canned, 'sla' => $sla, 'macros' => function_exists('crm_macros_list') ? crm_macros_list($db) : [], 'csrf' => class_exists('CSRF') ? CSRF::getToken() : ''];
     $title = 'CRM Settings';
     require_once views . "includes/header.php";
     require_once views . "admin/crm/settings.php";
@@ -518,6 +520,71 @@ $router->post(admin . '/crm/email/draft', function () use ($SECURE, $db) {
         }
         echo json_encode(['ok' => true, 'message' => 'Draft saved.']);
     } catch (\Throwable $e) { error_log('[crm] draft save: ' . $e->getMessage()); echo json_encode(['ok' => false, 'message' => 'Could not save draft.']); }
+});
+
+// ---- Macros: save/delete (admin-level, crm_settings.edit) + apply + bulk ----
+$router->post(admin . '/crm/macros/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    if (function_exists('crm_macros_ensure_schema')) { crm_macros_ensure_schema($db); }
+    $id = (int) ($_POST['id'] ?? 0);
+    $title = mb_substr(trim((string) ($_POST['title'] ?? '')), 0, 120);
+    $actions = function_exists('crm_macro_actions_sanitise') ? crm_macro_actions_sanitise([
+        'set_status' => $_POST['set_status'] ?? '', 'assign_me' => $_POST['assign_me'] ?? '',
+        'add_tags' => $_POST['add_tags'] ?? '', 'note' => $_POST['note'] ?? '',
+    ]) : [];
+    if ($title !== '' && $actions) {
+        $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+        try {
+            if ($id > 0) { $db->update('crm_macros', ['title' => $title, 'actions' => json_encode($actions)], ['id' => $id]); }
+            else { $db->insert('crm_macros', ['title' => $title, 'actions' => json_encode($actions), 'created_by' => $me, 'created_at' => date('Y-m-d H:i:s')]); }
+            $_SESSION['message'] = ['type' => 'success', 'text' => 'Macro saved.'];
+        } catch (\Throwable $e) { error_log('[crm] macro save: ' . $e->getMessage()); }
+    } else { $_SESSION['message'] = ['type' => 'error', 'text' => 'Give the macro a title and at least one action.']; }
+    header('Location: ' . root . admin . '/crm/settings'); exit;
+});
+$router->post(admin . '/crm/macros/delete', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    $id = (int) ($_POST['id'] ?? 0);
+    if ($id > 0) { try { $db->delete('crm_macros', ['id' => $id]); } catch (\Throwable $e) {} }
+    header('Location: ' . root . admin . '/crm/settings'); exit;
+});
+// Apply a macro to one case (JSON; crm_inbox.edit).
+$router->post(admin . '/crm/case/macro', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_inbox', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $ref = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $mid = (int) ($_POST['macro_id'] ?? 0);
+    $me  = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $macro = $mid > 0 ? $db->get('crm_macros', ['actions'], ['id' => $mid]) : null;
+    if ($ref === '' || !$macro || !function_exists('crm_macro_apply')) { echo json_encode(['ok' => false, 'message' => 'Missing case or macro.']); return; }
+    $done = crm_macro_apply($db, $ref, (array) json_decode((string) $macro['actions'], true), $me);
+    echo json_encode(['ok' => !empty($done), 'applied' => $done]);
+});
+// Bulk action over selected cases (JSON; crm_inbox.edit).
+$router->post(admin . '/crm/inbox/bulk', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_inbox', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $action = (string) ($_POST['action'] ?? '');
+    $arg    = (string) ($_POST['arg'] ?? '');
+    $refs   = is_array($_POST['case_refs'] ?? null) ? $_POST['case_refs'] : explode(',', (string) ($_POST['case_refs'] ?? ''));
+    $me     = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if (!in_array($action, ['resolve', 'assign_me', 'tag', 'close'], true) || !function_exists('crm_bulk_apply')) {
+        echo json_encode(['ok' => false, 'message' => 'Bad action.']); return;
+    }
+    $res = crm_bulk_apply($db, $refs, $action, $me, $arg);
+    echo json_encode(['ok' => $res['done'] > 0, 'done' => $res['done'], 'total' => $res['total']]);
 });
 
 // POST add/remove a tag on a case (gap: tags). CSRF + crm_cases.edit.

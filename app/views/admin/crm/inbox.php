@@ -47,8 +47,12 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
       $who = $r['channel_user_id'] ?: ($r['user_id'] ?: 'Guest');
       $msg = trim((string) ($r['last_message'] ?? '')) ?: '(no message yet)';
     ?>
+      <div class="flex items-center border-b border-gray-50 last:border-0 hover:bg-gray-50">
+      <?php if (!empty($d['can_edit']) && !empty($r['case_ref'])): ?>
+        <input type="checkbox" class="crm-bulk-cb ml-3 flex-shrink-0" value="<?= htmlspecialchars($r['case_ref']) ?>">
+      <?php endif; ?>
       <a href="<?= root.admin ?>/crm/case/<?= (int) $r['id'] ?>"
-         class="flex items-center gap-3 px-4 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50 transition">
+         class="flex items-center gap-3 px-4 py-3 flex-1 min-w-0 transition">
         <span class="material-symbols-outlined !text-[20px] text-gray-400 flex-shrink-0"><?= htmlspecialchars($icon) ?></span>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
@@ -66,10 +70,46 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
         <div class="flex items-center gap-1.5 flex-shrink-0">
           <?php if (!empty($r['needs_human'])): ?><span class="text-[10px] font-semibold text-orange-700 bg-orange-100 rounded px-2 py-0.5">needs human</span><?php endif; ?>
           <?php if (!empty($r['staff_active'])): ?><span class="text-[10px] font-semibold text-green-700 bg-green-100 rounded px-2 py-0.5">staff active</span><?php endif; ?>
-          <?php if (!empty($r['assigned_staff_id'])): ?><span class="material-symbols-outlined !text-[16px] text-gray-400" title="assigned">person</span><?php endif; ?>
+          <?php if (!empty($r['assigned_staff_id'])): ?><span class="material-symbols-outlined !text-[16px] text-gray-400 mr-3" title="assigned">person</span><?php endif; ?>
         </div>
       </a>
+      </div>
     <?php endforeach; endif; ?>
   </div>
   <p class="text-xs text-gray-400 mt-3">Showing up to 100 most-recent open conversations.</p>
+
+  <?php if (!empty($d['can_edit'])): ?>
+  <!-- Bulk action bar (appears when rows are selected) -->
+  <div id="crm-bulkbar" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-gray-900 text-white rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm" style="display:none;z-index:60">
+    <span id="crm-bulkn">0 selected</span>
+    <button data-act="assign_me" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Assign to me</button>
+    <button data-act="resolve" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Resolve</button>
+    <button data-act="close" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Close</button>
+    <button id="crm-bulk-clear" class="text-white/50 hover:text-white">✕</button>
+  </div>
+  <script>
+  (function () {
+    var csrf = <?= json_encode((string) ($d['csrf'] ?? '')) ?>;
+    var bar = document.getElementById('crm-bulkbar'), n = document.getElementById('crm-bulkn');
+    function selected() { return [].slice.call(document.querySelectorAll('.crm-bulk-cb:checked')).map(function (c) { return c.value; }); }
+    function refresh() { var s = selected(); n.textContent = s.length + ' selected'; bar.style.display = s.length ? 'flex' : 'none'; }
+    document.querySelectorAll('.crm-bulk-cb').forEach(function (c) { c.addEventListener('change', refresh); });
+    var clr = document.getElementById('crm-bulk-clear');
+    if (clr) clr.addEventListener('click', function () { document.querySelectorAll('.crm-bulk-cb:checked').forEach(function (c) { c.checked = false; }); refresh(); });
+    document.querySelectorAll('.crm-bulk-act').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var refs = selected(); if (!refs.length) return;
+        var act = b.getAttribute('data-act');
+        if (!confirm(act.replace('_', ' ') + ' ' + refs.length + ' case(s)?')) return;
+        var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('action', act); fd.append('case_refs', refs.join(','));
+        b.disabled = true;
+        fetch('<?= root.admin ?>/crm/inbox/bulk', { method: 'POST', body: fd })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { if (j && j.ok) { location.reload(); } else { alert((j && j.message) || 'Bulk action failed.'); b.disabled = false; } })
+          .catch(function () { alert('Network error.'); b.disabled = false; });
+      });
+    });
+  })();
+  </script>
+  <?php endif; ?>
 </div>
