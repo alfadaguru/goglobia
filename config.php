@@ -218,6 +218,7 @@ require_once 'app/lib/notify_heartbeat.php'; // fallback scheduler: runs due not
 require_once 'app/lib/support/livedesk.php'; // Customer Support — Phase 2 Live Chat Desk engine (channel-aware staff reply/takeover)
 require_once 'app/lib/crm/cases.php';        // Care CRM — Phase B case engine (Case IDs + staff-involvement/resolution tracking)
 require_once 'app/lib/crm/mailbox.php';      // Care CRM — Phase C shared-mailbox engine (IMAP receive + threading)
+require_once 'app/lib/crm/reports.php';      // Care CRM — reporting/analytics (read-only over cases/participants/tickets)
 require_once 'app/lib/support/attendance.php'; // Customer Support — Phase 3 attendance/presence/shift engine (clock-in/out + heartbeat + nudge data)
 require_once 'app/lib/support/shifts.php';     // Customer Support — Phase 3 shift roster + nudge-due helpers (schema owned by attendance.php)
 require_once 'app/lib/support/campaigns.php';  // Customer Support — Phase 4 ad campaign registry + GIA attribution (schema owned here)

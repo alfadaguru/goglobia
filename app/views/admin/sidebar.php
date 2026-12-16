@@ -451,6 +451,7 @@ $adminMenu = array_merge($adminMenu, [
         // role loses access. GIA controls remain Admin-only (crm_gia has no alias).
         'submenu' => [
             ['name' => 'Overview', 'icon' => 'dashboard', 'url' => root.admin.'/crm'],
+            ['name' => 'Reports', 'icon' => 'leaderboard', 'url' => root.admin.'/crm/reports'],
             ['name' => 'Inbox', 'icon' => 'forum', 'url' => root.admin.'/crm/inbox'],
             ['name' => 'Live Chat Desk', 'icon' => 'headset_mic', 'url' => root.admin.'/support/desk'],
             ['name' => 'Email', 'icon' => 'mail', 'url' => root.admin.'/crm/email/settings'],
