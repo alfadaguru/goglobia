@@ -608,7 +608,8 @@ try {
         // v31: security self-heal — zero the admin-area grid on any legacy NULL-slug
         //      non-admin role (the old 'Agent' user-type carried a near-admin grant).
         //      Runs once on deploy via ensureAdminRbacSchema.
-        define('APP_SCHEMA_ENSURE_VERSION', 31);
+        // v32: Care CRM tags — crm_case_tags table (crm_case_ensure_schema).
+        define('APP_SCHEMA_ENSURE_VERSION', 32);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

@@ -27,6 +27,15 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
         <?= htmlspecialchars($label) ?>
       </a>
     <?php endforeach; ?>
+    <?php if (!empty($d['all_tags'])): $curTag = strpos((string)$d['filter'],'tag:')===0 ? substr($d['filter'],4) : ''; ?>
+      <select onchange="if(this.value)location.href='<?= root.admin ?>/crm/inbox?filter=tag:'+encodeURIComponent(this.value); else location.href='<?= root.admin ?>/crm/inbox';"
+              class="text-xs border rounded-full px-3 py-1.5 <?= $curTag!==''?'bg-violet-600 text-white border-violet-600':'bg-white text-gray-600 border-gray-200' ?>">
+        <option value="">Tag…</option>
+        <?php foreach ($d['all_tags'] as $tg): ?>
+          <option value="<?= htmlspecialchars($tg['tag']) ?>" <?= $curTag===$tg['tag']?'selected':'' ?>><?= htmlspecialchars($tg['tag']) ?> (<?= (int)$tg['n'] ?>)</option>
+        <?php endforeach; ?>
+      </select>
+    <?php endif; ?>
   </div>
 
   <div class="bg-white border border-gray-100 rounded-xl overflow-hidden">
@@ -48,6 +57,9 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
             <?php if (!empty($r['case_ref'])): ?>
               <span class="text-[10px] font-mono text-violet-600 bg-violet-50 rounded px-1.5 py-0.5"><?= htmlspecialchars($r['case_ref']) ?></span>
             <?php endif; ?>
+            <?php foreach (($d['row_tags'][$r['case_ref']] ?? []) as $tg): ?>
+              <span class="text-[10px] text-gray-600 bg-gray-100 rounded-full px-1.5 py-0.5"><?= htmlspecialchars($tg) ?></span>
+            <?php endforeach; ?>
           </div>
           <div class="text-xs text-gray-500 truncate"><?= htmlspecialchars(mb_strimwidth($msg, 0, 90, '…')) ?></div>
         </div>

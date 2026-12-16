@@ -36,6 +36,18 @@ $actLabel = [
         <?php if (!empty($case['resolved_at'])): ?>
           <div class="text-xs text-green-700 mt-1">Resolved by <strong><?= htmlspecialchars((string) $case['resolved_by']) ?></strong> on <?= htmlspecialchars((string) $case['resolved_at']) ?></div>
         <?php endif; ?>
+        <!-- Tags -->
+        <div id="crm-tags" class="flex flex-wrap items-center gap-1.5 mt-2">
+          <?php foreach (($case['tags'] ?? []) as $tg): ?>
+            <span class="crm-tag inline-flex items-center gap-1 text-[11px] bg-violet-50 text-violet-700 rounded-full px-2 py-0.5" data-tag="<?= htmlspecialchars($tg) ?>">
+              <?= htmlspecialchars($tg) ?>
+              <?php if (!empty($d['can_resolve'])): ?><button type="button" class="crm-tag-x text-violet-400 hover:text-violet-700" title="remove">&times;</button><?php endif; ?>
+            </span>
+          <?php endforeach; ?>
+          <?php if (!empty($d['can_resolve'])): ?>
+            <input id="crm-tag-input" class="text-[11px] border border-gray-200 rounded-full px-2 py-0.5 w-28" placeholder="+ add tag" maxlength="40">
+          <?php endif; ?>
+        </div>
       </div>
       <?php if (!empty($d['can_resolve']) && $ref && $status !== 'resolved'): ?>
         <button id="crm-resolve" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#1F9D6B">Mark resolved</button>
@@ -141,6 +153,41 @@ $actLabel = [
         else { alert((j && j.message) || 'Could not resolve.'); btn.disabled = false; btn.textContent = 'Mark resolved'; }
       })
       .catch(function () { alert('Network error.'); btn.disabled = false; btn.textContent = 'Mark resolved'; });
+  });
+})();
+
+// Tags: add on Enter, remove on ×
+(function () {
+  var box = document.getElementById('crm-tags'); if (!box) return;
+  var csrf = <?= json_encode((string) ($d['csrf'] ?? '')) ?>, ref = <?= json_encode((string) $ref) ?>;
+  function post(op, tag) {
+    var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('case_ref', ref); fd.append('op', op); fd.append('tag', tag);
+    return fetch('<?= root.admin ?>/crm/case/tag', { method: 'POST', body: fd }).then(function (r) { return r.json(); });
+  }
+  function render(tags) {
+    var inp = document.getElementById('crm-tag-input');
+    box.querySelectorAll('.crm-tag').forEach(function (e) { e.remove(); });
+    (tags || []).forEach(function (t) {
+      var s = document.createElement('span');
+      s.className = 'crm-tag inline-flex items-center gap-1 text-[11px] bg-violet-50 text-violet-700 rounded-full px-2 py-0.5';
+      s.setAttribute('data-tag', t);
+      s.innerHTML = '';
+      s.appendChild(document.createTextNode(t + ' '));
+      var x = document.createElement('button'); x.type = 'button'; x.className = 'crm-tag-x text-violet-400 hover:text-violet-700'; x.textContent = '×';
+      s.appendChild(x);
+      box.insertBefore(s, inp);
+    });
+  }
+  box.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('crm-tag-x')) return;
+    var tag = e.target.closest('.crm-tag').getAttribute('data-tag');
+    post('remove', tag).then(function (j) { if (j && j.ok) render(j.tags); });
+  });
+  var inp = document.getElementById('crm-tag-input');
+  if (inp) inp.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return; e.preventDefault();
+    var v = inp.value.trim(); if (!v) return;
+    post('add', v).then(function (j) { if (j && j.ok) { render(j.tags); inp.value = ''; } });
   });
 })();
 
