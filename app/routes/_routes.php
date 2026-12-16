@@ -394,6 +394,9 @@ require_once 'app/routes/api/supplier/guestServiceRoutes.php';
 require_once 'app/routes/api/supplier/loyaltyServicesRoutes.php';
 // P4: money back-office — wallet/payouts/settlement/AR/AP/GL/finance/treasury/trust/corporate/tax
 require_once 'app/routes/api/supplier/financeRoutes.php';
+// P5: supply chain & assets — procurement/stores + kitchen/laundry/spa/assets/lost&found/minibar
+require_once 'app/routes/api/supplier/storesRoutes.php';
+require_once 'app/routes/api/supplier/facilitiesRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
