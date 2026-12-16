@@ -388,6 +388,10 @@ require_once 'app/routes/api/supplier/posRoutes.php';
 require_once 'app/routes/api/supplier/pricingRoutes.php';
 // P2: groups + reviews/reputation
 require_once 'app/routes/api/supplier/groupsReviewsRoutes.php';
+// P3: guest experience — service tickets + guests CRM + comms
+require_once 'app/routes/api/supplier/guestServiceRoutes.php';
+// P3: loyalty + packages + ancillary services + resources
+require_once 'app/routes/api/supplier/loyaltyServicesRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
