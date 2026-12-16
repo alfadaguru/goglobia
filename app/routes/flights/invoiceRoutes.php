@@ -61,16 +61,27 @@ $router->get('/invoice/flights/([a-zA-Z0-9]+)', function ($invoiceId) use ($SECU
 
         // Set notification based on result
         if ($action === 'success' && $wasRefunded) {
-            // Paid, but the supplier could not issue the ticket (most commonly the airline
-            // fare increased after payment) → auto-refunded. Be honest + actionable.
-            $issueNote = trim((string) ($liveBooking['booking_payment_issue'] ?? ''));
+            // Paid, but the supplier could not issue the ticket → auto-refunded.
+            // IMPORTANT: NEVER surface the raw supplier error (booking_payment_issue)
+            // to the customer — it can contain confidential supplier/cost data
+            // (supplier name, our net cost in INR, supplier wallet balance, "top up"
+            // instructions). That diagnostic stays internal (ops/admin + logs). The
+            // customer gets a clean, honest, actionable message only.
+            // The one exception worth telling the customer is a lapsed fare hold,
+            // which IS their situation and tells them to search again — detect it
+            // from the stored note WITHOUT echoing the note itself.
+            $__rawIssue = strtolower((string) ($liveBooking['booking_payment_issue'] ?? ''));
+            $__fareExpired = (strpos($__rawIssue, 'expired') !== false)
+                || (strpos($__rawIssue, 'trace') !== false)
+                || (strpos($__rawIssue, 'fare has changed') !== false)
+                || (strpos($__rawIssue, 'price') !== false && strpos($__rawIssue, 'change') !== false);
             $_SESSION['payment_notice'] = [
                 'type' => 'warning',
                 'title' => 'Booking could not be completed — you have been refunded',
-                'message' => ($issueNote !== ''
-                    ? $issueNote . ' '
-                    : 'We were unable to confirm this fare with the airline after payment. ')
-                    . 'Your payment has been refunded. Please search again for the current price.'
+                'message' => ($__fareExpired
+                        ? 'The fare was no longer available by the time your payment completed. '
+                        : 'We were unable to confirm this booking with the airline. ')
+                    . 'Your payment has been refunded in full — card refunds take 3–5 business days, wallet refunds are instant. Please search again for the current fare.'
             ];
         } elseif ($action === 'success' && !empty($callbackResult['success'])) {
             $_SESSION['payment_notice'] = [

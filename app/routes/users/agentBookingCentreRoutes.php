@@ -244,12 +244,25 @@ if (!function_exists('_agent_issue_with_recovery')) {
             ], ['invoice_id'=>$invoiceId]); } catch (\Throwable $e) {}
         }
 
+        // Clean, safe reason — never echo the raw supplier error ($lastMsg), which can
+        // carry confidential supplier/cost data (supplier name, our net cost in INR,
+        // supplier wallet balance, "top up"). Map to a generic cause; raw stays in the log.
+        error_log('agent issue failed ' . $invoiceId . ': ' . $lastMsg);
+        $__lc = strtolower((string) $lastMsg);
+        $__reason = 'the airline could not confirm it';
+        if (strpos($__lc, 'expired') !== false || strpos($__lc, 'trace') !== false
+            || (strpos($__lc, 'price') !== false && strpos($__lc, 'chang') !== false)
+            || strpos($__lc, 'fare') !== false) {
+            $__reason = 'the fare was no longer available';
+        } elseif (strpos($__lc, 'already issued') !== false) {
+            $__reason = 'it was already issued';
+        }
         return [
             'issued'   => false,
             'refunded' => $refunded,
             'message'  => $refunded
-                ? ('Ticket could not be issued (' . ($lastMsg ?: 'supplier declined') . ') — your payment was refunded to your wallet.')
-                : ('Ticket could not be issued (' . ($lastMsg ?: 'supplier declined') . '). It is paid and pending — retry or request a refund.'),
+                ? ('Ticket could not be issued (' . $__reason . ') — your payment was refunded to your wallet.')
+                : ('Ticket could not be issued (' . $__reason . '). It is paid and pending — retry or request a refund.'),
         ];
     }
 }

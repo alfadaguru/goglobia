@@ -2935,10 +2935,23 @@ if (!function_exists('_auto_refund_on_issue_failure')) {
                 // is set 'cancelled' (the in-enum terminal state — booking_status is
                 // ENUM('confirmed','pending','cancelled'), so an out-of-enum 'refund_initiated'
                 // would throw/coerce). The refund context lives in booking_payment_issue.
+                // booking_payment_issue is read on the CUSTOMER invoice — so it must be
+                // customer-safe. Do NOT put the raw supplier error here (it may contain the
+                // supplier name, our net cost in INR, wallet balance, "top up" text). Store a
+                // clean note; the raw diagnostic goes to error_response (ops) + error_log.
+                $__custNote = 'Auto-refunded: the airline could not confirm this booking after payment.';
+                $__rawLc = strtolower((string) $error);
+                if (strpos($__rawLc, 'expired') !== false || strpos($__rawLc, 'trace') !== false
+                    || (strpos($__rawLc, 'price') !== false && strpos($__rawLc, 'chang') !== false)
+                    || strpos($__rawLc, 'fare') !== false) {
+                    $__custNote = 'Auto-refunded: the fare was no longer available by the time payment completed.';
+                }
                 $db->update('bookings', [
                     'payment_status' => 'refunded',
                     'booking_status' => 'cancelled',
-                    'booking_payment_issue' => 'Auto-refunded: supplier issue failed. ' . substr($error, 0, 180),
+                    'booking_payment_issue' => $__custNote,
+                    // raw supplier error kept for ops only (never shown to the customer).
+                    'error_response' => substr((string) $error, 0, 500),
                 ], ['invoice_id' => $invoiceId]);
                 error_log('AUTO-REFUND OK | invoice=' . $invoiceId . ' gateway=' . $gwName . ' ref=' . ($res['reference'] ?? '?'));
                 // Reverse any own-inventory supplier earning: a refunded booking must not
