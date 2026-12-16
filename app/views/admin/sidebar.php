@@ -462,6 +462,7 @@ $adminMenu = array_merge($adminMenu, [
             ['name' => 'GIA controls', 'icon' => 'smart_toy', 'url' => root.admin.'/gia'],
             ['name' => 'GIA channels', 'icon' => 'hub', 'url' => root.admin.'/gia/channels'],
             ['name' => 'Export leads (CSV)', 'icon' => 'download', 'url' => root.admin.'/gia/leads/export'],
+            ['name' => 'Knowledge base', 'icon' => 'menu_book', 'url' => root.admin.'/crm/kb'],
             ['name' => 'Settings', 'icon' => 'tune', 'url' => root.admin.'/crm/settings'],
         ]
     ],
