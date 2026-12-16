@@ -604,7 +604,10 @@ try {
         //      truncated 'draft' -> 'draf' in non-strict MySQL, breaking drafts.
         // v30: crm_cases get UNIQUE(conv_id)/UNIQUE(ticket_id) so a race cannot mint
         //      two cases for one interaction (D1); de-dupes existing rows first.
-        define('APP_SCHEMA_ENSURE_VERSION', 30);
+        // v31: security self-heal — zero the admin-area grid on any legacy NULL-slug
+        //      non-admin role (the old 'Agent' user-type carried a near-admin grant).
+        //      Runs once on deploy via ensureAdminRbacSchema.
+        define('APP_SCHEMA_ENSURE_VERSION', 31);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

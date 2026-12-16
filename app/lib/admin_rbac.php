@@ -292,6 +292,60 @@ if (!function_exists('ensureAdminRbacSchema')) {
         // already have perms, so this MERGES bookings.add into the support roles
         // without touching their other grants. Safe to run every boot.
         admin_rbac_ensure_support_booking_grant($db);
+
+        // SECURITY self-heal: neutralise any LEGACY non-admin role (NULL slug, not
+        // seeded) that carries a privileged admin-area grid. The old 'Agent'/
+        // 'Supplier' front-end user-type rows were mis-tagged base_type='employee'
+        // and 'Agent' in particular shipped a near-full admin grant. ADMIN_AUTH only
+        // admits role 'admin'/'employee' so it's latent today, but it's a landmine
+        // if such a user is ever promoted. Idempotent: only touches NULL-slug,
+        // non-admin rows that still hold a sensitive area; a no-op once cleaned.
+        admin_rbac_neutralise_legacy_privileged_roles($db);
+    }
+}
+
+if (!function_exists('admin_rbac_neutralise_legacy_privileged_roles')) {
+    /**
+     * Zero the permission grid of any LEGACY role (NULL/empty slug, base_type !=
+     * 'admin', kind != 'system') that grants a sensitive back-office area it should
+     * never have. Leaves the ROW in place (so users resolving to it by type_name are
+     * not stranded) — only strips the grant. Fail-soft, idempotent, bounded.
+     */
+    function admin_rbac_neutralise_legacy_privileged_roles($db): void
+    {
+        // Areas a front-end user-type legacy role must never hold.
+        static $sensitive = [
+            'settings', 'users_roles', 'transactions', 'payment_gateways', 'modules',
+            'cms', 'logs', 'database', 'supplier_payouts', 'money', 'agent_api', 'suppliers',
+        ];
+        try {
+            $rows = $db->select('users_roles', ['id', 'type_name', 'slug', 'base_type', 'kind', 'permissions']);
+            foreach ((array) $rows as $r) {
+                // Never touch: a slugged role (seeded/managed), an admin-type role,
+                // or a system role.
+                if (trim((string) ($r['slug'] ?? '')) !== '') { continue; }
+                if (strtolower((string) ($r['base_type'] ?? '')) === 'admin') { continue; }
+                if (strtolower((string) ($r['kind'] ?? '')) === 'system') { continue; }
+
+                $perms = json_decode((string) ($r['permissions'] ?? ''), true);
+                if (!is_array($perms) || $perms === []) { continue; } // already empty
+
+                $dangerous = array_intersect(array_keys($perms), $sensitive);
+                if (!$dangerous) { continue; } // holds nothing sensitive — leave as-is
+
+                // Strip the grant entirely (safest: a legacy user-type shouldn't carry
+                // an admin grid at all). Row stays so name-resolution still finds it.
+                $db->update('users_roles', [
+                    'permissions' => '{}',
+                    'description' => 'Legacy user-type role; admin-area grant auto-removed for safety ('
+                        . implode(',', array_slice(array_values($dangerous), 0, 6)) . ').',
+                ], ['id' => (int) $r['id']]);
+                error_log('admin_rbac: neutralised legacy privileged role id=' . $r['id']
+                    . " '" . ($r['type_name'] ?? '') . "' (held: " . implode(',', $dangerous) . ')');
+            }
+        } catch (\Throwable $e) {
+            error_log('admin_rbac_neutralise_legacy_privileged_roles: ' . $e->getMessage());
+        }
     }
 }
 
