@@ -49,9 +49,17 @@ $actLabel = [
           <?php endif; ?>
         </div>
       </div>
-      <?php if (!empty($d['can_resolve']) && $ref && $status !== 'resolved'): ?>
-        <button id="crm-resolve" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#1F9D6B">Mark resolved</button>
-      <?php endif; ?>
+      <div class="flex items-center gap-2">
+        <?php if (!empty($d['macros'])): ?>
+          <select id="crm-macro" class="text-xs border border-gray-200 rounded-lg px-2 py-2 text-gray-600">
+            <option value="">Apply macro…</option>
+            <?php foreach ($d['macros'] as $mrow): ?><option value="<?= (int) $mrow['id'] ?>"><?= htmlspecialchars($mrow['title']) ?></option><?php endforeach; ?>
+          </select>
+        <?php endif; ?>
+        <?php if (!empty($d['can_resolve']) && $ref && $status !== 'resolved'): ?>
+          <button id="crm-resolve" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#1F9D6B">Mark resolved</button>
+        <?php endif; ?>
+      </div>
     </div>
   </div>
 
@@ -153,6 +161,23 @@ $actLabel = [
         else { alert((j && j.message) || 'Could not resolve.'); btn.disabled = false; btn.textContent = 'Mark resolved'; }
       })
       .catch(function () { alert('Network error.'); btn.disabled = false; btn.textContent = 'Mark resolved'; });
+  });
+})();
+
+// Macro: apply to this case then reload
+(function () {
+  var sel = document.getElementById('crm-macro'); if (!sel) return;
+  sel.addEventListener('change', function () {
+    if (!sel.value) return;
+    var fd = new FormData();
+    fd.append('csrf_token', <?= json_encode((string) ($d['csrf'] ?? '')) ?>);
+    fd.append('case_ref', <?= json_encode((string) $ref) ?>);
+    fd.append('macro_id', sel.value);
+    sel.disabled = true;
+    fetch('<?= root.admin ?>/crm/case/macro', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.ok) { location.reload(); } else { alert((j && j.message) || 'Macro failed.'); sel.disabled = false; sel.value = ''; } })
+      .catch(function () { alert('Network error.'); sel.disabled = false; });
   });
 })();
 
