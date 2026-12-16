@@ -59,6 +59,28 @@ $router->get(admin . '/crm', function () use ($SECURE, $db) {
     require_once views . "includes/footer.php";
 });
 
+// ================================ REPORTS / ANALYTICS =======================
+// Read-only dashboard over data the CRM already captures (cases/participants/
+// tickets). Gated crm_dashboard.view (aliases to support_dashboard — the whole
+// care team + admin). Window via ?from=YYYY-MM-DD&to=YYYY-MM-DD (default 30d).
+$router->get(admin . '/crm/reports', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_dashboard', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
+    [$fromSql, $toSql, $fromD, $toD] = crm_reports_window($_GET['from'] ?? null, $_GET['to'] ?? null);
+    $rep = [
+        'from' => $fromD, 'to' => $toD,
+        'summary'    => function_exists('crm_reports_summary')    ? crm_reports_summary($db, $fromSql, $toSql)    : [],
+        'by_channel' => function_exists('crm_reports_by_channel') ? crm_reports_by_channel($db, $fromSql, $toSql) : [],
+        'by_agent'   => function_exists('crm_reports_by_agent')   ? crm_reports_by_agent($db, $fromSql, $toSql)   : [],
+        'trend'      => function_exists('crm_reports_trend')      ? crm_reports_trend($db, $fromSql, $toSql, $fromD, $toD) : [],
+        'status_mix' => function_exists('crm_reports_status_mix') ? crm_reports_status_mix($db) : [],
+    ];
+    $title = 'CRM Reports';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/reports.php";
+    require_once views . "includes/footer.php";
+});
+
 // ================================ OLD-PATH REDIRECTS =========================
 // The old GIA + Support landing pages redirect into the CRM so bookmarks and
 // in-flight links don't dead-end. The DEEP sub-routes (/support/desk,
