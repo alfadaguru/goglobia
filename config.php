@@ -219,6 +219,7 @@ require_once 'app/lib/support/livedesk.php'; // Customer Support — Phase 2 Liv
 require_once 'app/lib/crm/cases.php';        // Care CRM — Phase B case engine (Case IDs + staff-involvement/resolution tracking)
 require_once 'app/lib/crm/mailbox.php';      // Care CRM — Phase C shared-mailbox engine (IMAP receive + threading)
 require_once 'app/lib/crm/reports.php';      // Care CRM — reporting/analytics (read-only over cases/participants/tickets)
+require_once 'app/lib/crm/csat.php';         // Care CRM — CSAT satisfaction survey (token-scoped public rating)
 require_once 'app/lib/support/attendance.php'; // Customer Support — Phase 3 attendance/presence/shift engine (clock-in/out + heartbeat + nudge data)
 require_once 'app/lib/support/shifts.php';     // Customer Support — Phase 3 shift roster + nudge-due helpers (schema owned by attendance.php)
 require_once 'app/lib/support/campaigns.php';  // Customer Support — Phase 4 ad campaign registry + GIA attribution (schema owned here)
@@ -609,7 +610,8 @@ try {
         //      non-admin role (the old 'Agent' user-type carried a near-admin grant).
         //      Runs once on deploy via ensureAdminRbacSchema.
         // v32: Care CRM tags — crm_case_tags table (crm_case_ensure_schema).
-        define('APP_SCHEMA_ENSURE_VERSION', 32);
+        // v33: Care CRM CSAT — crm_csat table (crm_csat_ensure_schema).
+        define('APP_SCHEMA_ENSURE_VERSION', 33);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);
