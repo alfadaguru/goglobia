@@ -380,6 +380,10 @@ require_once 'app/routes/api/supplier/frontdeskRoutes.php';
 // Phase 3: front-desk WRITES (check-in / check-out / payment) + walk-in create
 require_once 'app/routes/api/supplier/frontdeskActionsRoutes.php';
 require_once 'app/routes/api/supplier/walkinRoutes.php';
+// P1: housekeeping ACTIONS (room status / room-move / HK tasks)
+require_once 'app/routes/api/supplier/housekeepingRoutes.php';
+// P1: POS / F&B (outlets / menu / order / charge-to-room)
+require_once 'app/routes/api/supplier/posRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
