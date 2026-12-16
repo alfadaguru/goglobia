@@ -839,6 +839,12 @@ class NOTIFY {
             if ($serviceOwner && !empty($serviceOwner['phone'])) {
                 $ownerNumeric = self::getPhoneCode($serviceOwner['phone_country_code'] ?? '', $db);
                 $ownerPhone = self::formatPhoneNumber($serviceOwner['phone'], $ownerNumeric);
+                // Normalize to the form SENDWHATSAPP actually delivers to, so the logged
+                // number matches the delivered number (and cc-less locals are fixed here,
+                // not just inside SENDWHATSAPP). Idempotent.
+                if (function_exists('normalizePhoneForMessaging')) {
+                    $ownerPhone = normalizePhoneForMessaging($serviceOwner['phone'], $serviceOwner['phone_country_code'] ?? '', $db);
+                }
                 $eventLabel = ($event === 'booking_cancellation') ? "Cancellation Request" : "New Booking";
                 $ownerMsg = "[SUPPLIER] $eventLabel for $moduleType #$invoiceId\n\n$msg";
 
@@ -863,6 +869,10 @@ class NOTIFY {
 
             $adminNumeric = self::getPhoneCode($admin['phone_country_code'] ?? '', $db);
             $adminPhone = self::formatPhoneNumber($admin['phone'], $adminNumeric);
+            // Normalize so the logged number == the delivered number (matches supplier/staff).
+            if (function_exists('normalizePhoneForMessaging')) {
+                $adminPhone = normalizePhoneForMessaging($admin['phone'], $admin['phone_country_code'] ?? '', $db);
+            }
             $eventLabel = ($event === 'booking_cancellation') ? "Cancellation Request" : "New Booking";
             $adminMsg = "[ADMIN] $eventLabel for $moduleType #$invoiceId\n\n$msg";
 
