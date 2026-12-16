@@ -124,6 +124,20 @@ final walkinRoomsProvider =
   return ref.read(repoProvider).walkinRoomsForType(stayId, roomTypeId);
 });
 
+/// The tape chart / room board for the active property.
+final roomBoardProvider = FutureProvider<RoomBoard>((ref) async {
+  final stay = ref.watch(activeStayProvider);
+  if (stay == null || stay <= 0) {
+    return RoomBoard(stayId: 0, tally: const {}, rooms: const []);
+  }
+  return ref.read(repoProvider).roomBoard(stay);
+});
+
+/// Owner 360° portfolio analytics (earnings + today, across all owned stays).
+final analyticsProvider = FutureProvider<OwnerAnalytics>((ref) async {
+  return ref.read(repoProvider).analytics();
+});
+
 /// Performs front-desk WRITES, then invalidates the reads they affect so the
 /// UI reflects the new state. Each method returns the [ActionResult] (or walk-in
 /// data) so the caller can print a receipt / show a message.

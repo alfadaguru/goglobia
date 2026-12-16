@@ -399,6 +399,112 @@ class RateOption {
       );
 }
 
+// ---- Tape chart (room board) ----
+
+class RoomTile {
+  final int id;
+  final String roomNumber, roomType, roomName, floor, hkStatus, state;
+  final String occupantName, occupantInvoice, reservedName, reservedInvoice;
+  RoomTile({
+    required this.id,
+    required this.roomNumber,
+    required this.roomType,
+    required this.roomName,
+    required this.floor,
+    required this.hkStatus,
+    required this.state, // occupied | reserved | vacant
+    required this.occupantName,
+    required this.occupantInvoice,
+    required this.reservedName,
+    required this.reservedInvoice,
+  });
+  factory RoomTile.fromJson(Map d) => RoomTile(
+        id: (d['id'] as num?)?.toInt() ?? 0,
+        roomNumber: '${d['room_number'] ?? ''}',
+        roomType: '${d['room_type'] ?? ''}',
+        roomName: '${d['room_name'] ?? ''}',
+        floor: '${d['floor'] ?? ''}',
+        hkStatus: '${d['hk_status'] ?? ''}',
+        state: '${d['state'] ?? 'vacant'}',
+        occupantName: '${d['occupant_name'] ?? ''}',
+        occupantInvoice: '${d['occupant_invoice'] ?? ''}',
+        reservedName: '${d['reserved_name'] ?? ''}',
+        reservedInvoice: '${d['reserved_invoice'] ?? ''}',
+      );
+}
+
+class RoomBoard {
+  final int stayId;
+  final Map<String, int> tally;
+  final List<RoomTile> rooms;
+  RoomBoard({required this.stayId, required this.tally, required this.rooms});
+  factory RoomBoard.fromJson(Map d) => RoomBoard(
+        stayId: (d['stay_id'] as num?)?.toInt() ?? 0,
+        tally: ((d['tally'] as Map?) ?? {}).map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0)),
+        rooms: ((d['rooms'] as List?) ?? []).map((e) => RoomTile.fromJson(e as Map)).toList(),
+      );
+
+  /// Rooms grouped by floor, preserving the server's floor→number ordering.
+  Map<String, List<RoomTile>> byFloor() {
+    final out = <String, List<RoomTile>>{};
+    for (final r in rooms) {
+      (out[r.floor.isEmpty ? '—' : r.floor] ??= []).add(r);
+    }
+    return out;
+  }
+}
+
+// ---- Owner 360° analytics ----
+
+class EarningLine {
+  final String currency;
+  final double pending, available, paid;
+  final int count;
+  EarningLine({required this.currency, required this.pending, required this.available, required this.paid, required this.count});
+  factory EarningLine.fromJson(Map d) => EarningLine(
+        currency: '${d['currency'] ?? ''}',
+        pending: (d['pending'] as num?)?.toDouble() ?? 0,
+        available: (d['available'] as num?)?.toDouble() ?? 0,
+        paid: (d['paid'] as num?)?.toDouble() ?? 0,
+        count: (d['count'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class OwnerAnalytics {
+  final String date;
+  final int properties;
+  final List<EarningLine> earnings;
+  final int arrivals, departures, inHouse, held, occupancyPct, sellable, available;
+  OwnerAnalytics({
+    required this.date,
+    required this.properties,
+    required this.earnings,
+    required this.arrivals,
+    required this.departures,
+    required this.inHouse,
+    required this.held,
+    required this.occupancyPct,
+    required this.sellable,
+    required this.available,
+  });
+  factory OwnerAnalytics.fromJson(Map d) {
+    final t = (d['today'] as Map?) ?? {};
+    int n(String k) => (t[k] as num?)?.toInt() ?? 0;
+    return OwnerAnalytics(
+      date: '${d['date'] ?? ''}',
+      properties: (d['properties'] as num?)?.toInt() ?? 0,
+      earnings: ((d['earnings'] as List?) ?? []).map((e) => EarningLine.fromJson(e as Map)).toList(),
+      arrivals: n('arrivals'),
+      departures: n('departures'),
+      inHouse: n('in_house'),
+      held: n('held'),
+      occupancyPct: n('occupancy_pct'),
+      sellable: n('sellable'),
+      available: n('available'),
+    );
+  }
+}
+
 /// Guest identity fields extracted from an ID/passport scan (on-device MRZ).
 class ScannedId {
   final String firstName, lastName, documentNumber, nationality, dateOfBirth, expiry, sex;

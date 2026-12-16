@@ -7,6 +7,7 @@ import 'widgets.dart';
 import 'reservation_detail_screen.dart';
 import 'reservations_screen.dart';
 import 'walkin_screen.dart';
+import 'tape_chart_screen.dart';
 
 /// Phase 2 — the front-desk "run the day" board: today's KPIs + arrivals /
 /// departures / in-house. Opened from a property; reads only in this phase.
@@ -57,6 +58,12 @@ class FrontDeskScreen extends ConsumerWidget {
         actions: [
           if (pending > 0)
             _SyncBadge(count: pending, onTap: () => drainOutbox(ref)),
+          IconButton(
+            tooltip: 'Room board',
+            icon: const Icon(Icons.grid_view_outlined, size: 22),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => TapeChartScreen(stayId: stayId, hotelName: hotelName))),
+          ),
           IconButton(
             tooltip: 'All reservations',
             icon: const Icon(Icons.receipt_long_outlined, size: 22),

@@ -117,6 +117,46 @@ $router->get('/api/supplier/frontdesk/overview', function () use ($SECURE, $db) 
     ]);
 });
 
+// ---- GET /api/supplier/stays/{id}/room-board -------------------------------
+// The tape chart / room grid for one property: a tile per physical room with
+// its housekeeping state + who's in it (occupant) or holds it (reserved).
+// Thin wrapper over fd_room_board(); owner-scoped via supplier_can on the stay.
+$router->get('/api/supplier/stays/([0-9]+)/room-board', function ($stayId) use ($SECURE, $db) {
+    $stayId = (int) $stayId;
+    supplier_api_authenticate($db);
+    if ($stayId <= 0 || !supplier_can($db, 'reservations', 'view', $stayId)) {
+        supplier_api_json(['status' => false, 'message' => 'That property is not yours.'], 403);
+    }
+
+    $board = function_exists('fd_room_board') ? fd_room_board($db, $stayId) : [];
+    // Compact status tally for the header strip.
+    $tally = ['clean' => 0, 'dirty' => 0, 'inspected' => 0, 'out_of_order' => 0, 'occupied' => 0, 'reserved' => 0, 'total' => 0];
+    $rooms = [];
+    foreach ($board as $r) {
+        $hk = (string) ($r['hk_status'] ?? 'clean');
+        $occupied = ($r['occupant_invoice'] ?? '') !== '';
+        $reserved = !$occupied && (($r['reserved_invoice'] ?? '') !== '');
+        $tally['total']++;
+        if ($occupied) { $tally['occupied']++; }
+        elseif ($reserved) { $tally['reserved']++; }
+        if (isset($tally[$hk])) { $tally[$hk]++; }
+        $rooms[] = [
+            'id'               => (int) ($r['id'] ?? 0),
+            'room_number'      => (string) ($r['room_number'] ?? ''),
+            'room_type'        => (string) ($r['room_type'] ?? ''),
+            'room_name'        => (string) ($r['room_name'] ?? ''),
+            'floor'            => (string) ($r['floor'] ?? ''),
+            'hk_status'        => $hk,
+            'occupant_name'    => (string) ($r['occupant_name'] ?? ''),
+            'occupant_invoice' => (string) ($r['occupant_invoice'] ?? ''),
+            'reserved_name'    => (string) ($r['reserved_name'] ?? ''),
+            'reserved_invoice' => (string) ($r['reserved_invoice'] ?? ''),
+            'state'            => $occupied ? 'occupied' : ($reserved ? 'reserved' : 'vacant'),
+        ];
+    }
+    supplier_api_json(['status' => true, 'data' => ['stay_id' => $stayId, 'tally' => $tally, 'rooms' => $rooms]]);
+});
+
 // ---- GET /api/supplier/reservations ----------------------------------------
 $router->get('/api/supplier/reservations', function () use ($SECURE, $db) {
     $auth  = supplier_api_authenticate($db);

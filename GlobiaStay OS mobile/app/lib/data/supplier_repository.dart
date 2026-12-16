@@ -239,6 +239,19 @@ class SupplierRepository {
     throw ApiException(_msg(r.data, 'Could not create the reservation.'));
   }
 
+  // ---- tape chart + owner analytics ----
+
+  Future<RoomBoard> roomBoard(int stayId) async {
+    final data = await _getCached('roomboard:$stayId', '/stays/$stayId/room-board', null,
+        'Could not load the room board.');
+    return RoomBoard.fromJson(data);
+  }
+
+  Future<OwnerAnalytics> analytics() async {
+    final data = await _getCached('analytics', '/analytics', null, 'Could not load analytics.');
+    return OwnerAnalytics.fromJson(data);
+  }
+
   // ---- outbox introspection (for the sync badge / list) ----
   Future<int> pendingWrites() => _store.pendingCount();
   Future<int> pendingWritesFor(String invoiceId) => _store.pendingCountFor(invoiceId);
