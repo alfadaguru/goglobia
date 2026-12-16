@@ -269,15 +269,22 @@ if (!function_exists('installments_reminder_sweep')) {
                 $email = (string) ($b['email'] ?? '');
                 if ($email !== '' && function_exists('SENDEMAIL')) {
                     $body = "Assalamu Alaikum " . $name . ",\n\nThis is a reminder that installment #{$r['seq']} for booking {$inv} is due on {$due}.\n\nAmount due: {$amt}\n\nPlease pay from your booking page to keep your reservation.\n";
-                    try { SENDEMAIL($email, $name, 'Payment reminder — booking ' . $inv, $body); } catch (\Throwable $e) { /* non-fatal */ }
+                    try {
+                        $emOk = (bool) SENDEMAIL($email, $name, 'Payment reminder — booking ' . $inv, $body);
+                        if (function_exists('notify_log')) { notify_log($inv, 'email', 'installment_reminder', $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
+                    } catch (\Throwable $e) { /* non-fatal */ }
                 }
                 // WhatsApp too (was email-only). SENDWHATSAPP normalizes the number, so a
                 // local 0-prefixed / cc-less phone still delivers; a non-WhatsApp number
-                // just fails cleanly. Keep it short/plain for WhatsApp.
+                // just fails cleanly. Honor the booking-WhatsApp toggle + log the outcome.
                 $phone = trim((string) ($b['phone'] ?? ''));
-                if ($phone !== '' && function_exists('SENDWHATSAPP')) {
+                $waEnabled = !function_exists('messaging_channel_enabled') || messaging_channel_enabled($db, 'whatsapp');
+                if ($phone !== '' && $waEnabled && function_exists('SENDWHATSAPP')) {
                     $waMsg = "Hi " . ($name ?: 'there') . ", a reminder: installment #{$r['seq']} for booking {$inv} ({$amt}) is due on {$due}. Please pay from your booking page to keep your reservation.";
-                    try { SENDWHATSAPP($phone, $name, $waMsg); } catch (\Throwable $e) { /* non-fatal */ }
+                    try {
+                        $waOk = (bool) SENDWHATSAPP($phone, $name, $waMsg);
+                        if (function_exists('notify_log')) { notify_log($inv, 'whatsapp', 'installment_reminder', $phone, $waOk, $waOk ? null : 'WhatsApp send failed'); }
+                    } catch (\Throwable $e) { /* non-fatal */ }
                 }
                 $db->update('booking_installments', ['reminder_sent_at' => $now], ['id' => (int) $r['id']]);
                 $reminded++;

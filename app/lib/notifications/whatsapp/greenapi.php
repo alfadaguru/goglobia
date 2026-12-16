@@ -52,6 +52,15 @@ class GreenapiProvider {
                 throw new Exception('A public file URL is required for sendFileByUrl.');
             }
             $phone  = $this->cleanPhoneNumber($to);
+            // Same silent-drop guard as send(): a document to a non-WhatsApp number is
+            // accepted by Green API (returns an idMessage) but never delivered. Fail
+            // closed on a DEFINITIVE non-user so a ticket/QR isn't logged as 'sent' into
+            // the void. null (inconclusive check) / true proceeds. Opt-out via config.
+            if (empty($this->config['skip_whatsapp_check']) && $this->checkWhatsapp($phone) === false) {
+                $this->lastError = 'recipient is not a WhatsApp user (' . $phone . ')';
+                error_log('Green API sendFileByUrl skipped: ' . $this->lastError);
+                return false;
+            }
             if ($fileName === '') { $fileName = basename(parse_url($urlFile, PHP_URL_PATH) ?: 'file'); }
 
             $payload = [
@@ -234,6 +243,13 @@ class GreenapiProvider {
             }
 
             $phone  = $this->cleanPhoneNumber($to);
+            // Silent-drop guard (same as send()/sendFileByUrl): don't upload a document
+            // to a confirmed non-WhatsApp number and report it 'sent'.
+            if (empty($this->config['skip_whatsapp_check']) && $this->checkWhatsapp($phone) === false) {
+                $this->lastError = 'recipient is not a WhatsApp user (' . $phone . ')';
+                error_log('Green API sendFile skipped: ' . $this->lastError);
+                return false;
+            }
             $chatId = $phone . '@c.us';
             if ($fileName === '') { $fileName = basename($filePath); }
 

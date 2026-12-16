@@ -313,23 +313,31 @@ if (!function_exists('pay_later_notify')) {
     {
         $name = trim(((string) ($booking['first_name'] ?? '')) . ' ' . ((string) ($booking['last_name'] ?? '')));
 
+        $inv   = (string) ($booking['invoice_id'] ?? '');
         $email = (string) ($booking['email'] ?? '');
         if ($email !== '') {
             try {
-                if (function_exists('SENDEMAIL')) { SENDEMAIL($email, $name, $subject, $body); }
+                if (function_exists('SENDEMAIL')) {
+                    $emOk = (bool) SENDEMAIL($email, $name, $subject, $body);
+                    if (function_exists('notify_log')) { notify_log($inv, 'email', 'pay_later_' . $template, $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
+                }
             } catch (\Throwable $e) { error_log('pay_later_notify email: ' . $e->getMessage()); }
         }
 
         // WhatsApp too (was email-only). Use the subject line as a concise WhatsApp
         // message — the full body is email-formatted. SENDWHATSAPP normalizes the phone
         // (local/cc-less numbers still deliver) and fails cleanly on a non-WhatsApp line.
+        // Honor the booking-WhatsApp toggle + log the outcome.
         $phone = trim((string) ($booking['phone'] ?? ''));
-        if ($phone !== '' && function_exists('SENDWHATSAPP')) {
-            $inv   = (string) ($booking['invoice_id'] ?? '');
+        $waEnabled = !function_exists('messaging_channel_enabled') || messaging_channel_enabled($db, 'whatsapp');
+        if ($phone !== '' && $waEnabled && function_exists('SENDWHATSAPP')) {
             $waMsg = "Hi " . ($name ?: 'there') . ", " . trim($subject)
                    . ($inv !== '' ? (" (booking " . $inv . ")") : '')
                    . ". Please check your email or booking page for details.";
-            try { SENDWHATSAPP($phone, $name, $waMsg); } catch (\Throwable $e) { error_log('pay_later_notify wa: ' . $e->getMessage()); }
+            try {
+                $waOk = (bool) SENDWHATSAPP($phone, $name, $waMsg);
+                if (function_exists('notify_log')) { notify_log($inv, 'whatsapp', 'pay_later_' . $template, $phone, $waOk, $waOk ? null : 'WhatsApp send failed'); }
+            } catch (\Throwable $e) { error_log('pay_later_notify wa: ' . $e->getMessage()); }
         }
     }
 }

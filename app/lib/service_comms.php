@@ -358,17 +358,24 @@ if (!function_exists('service_comms_send')) {
                 echo $bodyInner;
                 @include __DIR__ . '/../views/notifications/emails/footer.php';
                 $emailBody = ob_get_clean();
-                SENDEMAIL($email, $name, $subject, $emailBody);
+                $emOk = (bool) SENDEMAIL($email, $name, $subject, $emailBody);
+                if (function_exists('notify_log')) { notify_log($invoiceId, 'email', 'service_comms_' . $kind, $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
             } catch (\Throwable $e) { error_log('[service_comms] email ' . $invoiceId . ': ' . $e->getMessage()); }
         }
 
         // ---- WHATSAPP (same lines, WhatsApp-native) ----
         $phone = trim((string) ($booking['phone'] ?? ''));
-        if ($phone !== '' && function_exists('SENDWHATSAPP')) {
+        $waEnabled = !function_exists('messaging_channel_enabled') || messaging_channel_enabled($db, 'whatsapp');
+        if ($phone !== '' && $waEnabled && function_exists('SENDWHATSAPP')) {
             try {
                 $full = service_comms_intl_phone($db, $booking);
-                if ($full !== '') { SENDWHATSAPP($full, $name, implode("\n", $lines)); }
-                else { error_log('[service_comms] whatsapp skip ' . $invoiceId . ': no usable phone'); }
+                if ($full !== '') {
+                    $waOk = (bool) SENDWHATSAPP($full, $name, implode("\n", $lines));
+                    if (function_exists('notify_log')) { notify_log($invoiceId, 'whatsapp', 'service_comms_' . $kind, $full, $waOk, $waOk ? null : 'WhatsApp send failed'); }
+                } else {
+                    error_log('[service_comms] whatsapp skip ' . $invoiceId . ': no usable phone');
+                    if (function_exists('notify_log')) { notify_log($invoiceId, 'whatsapp', 'service_comms_' . $kind, $phone, false, 'no usable phone after formatting'); }
+                }
             } catch (\Throwable $e) { error_log('[service_comms] whatsapp ' . $invoiceId . ': ' . $e->getMessage()); }
         }
         return true;

@@ -295,7 +295,8 @@ if (!function_exists('flight_reminders_send')) {
         // Normalize to international format via the shared helper (fixes GIA/local-format
         // numbers stored without a country code — a bare local number never delivers).
         $phone = trim((string) ($booking['phone'] ?? ''));
-        if ($phone !== '' && function_exists('SENDWHATSAPP')) {
+        $waEnabled = !function_exists('messaging_channel_enabled') || messaging_channel_enabled($db, 'whatsapp');
+        if ($phone !== '' && $waEnabled && function_exists('SENDWHATSAPP')) {
             try {
                 if (!function_exists('service_comms_intl_phone')) {
                     $scLib = __DIR__ . '/service_comms.php';

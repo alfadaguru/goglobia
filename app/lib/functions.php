@@ -3679,6 +3679,36 @@ if (!function_exists('messagingDefaultCountryCode')) {
     }
 }
 
+if (!function_exists('messaging_channel_enabled')) {
+    /**
+     * Whether a messaging CHANNEL is enabled for transactional sends, honoring the same
+     * settings toggle NOTIFY uses (whatsapp_providers_config.booking_enabled /
+     * sms_providers_config.booking_enabled). So if an admin turns off booking-WhatsApp,
+     * the reminder/pay-later paths that call SENDWHATSAPP directly respect it too
+     * (previously only NOTIFY::send checked it — the asymmetry the audit flagged).
+     * Email has no such toggle (always on). Default true (enabled) when unset/malformed,
+     * matching NOTIFY's historical fail-open-to-enabled intent.
+     *
+     * @param object $db
+     * @param string $channel 'whatsapp' | 'sms'
+     * @return bool
+     */
+    function messaging_channel_enabled($db, string $channel): bool
+    {
+        $channel = strtolower(trim($channel));
+        if ($channel !== 'whatsapp' && $channel !== 'sms') { return true; }
+        try {
+            $col = $channel === 'whatsapp' ? 'whatsapp_providers_config' : 'sms_providers_config';
+            $raw = $db->get('settings', [$col], ['id' => 1]);
+            $cfg = is_array($raw) ? json_decode((string) ($raw[$col] ?? '{}'), true) : null;
+            if (!is_array($cfg)) { return false; } // malformed → fail CLOSED (NC-9 parity)
+            return (bool) ($cfg['booking_enabled'] ?? true);
+        } catch (\Throwable $e) {
+            return true; // DB hiccup shouldn't silence reminders
+        }
+    }
+}
+
 if (!function_exists('normalizePhoneForMessaging')) {
     /**
      * THE one canonical phone normalizer for WhatsApp/SMS. Takes any shape a human or
