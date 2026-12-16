@@ -126,6 +126,21 @@ if (!function_exists('crm_case_ensure_schema')) {
             KEY `idx_beat` (`last_beat`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        // Customer portal token (gap: customer case portal) — lets a customer check
+        // their case status at a public token-scoped URL with no login. Added here
+        // + backfilled for existing cases.
+        try {
+            $has = $db->query("SHOW COLUMNS FROM `crm_cases` LIKE 'portal_token'")->fetchAll();
+            if (!$has) {
+                $ddl("ALTER TABLE `crm_cases` ADD COLUMN `portal_token` VARCHAR(64) DEFAULT NULL");
+                $ddl("ALTER TABLE `crm_cases` ADD UNIQUE KEY `uq_portal_token` (`portal_token`)");
+                // Backfill tokens for existing cases (bounded).
+                foreach ($db->select('crm_cases', ['id'], ['portal_token' => null, 'LIMIT' => 10000]) ?: [] as $r) {
+                    try { $db->update('crm_cases', ['portal_token' => bin2hex(random_bytes(16))], ['id' => (int) $r['id']]); } catch (\Throwable $e) {}
+                }
+            }
+        } catch (\Throwable $e) { error_log('crm_case_ensure_schema portal_token: ' . $e->getMessage()); }
+
         // Link columns on the interaction tables (idempotent — skip if present).
         foreach (['gia_conversations', 'tickets'] as $tbl) {
             try {
@@ -198,6 +213,7 @@ if (!function_exists('crm_case_open')) {
                     'booking_invoice' => $in['booking_invoice'] ?? null,
                     'priority'        => in_array(($in['priority'] ?? 'normal'), ['low', 'normal', 'high', 'urgent'], true) ? ($in['priority'] ?? 'normal') : 'normal',
                     'status'          => 'open',
+                    'portal_token'    => (function () { try { return bin2hex(random_bytes(16)); } catch (\Throwable $e) { return md5(uniqid('', true)); } })(),
                     'created_at'      => $now,
                     'updated_at'      => $now,
                 ]);
@@ -499,5 +515,35 @@ if (!function_exists('crm_case_presence_leave')) {
             // Opportunistic GC of rows older than 10 min.
             $db->delete('crm_case_presence', ['last_beat[<]' => date('Y-m-d H:i:s', time() - 600)]);
         } catch (\Throwable $e) { error_log('crm_case_presence_leave: ' . $e->getMessage()); }
+    }
+}
+
+if (!function_exists('crm_case_by_portal_token')) {
+    /**
+     * Customer-safe case view by public portal token: the case status + resolution,
+     * a SANITISED timeline (status milestones only — never internal notes/staff ids)
+     * and the email thread (in/out, no drafts). For the public status page. Null if
+     * the token is unknown. Fail-soft.
+     */
+    function crm_case_by_portal_token($db, string $token): ?array
+    {
+        $token = preg_replace('/[^a-f0-9]/', '', strtolower($token));
+        if ($token === '') { return null; }
+        try {
+            crm_case_ensure_schema($db);
+            $case = $db->get('crm_cases', ['case_ref', 'subject', 'status', 'priority', 'channel', 'contact_name', 'created_at', 'resolved_at'], ['portal_token' => $token]);
+            if (!$case) { return null; }
+            // Customer-safe milestones: opened + resolved + any 'escalated'. We do NOT
+            // expose internal notes, staff names/ids, or the full participant trail.
+            $milestones = [['label' => 'Received', 'at' => (string) $case['created_at']]];
+            if (!empty($case['resolved_at'])) { $milestones[] = ['label' => 'Resolved', 'at' => (string) $case['resolved_at']]; }
+            // Email thread (in/out only), if any — body shown to the customer who owns it.
+            $emails = [];
+            try {
+                $emails = $db->select('crm_email_messages', ['direction', 'subject', 'body_text', 'sent_at', 'created_at'],
+                    ['AND' => ['case_ref' => $case['case_ref'], 'direction' => ['in', 'out']], 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 50]) ?: [];
+            } catch (\Throwable $e) {}
+            return ['case' => $case, 'milestones' => $milestones, 'emails' => $emails];
+        } catch (\Throwable $e) { error_log('crm_case_by_portal_token: ' . $e->getMessage()); return null; }
     }
 }
