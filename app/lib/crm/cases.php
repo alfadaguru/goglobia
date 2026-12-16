@@ -112,6 +112,20 @@ if (!function_exists('crm_case_ensure_schema')) {
             KEY `idx_tag` (`tag`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        // Case presence (gap: collision detection) — one row per (case, staff),
+        // refreshed on view; "who's looking at this case right now".
+        $ddl("CREATE TABLE IF NOT EXISTS `crm_case_presence` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `case_ref` VARCHAR(20) NOT NULL,
+            `staff_id` VARCHAR(255) NOT NULL,
+            `staff_name` VARCHAR(255) DEFAULT NULL,
+            `mode` VARCHAR(10) NOT NULL DEFAULT 'viewing',
+            `last_beat` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_case_staff` (`case_ref`, `staff_id`),
+            KEY `idx_beat` (`last_beat`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         // Link columns on the interaction tables (idempotent — skip if present).
         foreach (['gia_conversations', 'tickets'] as $tbl) {
             try {
@@ -431,5 +445,59 @@ if (!function_exists('crm_tags_all')) {
             $rows = $db->query("SELECT tag, COUNT(*) n FROM crm_case_tags GROUP BY tag ORDER BY n DESC, tag ASC LIMIT " . (int) $limit)->fetchAll(\PDO::FETCH_ASSOC);
             return $rows ?: [];
         } catch (\Throwable $e) { error_log('crm_tags_all: ' . $e->getMessage()); return []; }
+    }
+}
+
+if (!function_exists('crm_case_presence_touch')) {
+    /**
+     * Record/refresh that $staffId is viewing (or 'replying' to) $caseRef right now.
+     * Heartbeat: upsert last_beat. Call on case open + periodically from the page.
+     * Returns the list of OTHER staff currently present (fresh within the window),
+     * so the caller can show a collision warning. Fail-soft.
+     */
+    function crm_case_presence_touch($db, string $caseRef, string $staffId, string $staffName = '', string $mode = 'viewing'): array
+    {
+        if ($caseRef === '' || $staffId === '') { return []; }
+        try {
+            crm_case_ensure_schema($db);
+            $now = date('Y-m-d H:i:s');
+            $mode = in_array($mode, ['viewing', 'replying'], true) ? $mode : 'viewing';
+            if ($db->has('crm_case_presence', ['AND' => ['case_ref' => $caseRef, 'staff_id' => $staffId]])) {
+                $db->update('crm_case_presence', ['last_beat' => $now, 'mode' => $mode, 'staff_name' => $staffName !== '' ? $staffName : null], ['AND' => ['case_ref' => $caseRef, 'staff_id' => $staffId]]);
+            } else {
+                $db->insert('crm_case_presence', ['case_ref' => $caseRef, 'staff_id' => $staffId, 'staff_name' => $staffName !== '' ? $staffName : null, 'mode' => $mode, 'last_beat' => $now]);
+            }
+            return crm_case_presence_others($db, $caseRef, $staffId);
+        } catch (\Throwable $e) { error_log('crm_case_presence_touch: ' . $e->getMessage()); return []; }
+    }
+}
+
+if (!function_exists('crm_case_presence_others')) {
+    /** Other staff present on a case within the freshness window (default 35s). */
+    function crm_case_presence_others($db, string $caseRef, string $exceptStaffId, int $windowSec = 35): array
+    {
+        try {
+            $cut = date('Y-m-d H:i:s', time() - $windowSec);
+            $rows = $db->select('crm_case_presence', ['staff_id', 'staff_name', 'mode'], [
+                'AND' => ['case_ref' => $caseRef, 'staff_id[!]' => $exceptStaffId, 'last_beat[>=]' => $cut],
+            ]) ?: [];
+            return array_map(fn($r) => [
+                'staff_id' => (string) $r['staff_id'],
+                'name'     => (string) ($r['staff_name'] ?: $r['staff_id']),
+                'mode'     => (string) $r['mode'],
+            ], $rows);
+        } catch (\Throwable $e) { error_log('crm_case_presence_others: ' . $e->getMessage()); return []; }
+    }
+}
+
+if (!function_exists('crm_case_presence_leave')) {
+    /** Remove a staffer's presence (on explicit leave). Also GC's stale rows. */
+    function crm_case_presence_leave($db, string $caseRef, string $staffId): void
+    {
+        try {
+            if ($caseRef !== '' && $staffId !== '') { $db->delete('crm_case_presence', ['AND' => ['case_ref' => $caseRef, 'staff_id' => $staffId]]); }
+            // Opportunistic GC of rows older than 10 min.
+            $db->delete('crm_case_presence', ['last_beat[<]' => date('Y-m-d H:i:s', time() - 600)]);
+        } catch (\Throwable $e) { error_log('crm_case_presence_leave: ' . $e->getMessage()); }
     }
 }

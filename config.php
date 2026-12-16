@@ -613,7 +613,9 @@ try {
         // v32: Care CRM tags — crm_case_tags table (crm_case_ensure_schema).
         // v33: Care CRM CSAT — crm_csat table (crm_csat_ensure_schema).
         // v34: Care CRM macros — crm_macros table (crm_macros_ensure_schema).
-        define('APP_SCHEMA_ENSURE_VERSION', 34);
+        // v35: Care CRM collision detection — crm_case_presence table (+ settings
+        //      crm_business_hours lazy col) via crm_case_ensure_schema.
+        define('APP_SCHEMA_ENSURE_VERSION', 35);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

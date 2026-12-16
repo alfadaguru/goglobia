@@ -23,6 +23,9 @@ $actLabel = [
     <span class="material-symbols-outlined !text-[16px]">arrow_back</span> Back to inbox
   </a>
 
+  <!-- Collision banner (populated by presence poll) -->
+  <div id="crm-collision" class="mb-3 hidden text-sm rounded-lg px-3 py-2" style="background:#FBF1DF;color:#8a5a08"></div>
+
   <!-- Case header -->
   <div class="bg-white border border-gray-100 rounded-xl p-5 mb-4">
     <div class="flex items-start justify-between gap-4 flex-wrap">
@@ -144,6 +147,29 @@ $actLabel = [
 </div>
 
 <script>
+// Collision detection: heartbeat presence, warn if another agent is here too.
+(function () {
+  var convId = <?= (int) ($conv['id'] ?? 0) ?>;
+  var banner = document.getElementById('crm-collision');
+  if (!convId || !banner) { return; }
+  function poll() {
+    fetch('<?= root.admin ?>/crm/case/presence/' + convId)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var o = (j && j.others) || [];
+        if (o.length) {
+          var names = o.map(function (x) { return x.name + (x.mode === 'replying' ? ' (replying)' : ''); }).join(', ');
+          banner.textContent = '⚠ ' + names + (o.length === 1 ? ' is also viewing this case.' : ' are also viewing this case.');
+          banner.classList.remove('hidden');
+        } else { banner.classList.add('hidden'); }
+      })
+      .catch(function () {});
+  }
+  poll();
+  var iv = setInterval(poll, 15000);
+  window.addEventListener('pagehide', function () { clearInterval(iv); });
+})();
+
 (function () {
   var btn = document.getElementById('crm-resolve');
   if (!btn) { return; }

@@ -587,6 +587,22 @@ $router->post(admin . '/crm/inbox/bulk', function () use ($SECURE, $db) {
     echo json_encode(['ok' => $res['done'] > 0, 'done' => $res['done'], 'total' => $res['total']]);
 });
 
+// Case presence heartbeat (collision detection). GET poll (no state change beyond
+// the heartbeat) — returns who else is viewing. crm_inbox.view.
+$router->get(admin . '/crm/case/presence/([0-9]+)', function ($convId) use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (!admin_can($db, 'crm_inbox', 'view')) { echo json_encode(['others' => []]); return; }
+    $conv = $db->get('gia_conversations', ['case_ref'], ['id' => (int) $convId]);
+    $ref = (string) ($conv['case_ref'] ?? '');
+    if ($ref === '' || !function_exists('crm_case_presence_touch')) { echo json_encode(['others' => []]); return; }
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $name = '';
+    try { $u = $db->get('users', ['first_name', 'last_name'], ['user_id' => $me]); if ($u) { $name = trim((string) ($u['first_name'] ?? '') . ' ' . (string) ($u['last_name'] ?? '')); } } catch (\Throwable $e) {}
+    $others = crm_case_presence_touch($db, $ref, $me, $name, (string) ($_GET['mode'] ?? 'viewing'));
+    echo json_encode(['others' => $others]);
+});
+
 // POST add/remove a tag on a case (gap: tags). CSRF + crm_cases.edit.
 $router->post(admin . '/crm/case/tag', function () use ($SECURE, $db) {
     ADMIN_AUTH();
