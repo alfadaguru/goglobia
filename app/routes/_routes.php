@@ -392,6 +392,8 @@ require_once 'app/routes/api/supplier/groupsReviewsRoutes.php';
 require_once 'app/routes/api/supplier/guestServiceRoutes.php';
 // P3: loyalty + packages + ancillary services + resources
 require_once 'app/routes/api/supplier/loyaltyServicesRoutes.php';
+// P4: money back-office — wallet/payouts/settlement/AR/AP/GL/finance/treasury/trust/corporate/tax
+require_once 'app/routes/api/supplier/financeRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
