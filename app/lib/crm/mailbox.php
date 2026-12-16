@@ -209,8 +209,23 @@ if (!function_exists('crm_email_import_one')) {
         try {
             crm_mailbox_ensure_schema($db);
             $msgId = trim((string) ($m['message_id'] ?? ''));
-            // Dedup: same mailbox + Message-ID already imported => skip.
-            if ($msgId !== '' && $db->has('crm_email_messages', ['AND' => ['mailbox_id' => $mailboxId, 'message_id' => $msgId]])) {
+            // Message-ID is only SHOULD (RFC 5322), so legitimate mail can arrive with
+            // none. Without a stable id the dedup below is skipped and the composite
+            // UNIQUE(mailbox_id, message_id) doesn't help (MySQL allows many NULLs) —
+            // so a re-fetch (notably peek mode, which doesn't set \Seen) re-imports the
+            // SAME mail as a new row (B1). Synthesize a deterministic surrogate from the
+            // message's stable fields so identical mail maps to the same id and dedupes.
+            if ($msgId === '') {
+                $msgId = 'crmgen-' . sha1(
+                    ((string) ($m['from_email'] ?? '')) . '|' .
+                    ((string) ($m['sent_at'] ?? '')) . '|' .
+                    ((string) ($m['subject'] ?? '')) . '|' .
+                    mb_substr((string) ($m['body_text'] ?? ''), 0, 500)
+                );
+                $m['message_id'] = $msgId; // persist the surrogate on the stored row
+            }
+            // Dedup: same mailbox + (real or surrogate) Message-ID already imported => skip.
+            if ($db->has('crm_email_messages', ['AND' => ['mailbox_id' => $mailboxId, 'message_id' => $msgId]])) {
                 return ['imported' => false, 'case_ref' => '', 'reason' => 'duplicate'];
             }
 
@@ -220,16 +235,29 @@ if (!function_exists('crm_email_import_one')) {
             $caseRef = '';
             $inReplyTo = trim((string) ($m['in_reply_to'] ?? ''));
             if ($inReplyTo !== '') {
-                $prev = $db->get('crm_email_messages', ['case_ref'], ['message_id' => $inReplyTo]);
+                // Scope by mailbox: the same Message-ID can legitimately exist under
+                // TWO mailboxes (dedup is composite mailbox_id+message_id), so without
+                // this filter a reply to mailbox B could thread onto mailbox A's case
+                // (cross-team bleed). Only follow a thread within THIS mailbox.
+                $prev = $db->get('crm_email_messages', ['case_ref'], ['AND' => ['mailbox_id' => $mailboxId, 'message_id' => $inReplyTo]]);
                 if ($prev && !empty($prev['case_ref'])) { $caseRef = (string) $prev['case_ref']; }
             }
             if ($caseRef === '' && !empty($m['from_email'])) {
-                // An existing OPEN case for this sender's email (within this mailbox).
-                $open = $db->get('crm_cases', ['case_ref'], [
-                    'AND' => ['contact_email' => $m['from_email'], 'status[!]' => ['resolved', 'closed'], 'origin' => 'email'],
+                // An existing OPEN case for this sender WITHIN THIS MAILBOX. We find it
+                // via crm_email_messages (which carries mailbox_id) rather than scanning
+                // crm_cases globally, so a sender who mails two different team inboxes
+                // gets a separate case per inbox — not one shared across teams.
+                $openRow = $db->get('crm_email_messages', ['case_ref'], [
+                    'AND' => ['mailbox_id' => $mailboxId, 'from_email' => $m['from_email'], 'case_ref[!]' => null],
                     'ORDER' => ['id' => 'DESC'],
                 ]);
-                if ($open && !empty($open['case_ref'])) { $caseRef = (string) $open['case_ref']; }
+                if ($openRow && !empty($openRow['case_ref'])) {
+                    // Confirm that case is still open (not resolved/closed) before reusing.
+                    $st = $db->get('crm_cases', ['status'], ['case_ref' => $openRow['case_ref']]);
+                    if ($st && !in_array((string) ($st['status'] ?? ''), ['resolved', 'closed'], true)) {
+                        $caseRef = (string) $openRow['case_ref'];
+                    }
+                }
             }
             if ($caseRef === '' && function_exists('crm_case_open')) {
                 $case = crm_case_open($db, [

@@ -602,7 +602,9 @@ try {
         //      + settings.crm_sla_policy (lazy). Re-run once on deploy.
         // v29: widen crm_email_messages.direction VARCHAR(4)->(8) — (4) silently
         //      truncated 'draft' -> 'draf' in non-strict MySQL, breaking drafts.
-        define('APP_SCHEMA_ENSURE_VERSION', 29);
+        // v30: crm_cases get UNIQUE(conv_id)/UNIQUE(ticket_id) so a race cannot mint
+        //      two cases for one interaction (D1); de-dupes existing rows first.
+        define('APP_SCHEMA_ENSURE_VERSION', 30);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

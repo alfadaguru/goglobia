@@ -60,11 +60,30 @@ if (!function_exists('crm_case_ensure_schema')) {
             `updated_at` DATETIME DEFAULT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_case_ref` (`case_ref`),
+            UNIQUE KEY `uq_conv` (`conv_id`),
+            UNIQUE KEY `uq_ticket` (`ticket_id`),
             KEY `idx_contact` (`contact_user_id`),
-            KEY `idx_conv` (`conv_id`),
-            KEY `idx_ticket` (`ticket_id`),
             KEY `idx_status` (`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        // One case per interaction: make conv_id / ticket_id UNIQUE so a race can't
+        // mint two cases for the same conversation/ticket (D1). NULLs are allowed to
+        // repeat in a MySQL UNIQUE index, so walk-in cases (no conv/ticket) are
+        // unaffected. Idempotent: convert the old non-unique KEY on EXISTING installs
+        // only when a unique one isn't already present. De-dupe any pre-existing
+        // duplicates first, else the ALTER would fail.
+        foreach ([['conv_id', 'idx_conv', 'uq_conv'], ['ticket_id', 'idx_ticket', 'uq_ticket']] as [$col, $oldKey, $newKey]) {
+            try {
+                $hasUnique = $db->query("SHOW INDEX FROM `crm_cases` WHERE Key_name = " . $db->quote($newKey))->fetchAll();
+                if ($hasUnique) { continue; }
+                // Collapse duplicates (keep the lowest id) so the UNIQUE can be added.
+                $db->query("DELETE c1 FROM `crm_cases` c1 JOIN `crm_cases` c2
+                    ON c1.`$col` = c2.`$col` AND c1.`$col` IS NOT NULL AND c1.id > c2.id");
+                // Drop the old non-unique KEY if present (ignore if absent).
+                try { $db->query("ALTER TABLE `crm_cases` DROP INDEX `$oldKey`"); } catch (\Throwable $e) {}
+                $db->query("ALTER TABLE `crm_cases` ADD UNIQUE KEY `$newKey` (`$col`)");
+            } catch (\Throwable $e) { error_log('crm_case_ensure_schema unique ' . $col . ': ' . $e->getMessage()); }
+        }
 
         $ddl("CREATE TABLE IF NOT EXISTS `crm_case_participants` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -137,23 +156,39 @@ if (!function_exists('crm_case_open')) {
             if ($ref === '') { return null; }
 
             $now = date('Y-m-d H:i:s');
-            $db->insert('crm_cases', [
-                'case_ref'        => $ref,
-                'subject'         => isset($in['subject']) ? mb_substr((string) $in['subject'], 0, 255) : null,
-                'contact_user_id' => $in['contact_user_id'] ?? null,
-                'contact_name'    => $in['contact_name'] ?? null,
-                'contact_email'   => $in['contact_email'] ?? null,
-                'contact_phone'   => $in['contact_phone'] ?? null,
-                'channel'         => $in['channel'] ?? null,
-                'origin'          => $in['origin'] ?? null,
-                'conv_id'         => $convId > 0 ? $convId : null,
-                'ticket_id'       => $ticketId !== '' ? $ticketId : null,
-                'booking_invoice' => $in['booking_invoice'] ?? null,
-                'priority'        => in_array(($in['priority'] ?? 'normal'), ['low', 'normal', 'high', 'urgent'], true) ? ($in['priority'] ?? 'normal') : 'normal',
-                'status'          => 'open',
-                'created_at'      => $now,
-                'updated_at'      => $now,
-            ]);
+            try {
+                $db->insert('crm_cases', [
+                    'case_ref'        => $ref,
+                    'subject'         => isset($in['subject']) ? mb_substr((string) $in['subject'], 0, 255) : null,
+                    'contact_user_id' => $in['contact_user_id'] ?? null,
+                    'contact_name'    => $in['contact_name'] ?? null,
+                    'contact_email'   => $in['contact_email'] ?? null,
+                    'contact_phone'   => $in['contact_phone'] ?? null,
+                    'channel'         => $in['channel'] ?? null,
+                    'origin'          => $in['origin'] ?? null,
+                    'conv_id'         => $convId > 0 ? $convId : null,
+                    'ticket_id'       => $ticketId !== '' ? $ticketId : null,
+                    'booking_invoice' => $in['booking_invoice'] ?? null,
+                    'priority'        => in_array(($in['priority'] ?? 'normal'), ['low', 'normal', 'high', 'urgent'], true) ? ($in['priority'] ?? 'normal') : 'normal',
+                    'status'          => 'open',
+                    'created_at'      => $now,
+                    'updated_at'      => $now,
+                ]);
+            } catch (\Throwable $insErr) {
+                // RACE LOSER (D1): a concurrent call already created the case for this
+                // conv_id/ticket_id and the UNIQUE (uq_conv/uq_ticket) rejected ours.
+                // Return the WINNER's row rather than failing — so both callers get the
+                // same single case instead of a duplicate/null.
+                if ($convId > 0) {
+                    $won = $db->get('crm_cases', '*', ['conv_id' => $convId]);
+                    if ($won) { return $won; }
+                }
+                if ($ticketId !== '') {
+                    $won = $db->get('crm_cases', '*', ['ticket_id' => $ticketId]);
+                    if ($won) { return $won; }
+                }
+                throw $insErr; // not a uniqueness race on conv/ticket — real error
+            }
 
             // Stamp the link back onto the interaction so it's a two-way join.
             if ($convId > 0) {
