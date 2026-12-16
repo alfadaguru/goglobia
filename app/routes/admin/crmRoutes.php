@@ -303,7 +303,7 @@ $router->get(admin . '/crm/email/settings', function () use ($SECURE, $db) {
     if (!admin_can($db, 'crm_email_admin', 'edit')) { header('Location: ' . root . admin . '/crm'); exit; }
     if (function_exists('crm_mailbox_ensure_schema')) { crm_mailbox_ensure_schema($db); }
     $boxes = [];
-    try { $boxes = $db->select('crm_mailboxes', ['id', 'label', 'email', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'username', 'team_role', 'notify_roles', 'poll_seconds', 'active', 'last_poll_at', 'last_error'], ['ORDER' => ['id' => 'ASC']]) ?: []; }
+    try { $boxes = $db->select('crm_mailboxes', ['id', 'label', 'email', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'username', 'team_role', 'notify_roles', 'signature', 'poll_seconds', 'active', 'last_poll_at', 'last_error'], ['ORDER' => ['id' => 'ASC']]) ?: []; }
     catch (\Throwable $e) { error_log('[crm] mailbox list: ' . $e->getMessage()); }
     $roles = [];
     try { $roles = $db->select('users_roles', ['slug', 'type_name'], ['base_type' => 'employee']) ?: []; } catch (\Throwable $e) {}
@@ -334,7 +334,6 @@ $router->post(admin . '/crm/email/settings/save', function () use ($SECURE, $db)
         'username'     => mb_substr(trim((string) ($_POST['username'] ?? '')), 0, 255),
         'team_role'    => mb_substr(trim((string) ($_POST['team_role'] ?? '')), 0, 60) ?: null,
         'notify_roles' => mb_substr(trim((string) (is_array($_POST['notify_roles'] ?? null) ? implode(',', $_POST['notify_roles']) : ($_POST['notify_roles'] ?? ''))), 0, 255) ?: null,
-        'signature'    => (string) ($_POST['signature'] ?? '') ?: null,
         'poll_seconds' => max(60, (int) ($_POST['poll_seconds'] ?? 120)),
         'active'       => !empty($_POST['active']) ? 1 : 0,
         'updated_at'   => date('Y-m-d H:i:s'),
@@ -345,6 +344,12 @@ $router->post(admin . '/crm/email/settings/save', function () use ($SECURE, $db)
     }
     $newPass = (string) ($_POST['password'] ?? '');
     if ($newPass !== '' && function_exists('crm_mailbox_enc')) { $row['password_enc'] = crm_mailbox_enc($newPass); }
+    // Signature: blank = KEEP existing (mirrors password), so editing other fields
+    // can't wipe a previously-set signature (N4). Only write it when the field was
+    // actually submitted non-empty.
+    $newSig = (string) ($_POST['signature'] ?? '');
+    if ($newSig !== '') { $row['signature'] = $newSig; }
+    elseif ($id <= 0) { $row['signature'] = null; } // new mailbox with no sig = null
 
     try {
         if ($id > 0) { $db->update('crm_mailboxes', $row, ['id' => $id]); }

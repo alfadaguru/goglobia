@@ -101,7 +101,7 @@ $d = $crmMail ?? ['boxes' => [], 'roles' => [], 'csrf' => '', 'imap' => true];
   document.querySelectorAll('.crm-mb-edit').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var b; try { b = JSON.parse(btn.getAttribute('data-json')); } catch (e) { return; }
-      ['id','label','email','imap_host','imap_port','smtp_host','smtp_port','username','team_role','poll_seconds'].forEach(function (k) {
+      ['id','label','email','imap_host','imap_port','smtp_host','smtp_port','username','team_role','signature','poll_seconds'].forEach(function (k) {
         var el = document.getElementById('mb-' + k); if (el && b[k] != null) { el.value = b[k]; }
       });
       document.getElementById('mb-active').checked = !!(+b.active);
