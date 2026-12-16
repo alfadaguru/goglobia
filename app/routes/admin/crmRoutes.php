@@ -74,6 +74,7 @@ $router->get(admin . '/crm/reports', function () use ($SECURE, $db) {
         'by_agent'   => function_exists('crm_reports_by_agent')   ? crm_reports_by_agent($db, $fromSql, $toSql)   : [],
         'trend'      => function_exists('crm_reports_trend')      ? crm_reports_trend($db, $fromSql, $toSql, $fromD, $toD) : [],
         'status_mix' => function_exists('crm_reports_status_mix') ? crm_reports_status_mix($db) : [],
+        'csat'       => function_exists('crm_csat_summary')       ? crm_csat_summary($db, $fromSql, $toSql) : [],
     ];
     $title = 'CRM Reports';
     require_once views . "includes/header.php";
@@ -556,5 +557,13 @@ $router->post(admin . '/crm/case/resolve', function () use ($SECURE, $db) {
     $me   = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
     if ($ref === '' || $me === '' || !function_exists('crm_case_resolve')) { echo json_encode(['ok' => false, 'message' => 'Missing case.']); return; }
     $ok = crm_case_resolve($db, $ref, $me, $note);
+    // On resolve, request a CSAT rating (idempotent per case; emails the customer if
+    // we have their address). Fire-and-forget — never block/alter the resolve result.
+    if ($ok && function_exists('crm_csat_request')) {
+        try {
+            $c = $db->get('crm_cases', ['contact_email', 'resolved_by'], ['case_ref' => $ref]);
+            crm_csat_request($db, $ref, (string) ($c['contact_email'] ?? ''), (string) ($c['resolved_by'] ?? $me));
+        } catch (\Throwable $e) { error_log('[crm] csat request: ' . $e->getMessage()); }
+    }
     echo json_encode(['ok' => $ok, 'message' => $ok ? 'Case resolved.' : 'Could not resolve.']);
 });

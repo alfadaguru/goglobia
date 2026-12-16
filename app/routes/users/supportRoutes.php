@@ -425,3 +425,27 @@ $router->post('support/tickets/close', function () use ($SECURE,$db) {
         exit;
     }
 });
+
+// ============================================================================
+// PUBLIC CSAT rating (token-scoped; no login — the emailed token is the auth).
+// GET  /crm/rate/{token}  — show the 1–5 rating page.
+// POST /crm/rate/{token}  — record the score (+ optional comment), show a thanks.
+// ============================================================================
+$router->get('crm/rate/([a-f0-9]{8,64})', function ($token) use ($SECURE, $db) {
+    $survey = function_exists('crm_csat_get_by_token') ? crm_csat_get_by_token($db, $token) : null;
+    $crmRate = ['token' => $token, 'survey' => $survey, 'done' => $survey && !empty($survey['score'])];
+    require_once views . "includes/header.php";
+    require_once views . "crm/rate.php";
+    require_once views . "includes/footer.php";
+});
+
+$router->post('crm/rate/([a-f0-9]{8,64})', function ($token) use ($SECURE, $db) {
+    $score   = (int) ($_POST['score'] ?? 0);
+    $comment = trim((string) ($_POST['comment'] ?? ''));
+    $ok = function_exists('crm_csat_submit') && crm_csat_submit($db, $token, $score, $comment);
+    $survey = function_exists('crm_csat_get_by_token') ? crm_csat_get_by_token($db, $token) : null;
+    $crmRate = ['token' => $token, 'survey' => $survey, 'done' => true, 'justSaved' => $ok, 'error' => $ok ? '' : 'Please choose a rating from 1 to 5.'];
+    require_once views . "includes/header.php";
+    require_once views . "crm/rate.php";
+    require_once views . "includes/footer.php";
+});

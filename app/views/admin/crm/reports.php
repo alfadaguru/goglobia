@@ -36,7 +36,7 @@ $kpi = function (string $label, string $val, string $sub = '') {
     <?= $kpi('Avg resolution', $fmtH($s['avg_resolution_h'] ?? null), 'median ' . $fmtH($s['median_resolution_h'] ?? null)) ?>
     <?= $kpi('Avg 1st response', $fmtM($s['avg_first_response_m'] ?? null)) ?>
     <?= $kpi('SLA attainment', ($s['sla_attainment_pct'] ?? null) === null ? '—' : $s['sla_attainment_pct'] . '%', ($s['sla_met'] ?? 0) . ' met / ' . ($s['sla_breached'] ?? 0) . ' missed') ?>
-    <?= $kpi('Backlog mix', (string)(($d['status_mix']['open'] ?? 0) + ($d['status_mix']['pending'] ?? 0)), 'open+pending') ?>
+    <?= $kpi('CSAT', ($d['csat']['avg'] ?? null) === null ? '—' : ($d['csat']['avg'] . '/5'), (($d['csat']['satisfied_pct'] ?? null) === null ? '' : $d['csat']['satisfied_pct'] . '% satisfied · ') . (int)($d['csat']['responses'] ?? 0) . ' responses') ?>
   </div>
 
   <!-- Trend chart -->
