@@ -321,6 +321,56 @@ if (!function_exists('crm_case_get')) {
     }
 }
 
+if (!function_exists('crm_case_auto_assign')) {
+    /**
+     * Auto-assign a case to the least-loaded ONLINE agent eligible to work the inbox
+     * (gap: routing). "Least-loaded" = fewest currently-open owned cases → naturally
+     * balances without a cursor. Respects an optional team-role scope (the mailbox's
+     * team_role). Only assigns when the case has NO owner yet, and only to an online,
+     * capable agent — never blind-assigns to someone offline. Returns the staff_id
+     * assigned, or '' (left unassigned). Fail-soft; logs a 'assigned' participant.
+     */
+    function crm_case_auto_assign($db, string $caseRef, string $teamRole = ''): string
+    {
+        if ($caseRef === '') { return ''; }
+        try {
+            $case = $db->get('crm_cases', ['owner_staff_id'], ['case_ref' => $caseRef]);
+            if (!$case || !empty($case['owner_staff_id'])) { return ''; } // already owned
+
+            if (!function_exists('support_who_online')) { return ''; }
+            $roster = \support_who_online($db);
+            if (!is_array($roster) || $roster === []) { return ''; } // nobody online
+
+            $candidates = [];
+            foreach ($roster as $r) {
+                $uid = (string) ($r['staff_id'] ?? ''); if ($uid === '') { continue; }
+                // Must be able to work the inbox.
+                if (function_exists('admin_user_can') && !\admin_user_can($db, $uid, 'crm_inbox', 'edit')) { continue; }
+                // Optional team-role scope (the mailbox's routing target).
+                if ($teamRole !== '') {
+                    $u = $db->get('users', ['role', 'role_id'], ['user_id' => $uid]);
+                    $slug = '';
+                    if ($u && !empty($u['role_id'])) { $slug = (string) ($db->get('users_roles', ['slug'], ['id' => (int) $u['role_id']])['slug'] ?? ''); }
+                    if ($slug === '' && $u) { $slug = strtolower((string) ($u['role'] ?? '')); }
+                    if ($slug !== $teamRole) { continue; }
+                }
+                // Current open load for this agent.
+                $load = (int) $db->count('crm_cases', ['AND' => ['owner_staff_id' => $uid, 'status[!]' => ['resolved', 'closed']]]);
+                $candidates[$uid] = $load;
+            }
+            if (!$candidates) { return ''; }
+            asort($candidates); // least-loaded first
+            $pick = (string) array_key_first($candidates);
+
+            $db->update('crm_cases', ['owner_staff_id' => $pick, 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $caseRef]);
+            if (function_exists('crm_case_participant_add')) {
+                crm_case_participant_add($db, $caseRef, $pick, 'assigned', 'auto-routed (least-loaded)');
+            }
+            return $pick;
+        } catch (\Throwable $e) { error_log('crm_case_auto_assign: ' . $e->getMessage()); return ''; }
+    }
+}
+
 if (!function_exists('crm_tag_normalise')) {
     /** Normalise a tag: lowercase, trim, collapse spaces, strip unsafe chars, ≤40. */
     function crm_tag_normalise(string $tag): string

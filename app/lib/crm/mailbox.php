@@ -267,7 +267,16 @@ if (!function_exists('crm_email_import_one')) {
                     'contact_email' => $m['from_email'] ?? null,
                     'subject'       => $m['subject'] ?? null,
                 ]);
-                if ($case) { $caseRef = (string) $case['case_ref']; }
+                if ($case) {
+                    $caseRef = (string) $case['case_ref'];
+                    // Auto-route the NEW case to the mailbox's team (least-loaded
+                    // online agent). No-op if nobody online / no owner needed.
+                    if (function_exists('crm_case_auto_assign')) {
+                        $teamRole = '';
+                        try { $mb = $db->get('crm_mailboxes', ['team_role'], ['id' => $mailboxId]); $teamRole = (string) ($mb['team_role'] ?? ''); } catch (\Throwable $e) {}
+                        crm_case_auto_assign($db, $caseRef, $teamRole);
+                    }
+                }
             }
 
             $db->insert('crm_email_messages', [
