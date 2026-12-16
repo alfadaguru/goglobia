@@ -154,3 +154,43 @@ $router->get('/invoice/esim/([a-zA-Z0-9]+)', function ($invoiceId) use ($SECURE,
     require_once views . 'modules/esim/invoice/index.php';
     require_once views . 'includes/footer.php';
 });
+
+// ---------------------------------------------------------------- DOWNLOAD INVOICE PDF
+// eSIM was the ONE non-flight service whose invoice "download" only did
+// window.print() (no PDF) — every other service serves the real priced PDF via
+// a per-module route. Mirror that pattern so the shared summary.php
+// downloadInvoice() button produces the same mPDF invoice everywhere. The
+// no-price VOUCHER download already works for esim via the universal
+// /api/booking/download-ticket/{id} route — this adds only the priced invoice.
+$router->get('/api/esim/booking/download-invoice/([A-Za-z0-9]+)', function ($invoiceId) use ($SECURE, $db) {
+    try {
+        $booking = $db->get('bookings', '*', ['invoice_id' => $invoiceId, 'module_type' => 'esim']);
+        if (!$booking) { http_response_code(404); die('Booking not found'); }
+
+        // IDOR GUARD: the PDF carries customer PII + pricing. Restrict to
+        // admin / owner / creating session / valid payment token (same gate the
+        // esim invoice PAGE and every other module's download uses).
+        // FAIL-CLOSED: deny when the guard helper is unavailable.
+        if (!function_exists('enforceInvoiceAccess')) {
+            http_response_code(500);
+            die('Access control unavailable.');
+        }
+        enforceInvoiceAccess($db, $booking);
+
+        $pdfPath = function_exists('GENERATE_BOOKING_PDF') ? GENERATE_BOOKING_PDF($invoiceId) : null;
+        if ($pdfPath && file_exists($pdfPath)) {
+            while (ob_get_level()) { ob_end_clean(); } // drop any buffered output (e.g. BOM) that would corrupt the PDF
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="esim_invoice_' . $invoiceId . '.pdf"');
+            header('Content-Length: ' . filesize($pdfPath));
+            header('Cache-Control: private, max-age=0, must-revalidate');
+            header('Pragma: public');
+            readfile($pdfPath);
+            exit;
+        }
+        throw new Exception('Failed to generate or find invoice PDF');
+    } catch (\Throwable $e) {
+        http_response_code(500);
+        die('Error downloading invoice');
+    }
+});

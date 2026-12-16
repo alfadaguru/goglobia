@@ -54,8 +54,18 @@ foreach ($resolved as $r) { if ($r['lpa'] !== '' || $r['hostedQr'] !== '' || $r[
 
 // Package facts (from booking_data; branded, no supplier).
 $pkgName  = (string) ($bookingData['package_name'] ?? ($bookingData['selected_package']['name'] ?? 'eSIM Data Plan'));
-$country  = (string) ($bookingData['country_name'] ?? ($bookingData['country'] ?? (is_array($bookingData['selected_package'] ?? null) ? ($bookingData['selected_package']['country'] ?? '') : '')));
-if (is_array($country)) { $country = (string) ($country['name'] ?? $country['iso'] ?? ''); }
+// Resolve the RAW country value first (it can be a string OR a {name,iso}
+// object, depending on how the package was stored). Normalise an array BEFORE
+// casting — casting an array to string is a fatal (Whoops) that previously made
+// the whole eSIM voucher PDF fail to generate. The old `(string)(... )` wrapped
+// the array so the is_array() guard below never ran.
+$country = $bookingData['country_name']
+    ?? ($bookingData['country']
+        ?? (is_array($bookingData['selected_package'] ?? null)
+            ? ($bookingData['selected_package']['country'] ?? '')
+            : ''));
+if (is_array($country)) { $country = $country['name'] ?? $country['iso'] ?? ''; }
+$country = (string) $country;
 $dataAmount = (string) ($bookingData['data_amount'] ?? ($bookingData['selected_package']['data'] ?? ''));
 $validity   = (string) ($bookingData['validity'] ?? ($bookingData['selected_package']['validity'] ?? ''));
 $holder = trim((string) ($booking['first_name'] ?? '') . ' ' . (string) ($booking['last_name'] ?? ''));

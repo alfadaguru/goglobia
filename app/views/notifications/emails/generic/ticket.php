@@ -29,7 +29,11 @@ $isConfirmed = $isEsim
     : ($ref !== '' || $iccid !== '' || strtolower((string) ($booking['payment_status'] ?? '')) === 'paid');
 
 $packageName = (string) ($bookingData['package_name'] ?? ($bookingData['title'] ?? ($isEsim ? 'eSIM Package' : 'Travel Product')));
-$country = (string) ($bookingData['country'] ?? '');
+// country may be a string OR a {name,iso} object — normalise before casting
+// (casting an array to string is a fatal under Whoops in the live app).
+$country = $bookingData['country_name'] ?? ($bookingData['country'] ?? '');
+if (is_array($country)) { $country = $country['name'] ?? $country['iso'] ?? ''; }
+$country = (string) $country;
 $dataAmount = (string) ($bookingData['data_amount'] ?? ($bookingData['data'] ?? ''));
 $validity = (string) ($bookingData['validity'] ?? ($bookingData['days'] ?? ''));
 

@@ -102,5 +102,52 @@ $router->get('/invoice/insurance/([a-zA-Z0-9]+)', function ($invoiceId) use ($SE
     $description = '';
     require_once views . "includes/header.php";
     require_once views . "includes/invoice/summary.php";
+    // Insurance has no dedicated invoice VIEW (it renders summary.php directly),
+    // so summary.php's download button calls a downloadInvoice() that would be
+    // undefined here. Define it to hit the priced-invoice PDF route below —
+    // matching every other module. (The no-price VOUCHER button already works
+    // via the universal /api/booking/download-ticket route.)
+    ?>
+    <script>
+    function downloadInvoice() {
+        window.location.href = '<?= root ?>api/insurance/booking/download-invoice/' + encodeURIComponent(<?= json_encode((string) $invoiceId) ?>);
+    }
+    </script>
+    <?php
     require_once views . "includes/footer.php";
+});
+
+// ---------------------------------------------------------------- DOWNLOAD INVOICE PDF
+// Serve the priced insurance invoice PDF (mirrors the eSIM/other-module routes).
+// The no-price voucher download already works via /api/booking/download-ticket.
+$router->get('/api/insurance/booking/download-invoice/([A-Za-z0-9]+)', function ($invoiceId) use ($SECURE, $db) {
+    try {
+        $booking = $db->get('bookings', '*', ['invoice_id' => $invoiceId, 'module_type' => 'insurance']);
+        if (!$booking) { http_response_code(404); die('Booking not found'); }
+
+        // IDOR GUARD (PII + pricing): admin / owner / creating session / payment
+        // token only — same gate as the invoice page and every other download.
+        // FAIL-CLOSED when the helper is unavailable.
+        if (!function_exists('enforceInvoiceAccess')) {
+            http_response_code(500);
+            die('Access control unavailable.');
+        }
+        enforceInvoiceAccess($db, $booking);
+
+        $pdfPath = function_exists('GENERATE_BOOKING_PDF') ? GENERATE_BOOKING_PDF($invoiceId) : null;
+        if ($pdfPath && file_exists($pdfPath)) {
+            while (ob_get_level()) { ob_end_clean(); } // drop buffered output (e.g. BOM) that would corrupt the PDF
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="insurance_invoice_' . $invoiceId . '.pdf"');
+            header('Content-Length: ' . filesize($pdfPath));
+            header('Cache-Control: private, max-age=0, must-revalidate');
+            header('Pragma: public');
+            readfile($pdfPath);
+            exit;
+        }
+        throw new Exception('Failed to generate or find invoice PDF');
+    } catch (\Throwable $e) {
+        http_response_code(500);
+        die('Error downloading invoice');
+    }
 });

@@ -5323,10 +5323,17 @@ function GENERATE_BOOKING_PDF($invoiceId, $docType = 'invoice')
             $templatePath = __DIR__ . '/../views/notifications/emails/bus/booking_pdf.php';
         } elseif ($moduleType === 'rail') {
             $templatePath = __DIR__ . '/../views/notifications/emails/rail/booking_pdf.php';
-        } elseif (in_array($moduleType, ['esim', 'insurance'], true)) {
-            // esim + insurance had NO bespoke PDF template (esim fell through to the
-            // stays template, which rendered wrong content). Use the generic,
-            // agent-brand-aware voucher (Agent ERP P4). All other 9 services keep
+        } elseif ($moduleType === 'insurance') {
+            // Travel insurance has its OWN priced invoice + voucher (plan / insurer
+            // / coverage / covered-trip / insured-persons) — a generic voucher
+            // rendered "Travel Product" with empty data labels, which is wrong for
+            // a policy document. The no-price ticket is emails/insurance/ticket.php,
+            // resolved by the ticket-mode block below.
+            $templatePath = __DIR__ . '/../views/notifications/emails/insurance/booking_pdf.php';
+        } elseif ($moduleType === 'esim') {
+            // esim had NO bespoke PDF template (it fell through to the stays
+            // template, which rendered wrong content). Use the generic,
+            // agent-brand-aware voucher (Agent ERP P4). All other services keep
             // their own template.
             $templatePath = __DIR__ . '/../views/notifications/emails/generic/booking_pdf.php';
         } else {

@@ -181,8 +181,10 @@ $status = strtolower((string) ($booking['booking_status'] ?? 'pending'));
 </div>
 
 <script>
+// Download the priced invoice PDF (matches every other module). The no-price
+// VOUCHER button in summary.php hits the universal /api/booking/download-ticket.
 function downloadInvoice() {
-    window.print();
+    window.location.href = '<?= root ?>api/esim/booking/download-invoice/' + encodeURIComponent(<?= json_encode((string) $invoiceId) ?>);
 }
 
 function processPayment() {

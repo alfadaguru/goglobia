@@ -34,8 +34,13 @@ $moduleType = ucfirst(strtolower((string) ($booking['module_type'] ?? 'Booking')
 
 // Optional generic product descriptors (present on eSIM; harmless when absent).
 $packageName = trim((string) ($bookingData['package_name'] ?? $bookingData['plan_name'] ?? ''));
-$country     = trim((string) ($bookingData['country'] ?? ''));
-$dataAmount  = trim((string) ($bookingData['data'] ?? ''));
+// country may be a string OR a {name,iso} object — normalise an array BEFORE
+// casting (casting an array to string is a fatal under Whoops and made the
+// eSIM invoice PDF fail to generate in the live app).
+$country = $bookingData['country_name'] ?? ($bookingData['country'] ?? '');
+if (is_array($country)) { $country = $country['name'] ?? $country['iso'] ?? ''; }
+$country     = trim((string) $country);
+$dataAmount  = trim((string) ($bookingData['data'] ?? $bookingData['data_amount'] ?? ''));
 $validity    = trim((string) ($bookingData['validity'] ?? $bookingData['validity_days'] ?? ''));
 
 // Flatten any traveller/passenger list for display (service-agnostic).
