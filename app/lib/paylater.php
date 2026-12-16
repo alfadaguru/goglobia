@@ -308,15 +308,29 @@ if (!function_exists('pay_later_release_inventory')) {
 }
 
 if (!function_exists('pay_later_notify')) {
-    /** Email the customer for a Pay-Later event (best-effort, non-fatal). */
+    /** Notify the customer of a Pay-Later event on email AND WhatsApp (best-effort). */
     function pay_later_notify($db, array $booking, string $template, string $subject, string $body): void
     {
-        $email = (string) ($booking['email'] ?? '');
-        if ($email === '') { return; }
         $name = trim(((string) ($booking['first_name'] ?? '')) . ' ' . ((string) ($booking['last_name'] ?? '')));
-        try {
-            if (function_exists('SENDEMAIL')) { SENDEMAIL($email, $name, $subject, $body); }
-        } catch (\Throwable $e) { error_log('pay_later_notify: ' . $e->getMessage()); }
+
+        $email = (string) ($booking['email'] ?? '');
+        if ($email !== '') {
+            try {
+                if (function_exists('SENDEMAIL')) { SENDEMAIL($email, $name, $subject, $body); }
+            } catch (\Throwable $e) { error_log('pay_later_notify email: ' . $e->getMessage()); }
+        }
+
+        // WhatsApp too (was email-only). Use the subject line as a concise WhatsApp
+        // message — the full body is email-formatted. SENDWHATSAPP normalizes the phone
+        // (local/cc-less numbers still deliver) and fails cleanly on a non-WhatsApp line.
+        $phone = trim((string) ($booking['phone'] ?? ''));
+        if ($phone !== '' && function_exists('SENDWHATSAPP')) {
+            $inv   = (string) ($booking['invoice_id'] ?? '');
+            $waMsg = "Hi " . ($name ?: 'there') . ", " . trim($subject)
+                   . ($inv !== '' ? (" (booking " . $inv . ")") : '')
+                   . ". Please check your email or booking page for details.";
+            try { SENDWHATSAPP($phone, $name, $waMsg); } catch (\Throwable $e) { error_log('pay_later_notify wa: ' . $e->getMessage()); }
+        }
     }
 }
 

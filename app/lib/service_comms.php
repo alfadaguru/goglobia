@@ -416,9 +416,16 @@ if (!function_exists('service_comms_intl_phone')) {
 
         $numericCc = function_exists('getPhoneCode') ? getPhoneCode($ccRaw, $db) : preg_replace('/\D+/', '', $ccRaw);
 
-        // No dial code resolvable: if the number already looks international (no leading
-        // 0 and long enough to include a country code), send the digits as-is; else we
-        // can't safely internationalize it — return '' so the caller skips.
+        // Delegate the actual formatting to the ONE canonical normalizer. It applies the
+        // platform DEFAULT country code when none resolved above (so a bare local
+        // "08031234567" / "0912…" still becomes a valid international number instead of
+        // being dropped — the real "reminder email works, WhatsApp silent" bug). The
+        // richer cc resolution above (booking → user → settings) still wins when present;
+        // the normalizer only backfills the default as a last resort.
+        if (function_exists('normalizePhoneForMessaging')) {
+            return normalizePhoneForMessaging($phone, $numericCc, $db);
+        }
+        // Legacy fallback (normalizer unavailable): old behaviour.
         if ($numericCc === '') {
             if (strlen($digits) >= 11 && $digits[0] !== '0') { return $digits; }
             return '';

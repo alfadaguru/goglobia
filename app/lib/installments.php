@@ -256,20 +256,28 @@ if (!function_exists('installments_reminder_sweep')) {
 
             foreach ($rows as $r) {
                 $inv = (string) $r['invoice_id'];
-                $b = $db->get('bookings', ['first_name', 'last_name', 'email', 'module_type', 'booking_status', 'payment_status'], ['invoice_id' => $inv]);
+                $b = $db->get('bookings', ['first_name', 'last_name', 'email', 'phone', 'phone_country_code', 'module_type', 'booking_status', 'payment_status'], ['invoice_id' => $inv]);
                 if (!$b) { $db->update('booking_installments', ['reminder_sent_at' => $now], ['id' => (int) $r['id']]); continue; }
                 // Skip cancelled/fully-paid bookings.
                 if (in_array(($b['booking_status'] ?? ''), ['cancelled'], true) || ($b['payment_status'] ?? '') === 'paid') {
                     $db->update('booking_installments', ['reminder_sent_at' => $now], ['id' => (int) $r['id']]);
                     continue;
                 }
+                $name = trim(((string) ($b['first_name'] ?? '')) . ' ' . ((string) ($b['last_name'] ?? '')));
+                $amt  = number_format((float) $r['amount'], 2) . ' ' . ((string) $r['currency']);
+                $due  = date('D, d M Y', strtotime((string) $r['due_at']));
                 $email = (string) ($b['email'] ?? '');
                 if ($email !== '' && function_exists('SENDEMAIL')) {
-                    $name = trim(((string) ($b['first_name'] ?? '')) . ' ' . ((string) ($b['last_name'] ?? '')));
-                    $amt  = number_format((float) $r['amount'], 2) . ' ' . ((string) $r['currency']);
-                    $due  = date('D, d M Y', strtotime((string) $r['due_at']));
                     $body = "Assalamu Alaikum " . $name . ",\n\nThis is a reminder that installment #{$r['seq']} for booking {$inv} is due on {$due}.\n\nAmount due: {$amt}\n\nPlease pay from your booking page to keep your reservation.\n";
                     try { SENDEMAIL($email, $name, 'Payment reminder — booking ' . $inv, $body); } catch (\Throwable $e) { /* non-fatal */ }
+                }
+                // WhatsApp too (was email-only). SENDWHATSAPP normalizes the number, so a
+                // local 0-prefixed / cc-less phone still delivers; a non-WhatsApp number
+                // just fails cleanly. Keep it short/plain for WhatsApp.
+                $phone = trim((string) ($b['phone'] ?? ''));
+                if ($phone !== '' && function_exists('SENDWHATSAPP')) {
+                    $waMsg = "Hi " . ($name ?: 'there') . ", a reminder: installment #{$r['seq']} for booking {$inv} ({$amt}) is due on {$due}. Please pay from your booking page to keep your reservation.";
+                    try { SENDWHATSAPP($phone, $name, $waMsg); } catch (\Throwable $e) { /* non-fatal */ }
                 }
                 $db->update('booking_installments', ['reminder_sent_at' => $now], ['id' => (int) $r['id']]);
                 $reminded++;

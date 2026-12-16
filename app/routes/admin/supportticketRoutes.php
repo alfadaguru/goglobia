@@ -143,33 +143,20 @@ $router->post(admin.'/support/tickets/create', function () use ($SECURE,$db) {
                 $assignedUser = $db->get('users', ['first_name', 'last_name', 'email'], ['user_id' => $user_id]);
                 
                 if ($assignedUser && !empty($assignedUser['email'])) {
-                    // Get admin details
+                    // Get admin (sender) details
                     $adminUser = $db->get('users', ['first_name', 'last_name'], ['user_id' => $_SESSION['user_id']]);
                     $adminName = ($adminUser) ? $adminUser['first_name'] . ' ' . $adminUser['last_name'] : 'Admin';
-                    
-                    // Prepare email data
-                    $receiverName = $assignedUser['first_name'] . ' ' . $assignedUser['last_name'];
-                    $actionType = 'new_ticket';
-                    $ticketSubject = $subject;
-                    $senderName = $adminName;
-                    $senderRole = 'Admin';
-                    $messagePreview = substr(strip_tags($desc), 0, 200);
-                    $ticketUrl = root . 'support/ticket/' . $ticket_id;
-                    $ticketId = $ticket_id;
-                    $invoiceId = $ticket_id;
-                    
-                    // Load email template
-                    ob_start();
-                    include views . 'notifications/emails/header.php';
-                    include views . 'notifications/emails/support/ticket_notification.php';
-                    include views . 'notifications/emails/footer.php';
-                    $emailBody = ob_get_clean();
-                    
-                    // Send email
-                    $emailSubject = "New Support Ticket Assigned - #$ticket_id";
-                    SENDEMAIL($assignedUser['email'], $receiverName, $emailSubject, $emailBody);
-                    
-                    error_log("Ticket notification sent to user: " . (function_exists('maskEmail') ? maskEmail($assignedUser['email']) : '[redacted]') . " for ticket: $ticket_id");
+
+                    // ONE audience-aware notifier: internal-toned email + [INTERNAL]
+                    // subject + WhatsApp nudge if the recipient is STAFF; customer-facing
+                    // email if the recipient is a customer. (Fixes: staff were getting
+                    // the customer-worded template verbatim.)
+                    require_once dirname(__DIR__, 2) . '/lib/support/tickets_ext.php';
+                    support_ticket_notify(
+                        $db, (string) $user_id, (string) $ticket_id, (string) $subject,
+                        'new_ticket', $adminName, 'Admin', substr(strip_tags($desc), 0, 200)
+                    );
+                    error_log("Ticket notification dispatched for ticket: $ticket_id");
                 }
             } catch (Exception $emailError) {
                 error_log('Failed to send ticket notification email: ' . $emailError->getMessage());
@@ -411,33 +398,18 @@ $router->post(admin.'/support/tickets/reply', function () use ($SECURE,$db) {
                 
                 // Only send if owner exists and is not the admin replying (no self-notification)
                 if ($ticketOwner && !empty($ticketOwner['email']) && $parent_ticket['user_id'] != $_SESSION['user_id']) {
-                    // Get admin details
+                    // Get admin (sender) details
                     $adminUser = $db->get('users', ['first_name', 'last_name'], ['user_id' => $_SESSION['user_id']]);
                     $adminName = ($adminUser) ? $adminUser['first_name'] . ' ' . $adminUser['last_name'] : 'Admin';
-                    
-                    // Prepare email data
-                    $receiverName = $ticketOwner['first_name'] . ' ' . $ticketOwner['last_name'];
-                    $actionType = 'new_reply';
-                    $ticketSubject = $parent_ticket['subject'];
-                    $senderName = $adminName;
-                    $senderRole = 'Admin';
-                    $messagePreview = substr(strip_tags($desc), 0, 200);
-                    $ticketUrl = root . 'support/ticket/' . $ticket_id;
-                    $ticketId = $ticket_id;
-                    $invoiceId = $ticket_id;
-                    
-                    // Load email template
-                    ob_start();
-                    include views . 'notifications/emails/header.php';
-                    include views . 'notifications/emails/support/ticket_notification.php';
-                    include views . 'notifications/emails/footer.php';
-                    $emailBody = ob_get_clean();
-                    
-                    // Send email
-                    $emailSubject = "New Reply on Ticket #$ticket_id";
-                    SENDEMAIL($ticketOwner['email'], $receiverName, $emailSubject, $emailBody);
-                    
-                    error_log("Reply notification sent to user: " . (function_exists('maskEmail') ? maskEmail($ticketOwner['email']) : '[redacted]') . " for ticket: $ticket_id");
+
+                    // Audience-aware notifier: staff owner → internal-toned email +
+                    // WhatsApp nudge; customer owner → customer-facing email.
+                    require_once dirname(__DIR__, 2) . '/lib/support/tickets_ext.php';
+                    support_ticket_notify(
+                        $db, (string) $parent_ticket['user_id'], (string) $ticket_id, (string) $parent_ticket['subject'],
+                        'new_reply', $adminName, 'Admin', substr(strip_tags($desc), 0, 200)
+                    );
+                    error_log("Reply notification dispatched for ticket: $ticket_id");
                 }
               } // end if (!$isInternal && $notifyEmail)
             } catch (Exception $emailError) {

@@ -284,3 +284,98 @@ if (!function_exists('support_ticket_sla_sweep')) {
         return $out;
     }
 }
+
+if (!function_exists('support_is_staff_role')) {
+    /**
+     * True when a users.role is an INTERNAL staff role (not a customer). Staff get the
+     * internal-toned ticket notification + a WhatsApp nudge; customers get the
+     * customer-facing wording. 'agent'/'supplier' are partners but, in the SUPPORT
+     * context, a ticket assigned TO them is an internal/action handoff — treat as staff.
+     */
+    function support_is_staff_role(?string $role): bool
+    {
+        $role = strtolower(trim((string) $role));
+        return in_array($role, ['admin', 'superadmin', 'employee', 'agent', 'supplier'], true);
+    }
+}
+
+if (!function_exists('support_ticket_notify')) {
+    /**
+     * ONE place that notifies a ticket recipient — correctly toned for WHO they are.
+     * Replaces the duplicated inline email blocks in supportticketRoutes.php (create +
+     * reply). When the recipient is internal STAFF: subject is prefixed [INTERNAL], the
+     * email body uses staff/action wording (ticket_notification.php $isStaff branch),
+     * and we ALSO send a WhatsApp nudge (nudge_phone ?: phone, auto-normalized by
+     * SENDWHATSAPP). When the recipient is a CUSTOMER: unchanged customer-facing email,
+     * no WhatsApp (tickets aren't a customer WhatsApp surface today). Best-effort; never
+     * throws into the caller.
+     *
+     * @param object $db
+     * @param string $recipientUserId  users.user_id of the person being notified
+     * @param string $ticketId
+     * @param string $ticketSubject
+     * @param string $actionType       'new_ticket' | 'new_reply'
+     * @param string $senderName       who created/replied
+     * @param string $senderRole       'Admin' | 'Customer' (sender, for the body)
+     * @param string $messagePreview   first ~200 chars of the ticket/reply
+     */
+    function support_ticket_notify($db, string $recipientUserId, string $ticketId, string $ticketSubject,
+                                   string $actionType, string $senderName, string $senderRole, string $messagePreview): void
+    {
+        try {
+            if ($recipientUserId === '') { return; }
+            $rcpt = $db->get('users', ['first_name', 'last_name', 'email', 'phone', 'nudge_phone', 'role'],
+                ['user_id' => $recipientUserId]);
+            if (!$rcpt) { return; }
+
+            $receiverName = trim((string) ($rcpt['first_name'] ?? '') . ' ' . (string) ($rcpt['last_name'] ?? ''));
+            $isStaff      = function_exists('support_is_staff_role') && support_is_staff_role($rcpt['role'] ?? '');
+            $isNewTicket  = ($actionType === 'new_ticket');
+            $ticketUrl    = (defined('root') ? root : '/') . 'support/ticket/' . $ticketId;
+            // Template reads these as locals (legacy contract):
+            $invoiceId = $ticketId;
+
+            // ---- EMAIL (audience-aware template + subject) ----
+            if (!empty($rcpt['email']) && function_exists('SENDEMAIL')) {
+                try {
+                    $SECURE = true;
+                    ob_start();
+                    include views . 'notifications/emails/header.php';
+                    include views . 'notifications/emails/support/ticket_notification.php';
+                    include views . 'notifications/emails/footer.php';
+                    $emailBody = ob_get_clean();
+
+                    $base = $isNewTicket
+                        ? ('New Support Ticket' . ($isStaff ? ' Assigned' : '') . ' - #' . $ticketId)
+                        : ('New Reply on Ticket #' . $ticketId);
+                    $subject = ($isStaff ? '[INTERNAL] ' : '') . $base;
+                    SENDEMAIL($rcpt['email'], $receiverName, $subject, $emailBody);
+                } catch (\Throwable $e) {
+                    if (ob_get_level()) { @ob_end_clean(); }
+                    error_log('support_ticket_notify email ' . $ticketId . ': ' . $e->getMessage());
+                }
+            }
+
+            // ---- WHATSAPP nudge (STAFF ONLY) ----
+            if ($isStaff && function_exists('SENDWHATSAPP')) {
+                $phone = trim((string) ($rcpt['nudge_phone'] ?? '')) ?: trim((string) ($rcpt['phone'] ?? ''));
+                if ($phone !== '') {
+                    $waMsg = ($isNewTicket
+                        ? ('🎫 Ticket #' . $ticketId . ' assigned to you')
+                        : ('💬 New reply on ticket #' . $ticketId))
+                        . ' — ' . mb_strimwidth($ticketSubject, 0, 60, '…') . "\n"
+                        . 'Open: ' . $ticketUrl;
+                    try {
+                        $ok = (bool) SENDWHATSAPP($phone, ($rcpt['first_name'] ?? 'there'), $waMsg);
+                        if (function_exists('notify_log')) {
+                            notify_log($ticketId, 'whatsapp', 'ticket_' . $actionType, $phone, $ok,
+                                $ok ? null : 'staff ticket WhatsApp failed');
+                        }
+                    } catch (\Throwable $e) { error_log('support_ticket_notify wa ' . $ticketId . ': ' . $e->getMessage()); }
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('support_ticket_notify ' . $ticketId . ': ' . $e->getMessage());
+        }
+    }
+}

@@ -19,19 +19,25 @@
  * - $messagePreview: Preview of the message content (first 200 chars)
  * - $ticketUrl: Direct link to view ticket
  * - $receiverName: Name of the recipient
+ * - $isStaff: (bool) true when the RECIPIENT is an internal staff member (agent/
+ *   employee/admin) rather than a customer. Switches the wording to an internal/
+ *   action tone and labels the mail [INTERNAL]. Defaults false (customer) if unset.
  */
 
+$isStaff = !empty($isStaff);
 $isNewTicket = ($actionType === 'new_ticket');
 // Use consistent branding colors for all emails
 $headerColor = '#3b82f6'; // Always Blue
 $headerIcon = $isNewTicket ? '🎫' : '💬';
-$headerText = $isNewTicket ? 'NEW SUPPORT TICKET' : 'NEW TICKET REPLY';
+$headerText = ($isStaff ? '[INTERNAL] ' : '') . ($isNewTicket ? 'NEW SUPPORT TICKET' : 'NEW TICKET REPLY');
 ?>
 
 <!-- All notifications use the same blue styling -->
 <div style="background: #eff6ff; border-left: 4px solid #3b82f6; padding: 20px 32px; margin: 0;">
     <div style="font-size: 14px; font-weight: 600; color: #1e3a8a; margin-bottom: 4px;"><?= $headerIcon ?> <?= $headerText ?></div>
-    <?php if ($isNewTicket): ?>
+    <?php if ($isStaff): ?>
+    <div style="font-size: 13px; color: #1e40af;"><?= $isNewTicket ? 'A ticket has been assigned to you for action.' : 'A ticket you are handling has a new reply.' ?></div>
+    <?php elseif ($isNewTicket): ?>
     <div style="font-size: 13px; color: #1e40af;">A new support ticket has been <?= $senderRole === 'Admin' ? 'assigned to you' : 'created' ?>.</div>
     <?php else: ?>
     <div style="font-size: 13px; color: #1e40af;">You have received a new reply on your support ticket.</div>
@@ -44,7 +50,13 @@ $headerText = $isNewTicket ? 'NEW SUPPORT TICKET' : 'NEW TICKET REPLY';
     </div>
     
     <div style="font-size: 14px; color: #4a5568; margin-bottom: 32px; line-height: 1.6;">
-        <?php if ($isNewTicket): ?>
+        <?php if ($isStaff): ?>
+            <?php if ($isNewTicket): ?>
+                Ticket <strong>#<?= htmlspecialchars($ticketId) ?></strong> has been routed to you by <strong><?= htmlspecialchars($senderName) ?></strong> for handling. Please review and respond.
+            <?php else: ?>
+                New activity on ticket <strong>#<?= htmlspecialchars($ticketId) ?></strong> from <strong><?= htmlspecialchars($senderName) ?></strong>. This ticket is assigned to you.
+            <?php endif; ?>
+        <?php elseif ($isNewTicket): ?>
             <?php if ($senderRole === 'Admin'): ?>
                 A support ticket has been created and assigned to you by <strong><?= htmlspecialchars($senderName) ?></strong>.
             <?php else: ?>
@@ -99,7 +111,9 @@ $headerText = $isNewTicket ? 'NEW SUPPORT TICKET' : 'NEW TICKET REPLY';
     <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 20px; margin-top: 24px;">
         <div style="font-size: 13px; color: #1e3a8a; line-height: 1.6;">
             <strong>Next Steps:</strong><br>
-            <?php if ($isNewTicket): ?>
+            <?php if ($isStaff): ?>
+                Open the ticket to review the customer's request and respond. Keep it within SLA.
+            <?php elseif ($isNewTicket): ?>
                 Click the "View Ticket" button above to see the full details and respond to this ticket. Your prompt response will help us assist you better.
             <?php else: ?>
                 Click the "View Ticket" button above to read the full reply and continue the conversation. We're here to help resolve your issue as quickly as possible.
