@@ -126,15 +126,97 @@ if (!function_exists('support_ticket_sla_sweep')) {
      * breached yet, stamps sla_breached_at (so each ticket alerts ONCE), and nudges
      * the assignee (else online agents) by WhatsApp + logs. Idempotent, fail-soft,
      * bounded. Returns a counts array. Wired into cron_registry ('ticket_sla').
+     *
+     * SLA clock is BUSINESS-HOURS aware (closes the SLA 'partial'): a ticket that
+     * passes its stored sla_due_at is only treated as breached once it has also
+     * consumed enough WORKING time (so a 6pm ticket with a 4h SLA doesn't "breach"
+     * at 10pm — the clock pauses outside the configured hours/days). On breach we
+     * escalate: reassign to a supervisor/admin if still unowned/unactioned + notify.
      */
+    function support_ticket_business_hours($db): array
+    {
+        // settings.crm_business_hours JSON: { tz, days:[1..7 (Mon=1)], start:'09:00',
+        // end:'17:00' }. Default Mon–Fri 09:00–17:00. If 'always' is truthy, 24/7.
+        static $cfg = null;
+        if ($cfg !== null) { return $cfg; }
+        $cfg = ['always' => false, 'days' => [1, 2, 3, 4, 5], 'start' => '09:00', 'end' => '17:00'];
+        try {
+            $has = $db->query("SHOW COLUMNS FROM `settings` LIKE 'crm_business_hours'")->fetchAll();
+            if (!$has) { $db->query("ALTER TABLE `settings` ADD COLUMN `crm_business_hours` TEXT DEFAULT NULL"); }
+            $raw = $db->get('settings', ['crm_business_hours'], ['id' => 1]);
+            if ($raw && !empty($raw['crm_business_hours'])) {
+                $j = json_decode((string) $raw['crm_business_hours'], true);
+                if (is_array($j)) { $cfg = array_merge($cfg, $j); }
+            }
+        } catch (\Throwable $e) { error_log('support_ticket_business_hours: ' . $e->getMessage()); }
+        return $cfg;
+    }
+
+    /**
+     * Business MINUTES elapsed between two timestamps, counting only configured
+     * working days/hours. Coarse (minute-stepped, capped) — enough to decide "has
+     * this ticket actually spent its SLA budget in working time". 24/7 if 'always'.
+     */
+    function support_ticket_business_minutes($db, int $fromTs, int $toTs): int
+    {
+        if ($toTs <= $fromTs) { return 0; }
+        $cfg = support_ticket_business_hours($db);
+        if (!empty($cfg['always'])) { return (int) (($toTs - $fromTs) / 60); }
+        $days = array_map('intval', (array) ($cfg['days'] ?? [1, 2, 3, 4, 5]));
+        [$sh, $sm] = array_map('intval', explode(':', (string) ($cfg['start'] ?? '09:00')) + [0, 0]);
+        [$eh, $em] = array_map('intval', explode(':', (string) ($cfg['end'] ?? '17:00')) + [0, 0]);
+        $startMin = $sh * 60 + $sm; $endMin = $eh * 60 + $em;
+        if ($endMin <= $startMin) { return (int) (($toTs - $fromTs) / 60); } // misconfig → fall back to wall time
+        $mins = 0; $cap = 60 * 24 * 60; // cap the loop (60 days of minutes) for safety
+        for ($t = $fromTs; $t < $toTs && $mins < $cap; $t += 60) {
+            $dow = (int) date('N', $t);          // 1=Mon..7=Sun
+            if (!in_array($dow, $days, true)) { continue; }
+            $md = (int) date('G', $t) * 60 + (int) date('i', $t);
+            if ($md >= $startMin && $md < $endMin) { $mins++; }
+        }
+        return $mins;
+    }
+
+    /**
+     * Pick a supervisor to escalate a breached, unowned ticket to: prefer an ONLINE
+     * admin / Support-Lead (has users_roles.edit = a lead), else any such role
+     * regardless of presence (so escalation isn't dropped off-hours). Returns a
+     * users.user_id or '' if none found. Fail-soft.
+     */
+    function support_ticket_pick_supervisor($db): string
+    {
+        try {
+            // Candidates = users whose role grants users_roles.edit (Lead/Admin) OR
+            // role='admin'. Prefer online.
+            $online = [];
+            if (function_exists('support_who_online')) {
+                foreach ((array) \support_who_online($db) as $r) {
+                    $uid = (string) ($r['staff_id'] ?? ''); if ($uid === '') { continue; }
+                    if (function_exists('admin_user_can') && (\admin_user_can($db, $uid, 'users_roles', 'edit') || \admin_user_can($db, $uid, 'support_tickets', 'edit'))) {
+                        $online[] = $uid;
+                    }
+                }
+            }
+            if ($online) { return $online[0]; }
+            // Off-hours fallback: a Support Lead, else an admin.
+            $lead = $db->get('users_roles', ['id'], ['slug' => 'support_lead']);
+            if ($lead) {
+                $u = $db->get('users', ['user_id'], ['AND' => ['role_id' => (int) $lead['id'], 'status' => 'active']]);
+                if ($u) { return (string) $u['user_id']; }
+            }
+            $admin = $db->get('users', ['user_id'], ['AND' => ['role' => 'admin', 'status' => 'active']]);
+            return $admin ? (string) $admin['user_id'] : '';
+        } catch (\Throwable $e) { error_log('support_ticket_pick_supervisor: ' . $e->getMessage()); return ''; }
+    }
+
     function support_ticket_sla_sweep($db): array
     {
-        $out = ['checked' => 0, 'breached' => 0, 'notified' => 0, 'ran_at' => date('Y-m-d H:i:s')];
+        $out = ['checked' => 0, 'breached' => 0, 'notified' => 0, 'escalated' => 0, 'ran_at' => date('Y-m-d H:i:s')];
         try {
             if (function_exists('ensureSupportTicketExtSchema')) { ensureSupportTicketExtSchema($db); }
             $now = date('Y-m-d H:i:s');
             // Open (not resolved/closed) parent tickets past SLA, not yet flagged.
-            $rows = $db->select('tickets', ['id', 'ticket_id', 'subject', 'priority', 'assigned_to', 'sla_due_at'], [
+            $rows = $db->select('tickets', ['id', 'ticket_id', 'subject', 'priority', 'assigned_to', 'sla_due_at', 'date'], [
                 'AND' => [
                     'type'        => 'parent',
                     'status[!]'   => ['resolved', 'close'],
@@ -145,16 +227,36 @@ if (!function_exists('support_ticket_sla_sweep')) {
             ]) ?: [];
             foreach ($rows as $t) {
                 $out['checked']++;
+
+                // BUSINESS-HOURS gate: the wall-clock sla_due_at has passed, but only
+                // treat it as breached once the ticket has actually consumed its SLA
+                // budget in WORKING time. Budget = the per-priority hours
+                // (support_ticket_sla_default). Off-hours/weekend time doesn't count.
+                $openTs = strtotime((string) ($t['date'] ?? '')) ?: (strtotime((string) $t['sla_due_at']) - 3600);
+                $budgetH = function_exists('support_ticket_sla_default') ? support_ticket_sla_default((string) ($t['priority'] ?? 'normal')) : 24;
+                $bizMin = support_ticket_business_minutes($db, $openTs, time());
+                if ($bizMin < $budgetH * 60) { continue; } // still within working-time budget — not breached yet
+
                 // Flag once (so we don't re-alert every run).
                 try { $db->update('tickets', ['sla_breached_at' => $now], ['id' => (int) $t['id']]); } catch (\Throwable $e) { continue; }
                 $out['breached']++;
 
+                // ESCALATION: if the breached ticket is unowned, assign it to an
+                // available supervisor/admin so it doesn't sit orphaned, and notify
+                // them. (Owned tickets keep their assignee — the nudge below hits them.)
+                $assignee = trim((string) ($t['assigned_to'] ?? ''));
+                if ($assignee === '') {
+                    $sup = support_ticket_pick_supervisor($db);
+                    if ($sup !== '') {
+                        try { $db->update('tickets', ['assigned_to' => $sup, 'assigned_at' => $now], ['id' => (int) $t['id']]); $assignee = $sup; $out['escalated']++; } catch (\Throwable $e) {}
+                    }
+                }
+
                 $msg = 'SLA breached on ticket #' . $t['ticket_id'] . ' (' . mb_strimwidth((string) ($t['subject'] ?? ''), 0, 50, '…') . ')'
                      . ' — priority ' . (string) ($t['priority'] ?? 'normal') . '. Please action it.';
 
-                // Notify the assignee first; else fall back to online agents.
+                // Notify the (possibly just-escalated) assignee first; else online agents.
                 $sent = false;
-                $assignee = trim((string) ($t['assigned_to'] ?? ''));
                 if ($assignee !== '' && function_exists('SENDWHATSAPP')) {
                     try {
                         $u = $db->get('users', ['first_name', 'phone', 'nudge_phone'], ['user_id' => $assignee]);
