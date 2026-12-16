@@ -358,7 +358,13 @@ if (!function_exists('support_ticket_notify')) {
 
             // ---- WHATSAPP nudge (STAFF ONLY) ----
             if ($isStaff && function_exists('SENDWHATSAPP')) {
-                $phone = trim((string) ($rcpt['nudge_phone'] ?? '')) ?: trim((string) ($rcpt['phone'] ?? ''));
+                $rawPhone = trim((string) ($rcpt['nudge_phone'] ?? '')) ?: trim((string) ($rcpt['phone'] ?? ''));
+                // Normalize to the SAME international form SENDWHATSAPP will actually send
+                // to, so the number we LOG matches the number we DELIVER to (not the raw
+                // local input). SENDWHATSAPP normalizes internally too (idempotent).
+                $phone = ($rawPhone !== '' && function_exists('normalizePhoneForMessaging'))
+                    ? normalizePhoneForMessaging($rawPhone, '', $db)
+                    : $rawPhone;
                 if ($phone !== '') {
                     $waMsg = ($isNewTicket
                         ? ('🎫 Ticket #' . $ticketId . ' assigned to you')
