@@ -99,10 +99,14 @@ if (!function_exists('flight_validate_pax_age_band')) {
         if (!is_array($travellers)) { $travellers = []; }
 
         $n = 0;
+        $countAdult = 0; $countChild = 0; $countInfant = 0;
         foreach ($travellers as $paxKey => $p) {
             if (!is_array($p) || !preg_match('/^(adult|child|infant)_\d+$/', (string) $paxKey, $cat)) { continue; }
             $n++;
             $category = $cat[1]; // adult | child | infant
+            if ($category === 'adult')  $countAdult++;
+            elseif ($category === 'child')  $countChild++;
+            elseif ($category === 'infant') $countInfant++;
             $who = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? '')) ?: ('Traveller ' . $n);
 
             if (trim((string) ($p['first_name'] ?? '')) === '' || trim((string) ($p['last_name'] ?? '')) === '') {
@@ -137,6 +141,21 @@ if (!function_exists('flight_validate_pax_age_band')) {
         if ($n === 0) {
             return ['ok' => false, 'message' => 'No passengers found for this booking.'];
         }
+
+        // ---- PASSENGER-COMPOSITION guards (gaps 38/39/40) --------------------
+        // Airlines will not carry a child or an infant without an accompanying
+        // adult, and a lap-infant must be accompanied 1:1 by an adult. Enforce
+        // BEFORE payment so the customer is never charged for a booking the
+        // supplier will refuse.
+        // 40 — child travelling alone / 38 — infant without an adult:
+        if ($countAdult === 0 && ($countChild > 0 || $countInfant > 0)) {
+            return ['ok' => false, 'message' => 'At least one adult (12+) must travel with any child or infant. Please add an adult passenger.'];
+        }
+        // 39 — more lap infants than adults (each lap-infant needs its own adult):
+        if ($countInfant > $countAdult) {
+            return ['ok' => false, 'message' => 'Each infant must be accompanied by an adult (one lap-infant per adult). You have ' . $countInfant . ' infant(s) and ' . $countAdult . ' adult(s). Please reduce infants or add adults.'];
+        }
+
         return ['ok' => true, 'message' => ''];
     }
 }
