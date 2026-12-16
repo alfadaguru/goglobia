@@ -841,26 +841,37 @@ class NOTIFY {
                 $ownerPhone = self::formatPhoneNumber($serviceOwner['phone'], $ownerNumeric);
                 $eventLabel = ($event === 'booking_cancellation') ? "Cancellation Request" : "New Booking";
                 $ownerMsg = "[SUPPLIER] $eventLabel for $moduleType #$invoiceId\n\n$msg";
-                
-                SENDWHATSAPP($ownerPhone, $serviceOwner['first_name'], $ownerMsg);
+
+                // Capture + log the outcome: the supplier WhatsApp leg was previously
+                // fire-and-forget (no audit trail), so a failed owner notify was invisible.
+                $ownerWaOk = (bool) SENDWHATSAPP($ownerPhone, $serviceOwner['first_name'], $ownerMsg);
+                if (function_exists('notify_log')) {
+                    notify_log((string) $invoiceId, 'whatsapp', $event . '_supplier', (string) $ownerPhone, $ownerWaOk,
+                        $ownerWaOk ? null : 'supplier WhatsApp send failed');
+                }
             }
         }
-        
+
         // Send to ALL Admin Users
         $admins = $db->select('users', ['phone', 'phone_country_code', 'first_name', 'last_name'], [
             'role' => ['admin', 'superadmin'],
             'status' => 'active'
         ]);
-        
+
         foreach ($admins as $admin) {
             if (empty($admin['phone'])) continue;
-            
+
             $adminNumeric = self::getPhoneCode($admin['phone_country_code'] ?? '', $db);
             $adminPhone = self::formatPhoneNumber($admin['phone'], $adminNumeric);
             $eventLabel = ($event === 'booking_cancellation') ? "Cancellation Request" : "New Booking";
             $adminMsg = "[ADMIN] $eventLabel for $moduleType #$invoiceId\n\n$msg";
-            
-            SENDWHATSAPP($adminPhone, $admin['first_name'], $adminMsg);
+
+            // Log each admin WhatsApp outcome (was fire-and-forget).
+            $adminWaOk = (bool) SENDWHATSAPP($adminPhone, $admin['first_name'], $adminMsg);
+            if (function_exists('notify_log')) {
+                notify_log((string) $invoiceId, 'whatsapp', $event . '_admin', (string) $adminPhone, $adminWaOk,
+                    $adminWaOk ? null : 'admin WhatsApp send failed');
+            }
         }
     }
     
