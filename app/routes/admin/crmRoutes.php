@@ -179,6 +179,40 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
         ], $where) ?: [];
     } catch (\Throwable $e) { error_log('[crm] inbox list: ' . $e->getMessage()); }
 
+    // EMAIL-origin cases have NO gia_conversation (conv_id IS NULL), so the select
+    // above misses them — a received email would never show in the inbox. Merge
+    // those cases in as synthetic rows (id=0 → the view links them by case_ref to
+    // /crm/case/ref/{REF}). Honour the active filter so they don't leak past it.
+    if (!in_array($filter, ['needs_human'], true) && strpos($filter, 'channel:') !== 0 || $filter === 'channel:email') {
+        try {
+            $ecWhere = ['AND' => ['origin' => 'email', 'conv_id' => null, 'status[!]' => ['closed']]];
+            if ($filter === 'unassigned')   { $ecWhere['AND']['owner_staff_id'] = null; }
+            elseif ($filter === 'mine')     { $ecWhere['AND']['owner_staff_id'] = $me; }
+            elseif (strpos($filter, 'tag:') === 0 && function_exists('crm_tag_normalise')) {
+                $tag = crm_tag_normalise(substr($filter, 4));
+                $refs = $tag !== '' ? array_column($db->select('crm_case_tags', ['case_ref'], ['tag' => $tag]) ?: [], 'case_ref') : [];
+                $ecWhere['AND']['case_ref'] = $refs ?: ['__none__'];
+            }
+            $ecWhere['ORDER'] = ['updated_at' => 'DESC'];
+            $ecWhere['LIMIT'] = 100;
+            $emailCases = $db->select('crm_cases',
+                ['case_ref', 'subject', 'contact_email', 'owner_staff_id', 'channel', 'updated_at'], $ecWhere) ?: [];
+            foreach ($emailCases as $ec) {
+                $rows[] = [
+                    'id' => 0, 'channel' => (string) ($ec['channel'] ?? 'email'),
+                    'channel_user_id' => (string) ($ec['contact_email'] ?? ''),
+                    'last_message' => (string) ($ec['subject'] ?? '(no subject)'),
+                    'last_at' => (string) ($ec['updated_at'] ?? ''),
+                    'needs_human' => 0, 'staff_active' => 0,
+                    'assigned_staff_id' => (string) ($ec['owner_staff_id'] ?? ''),
+                    'case_ref' => (string) ($ec['case_ref'] ?? ''), 'user_id' => '',
+                ];
+            }
+            // Keep newest-first across the merged set.
+            usort($rows, fn($a, $b) => strcmp((string) ($b['last_at'] ?? ''), (string) ($a['last_at'] ?? '')));
+        } catch (\Throwable $e) { error_log('[crm] inbox email-cases merge: ' . $e->getMessage()); }
+    }
+
     // Tags per listed case (for row chips) + the global tag list (for the filter).
     $rowTags = [];
     foreach ($rows as $rr) {
@@ -279,6 +313,51 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Case ' . ($case['case_ref'] ?? '');
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/case.php";
+    require_once views . "includes/footer.php";
+});
+
+// Case detail by CASE-REF — for EMAIL-origin cases that have NO gia_conversation
+// (conv_id IS NULL), so the numeric /crm/case/{convId} route can't reach them.
+// Renders the same case view with the email thread + reply composer.
+$router->get(admin . '/crm/case/ref/([A-Za-z0-9\-]{4,40})', function ($ref) use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_cases', 'view') && !admin_can($db, 'crm_inbox', 'view')) {
+        header('Location: ' . root . admin . '/crm'); exit;
+    }
+    $ref = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) $ref));
+    $case = function_exists('crm_case_get') ? crm_case_get($db, $ref) : $db->get('crm_cases', '*', ['case_ref' => $ref]);
+    if (!$case) { header('Location: ' . root . admin . '/crm/inbox'); exit; }
+    // If this case actually has a conversation, defer to the numeric route (one canonical URL).
+    if (!empty($case['conv_id'])) { header('Location: ' . root . admin . '/crm/case/' . (int) $case['conv_id']); exit; }
+
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($me !== '' && function_exists('crm_case_participant_add')) {
+        crm_case_participant_add($db, $ref, $me, 'viewed');
+        if (function_exists('crm_case_get')) { $case = crm_case_get($db, $ref); }
+    }
+    // Synthetic conv stub so the shared view (which reads $conv for header bits) is safe.
+    $conv = ['id' => 0, 'channel' => (string) ($case['channel'] ?? 'email'), 'last_message' => (string) ($case['subject'] ?? ''), 'case_ref' => $ref];
+    $messages = []; // email cases have no gia_messages transcript — the email thread stands in
+    $emails = []; $replyTo = ''; $draft = ['subject' => '', 'body' => ''];
+    try {
+        $emails = $db->select('crm_email_messages', ['direction', 'from_email', 'to_email', 'subject', 'body_text', 'staff_id', 'sent_at', 'created_at'],
+            ['AND' => ['case_ref' => $ref, 'direction' => ['in', 'out']], 'ORDER' => ['id' => 'ASC'], 'LIMIT' => 100]) ?: [];
+        $lastIn = $db->get('crm_email_messages', ['from_email'], ['AND' => ['case_ref' => $ref, 'direction' => 'in'], 'ORDER' => ['id' => 'DESC']]);
+        if ($lastIn) { $replyTo = (string) $lastIn['from_email']; }
+        $dr = $db->get('crm_email_messages', ['subject', 'body_text'], ['AND' => ['case_ref' => $ref, 'direction' => 'draft', 'staff_id' => $me]]);
+        if ($dr) { $draft = ['subject' => (string) ($dr['subject'] ?? ''), 'body' => (string) ($dr['body_text'] ?? '')]; }
+    } catch (\Throwable $e) { error_log('[crm] case(ref) emails: ' . $e->getMessage()); }
+    $crmCase = [
+        'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
+        'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
+        'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
+        'can_email' => admin_can($db, 'crm_email', 'edit'),
+        'macros' => (admin_can($db, 'crm_inbox', 'edit') && function_exists('crm_macros_list')) ? crm_macros_list($db) : [],
+        'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
+    ];
+    $title = 'Case ' . $ref;
     require_once views . "includes/header.php";
     require_once views . "admin/crm/case.php";
     require_once views . "includes/footer.php";

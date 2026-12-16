@@ -24,8 +24,13 @@ $router->get(admin, function () use ($SECURE,$db) {
 // /login. Call it as a plain statement (L1 fix), then send the admin to the
 // dashboard.
 ADMIN_AUTH();
-admin_require($db, 'dashboard', 'view');
-header('Location: ' . root . 'admin/dashboard');
+// Send the user to a page they can actually see. Full admins + anyone with the
+// `dashboard` area go to the dashboard; a care/employee role WITHOUT `dashboard`
+// (Support Lead/Agent/Marketing) goes to its first permitted area instead of
+// being forced to /admin/dashboard — which re-denied and looped back to /admin
+// (ERR_TOO_MANY_REDIRECTS). admin_landing_url() resolves the safe target.
+$__landing = admin_landing_url($db);
+header('Location: ' . $__landing);
 exit;
 
 });

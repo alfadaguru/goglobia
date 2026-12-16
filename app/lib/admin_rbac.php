@@ -874,8 +874,52 @@ if (!function_exists('admin_require')) {
         }
 
         $_SESSION['flash_error'] = 'You do not have permission to access that area.';
-        header('Location: ' . root . 'admin');
+        header('Location: ' . admin_landing_url($db));
         exit;
+    }
+}
+
+if (!function_exists('admin_landing_url')) {
+    /**
+     * A URL the current admin/employee is actually permitted to land on.
+     *
+     * Fixes a redirect loop: the bare `/admin` route forces `/admin/dashboard`,
+     * and `admin_require('dashboard')` on a role WITHOUT the `dashboard` area
+     * (e.g. Support Lead/Agent/Marketing) redirected back to `/admin` — which
+     * forced `/admin/dashboard` again → ERR_TOO_MANY_REDIRECTS. Resolve the first
+     * area the role can view and map it to a real page, so denial/landing sends
+     * the user somewhere they can see instead of into a loop. Full admins always
+     * get the dashboard. Fail-safe: defaults to the dashboard URL.
+     */
+    function admin_landing_url($db): string
+    {
+        $dash = root . 'admin/dashboard';
+        try {
+            $role = function_exists('admin_current_role') ? admin_current_role($db) : null;
+            if (!$role) { return root . 'login'; }
+            if (!empty($role['is_admin'])) { return $dash; }
+            if (admin_can($db, 'dashboard', 'view')) { return $dash; }
+            // Ordered preference: the areas a care/employee role is most likely to
+            // hold, each mapped to its real landing page. First match wins.
+            $map = [
+                'crm_dashboard'   => 'admin/crm',
+                'crm_inbox'       => 'admin/crm/inbox',
+                'crm_cases'       => 'admin/crm/inbox',
+                'crm_contacts'    => 'admin/crm/contact',
+                'crm_leads'       => 'admin/crm/contact',
+                'crm_email'       => 'admin/crm/email/settings',
+                'support_dashboard' => 'admin/support',
+                'support_desk'    => 'admin/support',
+                'support_tickets' => 'admin/support/tickets',
+                'reports'         => 'admin/reports',
+                'bookings'        => 'admin/bookings',
+                'users'           => 'admin/users',
+            ];
+            foreach ($map as $area => $path) {
+                if (admin_can($db, $area, 'view')) { return root . $path; }
+            }
+        } catch (\Throwable $e) { error_log('admin_landing_url: ' . $e->getMessage()); }
+        return $dash;
     }
 }
 

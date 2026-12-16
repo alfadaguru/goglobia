@@ -74,7 +74,14 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
       <?php if (!empty($d['can_edit']) && !empty($r['case_ref'])): ?>
         <input type="checkbox" class="crm-bulk-cb ml-3 flex-shrink-0" value="<?= htmlspecialchars($r['case_ref']) ?>">
       <?php endif; ?>
-      <a href="<?= root.admin ?>/crm/case/<?= (int) $r['id'] ?>"
+      <?php
+        // Conversation-backed rows link by numeric id; EMAIL-origin cases (id=0,
+        // no gia_conversation) link by case_ref so they're reachable at all.
+        $caseHref = ((int) $r['id'] > 0)
+            ? (root.admin.'/crm/case/'.(int) $r['id'])
+            : (root.admin.'/crm/case/ref/'.rawurlencode((string) ($r['case_ref'] ?? '')));
+      ?>
+      <a href="<?= $caseHref ?>"
          class="flex items-center gap-3 px-4 py-3 flex-1 min-w-0 transition">
         <span class="material-symbols-outlined !text-[20px] text-gray-400 flex-shrink-0"><?= htmlspecialchars($icon) ?></span>
         <div class="min-w-0 flex-1">
