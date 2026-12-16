@@ -6,6 +6,7 @@ import '../state/providers.dart';
 import 'login_screen.dart';
 import 'frontdesk_screen.dart';
 import 'owner_dashboard_screen.dart';
+import 'finance_screens.dart';
 
 /// Phase 1 home — the supplier's hotels. Future phases open each property into
 /// its front desk; here it's the picker + account state.
@@ -52,6 +53,12 @@ class PropertiesScreen extends ConsumerWidget {
             icon: const Icon(Icons.insights_outlined, size: 22),
             onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const OwnerDashboardScreen())),
+          ),
+          IconButton(
+            tooltip: 'Money',
+            icon: const Icon(Icons.account_balance_wallet_outlined, size: 22),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const MoneyHubScreen())),
           ),
           IconButton(
             tooltip: 'Sign out',

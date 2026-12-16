@@ -3,12 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
 import '../state/providers.dart';
-import 'reservation_detail_screen.dart';
+import 'housekeeping_sheets.dart';
 
 /// The tape chart / room board: every physical room as a tile, grouped by floor,
 /// colour-coded by state (occupied / reserved / vacant) with a housekeeping dot.
-/// Tapping an occupied or reserved room opens its reservation. Read-only here —
-/// the web PMS owns status changes; this is the at-a-glance "see the house" view.
+/// Tapping a room opens its housekeeping sheet — change status (clean/dirty/
+/// inspected/OOO, only the legal transitions), open its reservation, or move an
+/// in-house guest. The status machine is enforced server-side.
 class TapeChartScreen extends ConsumerWidget {
   final int stayId;
   final String hotelName;
@@ -55,7 +56,7 @@ class TapeChartScreen extends ConsumerWidget {
                 for (final entry in floors.entries) ...[
                   _floorHeader(entry.key, entry.value.length),
                   const SizedBox(height: 8),
-                  _grid(context, entry.value),
+                  _grid(context, ref, entry.value),
                   const SizedBox(height: 18),
                 ],
               ],
@@ -98,29 +99,26 @@ class TapeChartScreen extends ConsumerWidget {
         Text('· $n', style: const TextStyle(fontSize: 13, color: GsColors.ink3)),
       ]);
 
-  Widget _grid(BuildContext context, List<RoomTile> rooms) => GridView.count(
+  Widget _grid(BuildContext context, WidgetRef ref, List<RoomTile> rooms) => GridView.count(
         crossAxisCount: 3,
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
         childAspectRatio: 1.35,
-        children: rooms.map((r) => _tile(context, r)).toList(),
+        children: rooms.map((r) => _tile(context, ref, r)).toList(),
       );
 
-  Widget _tile(BuildContext context, RoomTile r) {
+  Widget _tile(BuildContext context, WidgetRef ref, RoomTile r) {
     final c = _stateColor(r.state);
     final occupied = r.state == 'occupied';
     final reserved = r.state == 'reserved';
     final who = occupied ? r.occupantName : (reserved ? r.reservedName : '');
-    final inv = occupied ? r.occupantInvoice : (reserved ? r.reservedInvoice : '');
-    final tappable = inv.isNotEmpty;
+    // Every tile is tappable now — opens the housekeeping sheet (status / move /
+    // view reservation), which adapts to whether the room is occupied.
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: tappable
-          ? () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => ReservationDetailScreen(invoiceId: inv)))
-          : null,
+      onTap: () => showRoomSheet(context, ref, stayId, r),
       child: Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(

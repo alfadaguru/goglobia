@@ -8,6 +8,12 @@ import 'reservation_detail_screen.dart';
 import 'reservations_screen.dart';
 import 'walkin_screen.dart';
 import 'tape_chart_screen.dart';
+import 'hk_tasks_screen.dart';
+import 'pos_screen.dart';
+import 'pricing_screens.dart';
+import 'groups_reviews_screens.dart';
+import 'guest_experience_screens.dart';
+import 'loyalty_services_screens.dart';
 
 /// Phase 2 — the front-desk "run the day" board: today's KPIs + arrivals /
 /// departures / in-house. Opened from a property; reads only in this phase.
@@ -69,6 +75,62 @@ class FrontDeskScreen extends ConsumerWidget {
             icon: const Icon(Icons.receipt_long_outlined, size: 22),
             onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => ReservationsScreen(stayId: stayId, hotelName: hotelName))),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert, size: 22),
+            onSelected: (v) {
+              final nav = Navigator.of(context);
+              MaterialPageRoute route;
+              switch (v) {
+                case 'hk': route = MaterialPageRoute(builder: (_) => HkTasksScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'pos': route = MaterialPageRoute(builder: (_) => PosScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'calendar': route = MaterialPageRoute(builder: (_) => CalendarScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'rates': route = MaterialPageRoute(builder: (_) => RateRulesScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'rms': route = MaterialPageRoute(builder: (_) => RmsScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'channel': route = MaterialPageRoute(builder: (_) => ChannelScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'groups': route = MaterialPageRoute(builder: (_) => GroupsScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'reviews': route = MaterialPageRoute(builder: (_) => ReviewsScreen(hotelName: hotelName)); break;
+                case 'tickets': route = MaterialPageRoute(builder: (_) => ServiceTicketsScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'guests': route = MaterialPageRoute(builder: (_) => GuestsCrmScreen(hotelName: hotelName)); break;
+                case 'comms': route = MaterialPageRoute(builder: (_) => CommsScreen(stayId: stayId, hotelName: hotelName)); break;
+                case 'loyalty': route = MaterialPageRoute(builder: (_) => LoyaltyScreen(hotelName: hotelName)); break;
+                case 'services': route = MaterialPageRoute(builder: (_) => ServicesResourcesScreen(stayId: stayId, hotelName: hotelName)); break;
+                default: return;
+              }
+              nav.push(route);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'hk', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.cleaning_services_outlined, size: 20), title: Text('Housekeeping tasks'))),
+              PopupMenuItem(value: 'pos', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.restaurant_outlined, size: 20), title: Text('Restaurants & POS'))),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'calendar', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.calendar_month_outlined, size: 20), title: Text('Calendar & availability'))),
+              PopupMenuItem(value: 'rates', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.tune, size: 20), title: Text('Rate rules'))),
+              PopupMenuItem(value: 'rms', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.insights_outlined, size: 20), title: Text('Revenue (RMS)'))),
+              PopupMenuItem(value: 'channel', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.hub_outlined, size: 20), title: Text('Channel manager'))),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'groups', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.groups_outlined, size: 20), title: Text('Group bookings'))),
+              PopupMenuItem(value: 'reviews', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.star_outline, size: 20), title: Text('Reviews'))),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'tickets', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.support_agent_outlined, size: 20), title: Text('Service tickets'))),
+              PopupMenuItem(value: 'guests', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.people_outline, size: 20), title: Text('Guests'))),
+              PopupMenuItem(value: 'comms', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.forum_outlined, size: 20), title: Text('Guest messages'))),
+              PopupMenuItem(value: 'loyalty', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.workspace_premium_outlined, size: 20), title: Text('Loyalty'))),
+              PopupMenuItem(value: 'services', child: ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                  leading: Icon(Icons.spa_outlined, size: 20), title: Text('Services & resources'))),
+            ],
           ),
         ],
       ),
