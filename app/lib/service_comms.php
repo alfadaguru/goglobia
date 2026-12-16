@@ -359,7 +359,7 @@ if (!function_exists('service_comms_send')) {
                 @include __DIR__ . '/../views/notifications/emails/footer.php';
                 $emailBody = ob_get_clean();
                 $emOk = (bool) SENDEMAIL($email, $name, $subject, $emailBody);
-                if (function_exists('notify_log')) { notify_log($invoiceId, 'email', 'service_comms_' . $kind, $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
+                if (function_exists('notify_log')) { notify_log($invoiceId, 'email', 'service_comms_' . $kind, $email, $emOk, $emOk ? null : (function_exists('SENDEMAIL_last_error') ? SENDEMAIL_last_error() : 'SENDEMAIL returned false')); }
             } catch (\Throwable $e) { error_log('[service_comms] email ' . $invoiceId . ': ' . $e->getMessage()); }
         }
 

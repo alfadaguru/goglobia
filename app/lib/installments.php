@@ -271,7 +271,7 @@ if (!function_exists('installments_reminder_sweep')) {
                     $body = "Assalamu Alaikum " . $name . ",\n\nThis is a reminder that installment #{$r['seq']} for booking {$inv} is due on {$due}.\n\nAmount due: {$amt}\n\nPlease pay from your booking page to keep your reservation.\n";
                     try {
                         $emOk = (bool) SENDEMAIL($email, $name, 'Payment reminder — booking ' . $inv, $body);
-                        if (function_exists('notify_log')) { notify_log($inv, 'email', 'installment_reminder', $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
+                        if (function_exists('notify_log')) { notify_log($inv, 'email', 'installment_reminder', $email, $emOk, $emOk ? null : (function_exists('SENDEMAIL_last_error') ? SENDEMAIL_last_error() : 'SENDEMAIL returned false')); }
                     } catch (\Throwable $e) { /* non-fatal */ }
                 }
                 // WhatsApp too (was email-only). SENDWHATSAPP normalizes the number, so a

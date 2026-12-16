@@ -653,7 +653,7 @@ class NOTIFY {
                     }
                     // Record the attempt so delivery is visible (Fix 1 send-log).
                     if (function_exists('notify_log')) {
-                        notify_log((string) $invoiceId, 'email', (string) $event, (string) $customerEmail, (bool) $sent, $sent ? null : 'provider returned false');
+                        notify_log((string) $invoiceId, 'email', (string) $event, (string) $customerEmail, (bool) $sent, $sent ? null : (function_exists('SENDEMAIL_last_error') ? SENDEMAIL_last_error() : 'provider returned false'));
                     }
                 } else {
                     if (function_exists('notify_log')) {
@@ -690,7 +690,7 @@ class NOTIFY {
                             // if/else) — a supplier who never gets booking emails left zero
                             // trace. Log + record it like the customer/admin legs do.
                             if (function_exists('notify_log')) {
-                                notify_log((string) $invoiceId, 'email', (string) $event, (string) $serviceOwner['email'], (bool) $sent, $sent ? null : 'owner SENDEMAIL returned false');
+                                notify_log((string) $invoiceId, 'email', (string) $event, (string) $serviceOwner['email'], (bool) $sent, $sent ? null : (function_exists('SENDEMAIL_last_error') ? SENDEMAIL_last_error() : 'owner SENDEMAIL returned false'));
                             }
                             if (!$sent) {
                                 error_log("NOTIFY_ERROR: Failed to send OWNER email to {$serviceOwner['email']} (Subject: $ownerSubject)");

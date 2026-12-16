@@ -319,7 +319,7 @@ if (!function_exists('pay_later_notify')) {
             try {
                 if (function_exists('SENDEMAIL')) {
                     $emOk = (bool) SENDEMAIL($email, $name, $subject, $body);
-                    if (function_exists('notify_log')) { notify_log($inv, 'email', 'pay_later_' . $template, $email, $emOk, $emOk ? null : 'SENDEMAIL returned false'); }
+                    if (function_exists('notify_log')) { notify_log($inv, 'email', 'pay_later_' . $template, $email, $emOk, $emOk ? null : (function_exists('SENDEMAIL_last_error') ? SENDEMAIL_last_error() : 'SENDEMAIL returned false')); }
                 }
             } catch (\Throwable $e) { error_log('pay_later_notify email: ' . $e->getMessage()); }
         }

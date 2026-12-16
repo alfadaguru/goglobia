@@ -4649,6 +4649,10 @@ function SENDEMAIL($toEmail, $toName, $subject, $htmlBody, $pdfPath = null, arra
 {
     global $db;
 
+    // Default failure reason for the early config/setup returns below; the main send
+    // path overwrites it with the provider's real error (see SENDEMAIL_last_error()).
+    if (function_exists('SENDEMAIL_set_last_error')) { SENDEMAIL_set_last_error('email provider not configured / unavailable'); }
+
     try {
         // ====================================================================
         // STEP 1: LOAD EMAIL PROVIDER SETTINGS FROM DATABASE
@@ -4785,17 +4789,45 @@ function SENDEMAIL($toEmail, $toName, $subject, $htmlBody, $pdfPath = null, arra
         // STEP 6: LOG RESULT AND RETURN STATUS
         // ====================================================================
         if ($sent) {
+            SENDEMAIL_set_last_error(null);
             return true;
         } else {
-            // FAILURE - Log failure message
-            error_log("SENDEMAIL ERROR: Failed to send email to '" . maskEmail($toEmail) . "' | Subject: '$subject'");
+            // FAILURE - capture the provider's REAL reason (e.g. "Resend API Error
+            // (422): invalid 'to' field") so callers can thread it into notify_log,
+            // instead of a blank "provider returned false". Providers expose
+            // getLastError() (resend/smtp/postmark/… per their shared contract).
+            $provErr = (is_object($mailer) && method_exists($mailer, 'getLastError'))
+                ? (string) $mailer->getLastError() : '';
+            SENDEMAIL_set_last_error($provErr !== '' ? $provErr : 'provider returned false');
+            error_log("SENDEMAIL ERROR: Failed to send email to '" . maskEmail($toEmail) . "' | Subject: '$subject'"
+                . ($provErr !== '' ? ' | ' . $provErr : ''));
             return false;
         }
 
     } catch (Exception $e) {
         // EXCEPTION - Log exception details
+        SENDEMAIL_set_last_error($e->getMessage());
         error_log("SENDEMAIL EXCEPTION: " . $e->getMessage() . " | Trace: " . $e->getTraceAsString());
         return false;
+    }
+}
+
+if (!function_exists('SENDEMAIL_set_last_error')) {
+    /** Store the reason the most recent SENDEMAIL() failed (or null on success). */
+    function SENDEMAIL_set_last_error(?string $err): void
+    {
+        $GLOBALS['__sendemail_last_error'] = $err;
+    }
+}
+if (!function_exists('SENDEMAIL_last_error')) {
+    /**
+     * The provider's real error from the most recent SENDEMAIL() call (e.g.
+     * "Resend API Error (422 - validation_error): Invalid `to` field …"), or '' if the
+     * last send succeeded. Call right after a false SENDEMAIL() to feed notify_log.
+     */
+    function SENDEMAIL_last_error(): string
+    {
+        return (string) ($GLOBALS['__sendemail_last_error'] ?? '');
     }
 }
 
