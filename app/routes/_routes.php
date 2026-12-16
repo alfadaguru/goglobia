@@ -384,6 +384,10 @@ require_once 'app/routes/api/supplier/walkinRoutes.php';
 require_once 'app/routes/api/supplier/housekeepingRoutes.php';
 // P1: POS / F&B (outlets / menu / order / charge-to-room)
 require_once 'app/routes/api/supplier/posRoutes.php';
+// P2: pricing & inventory (rates / calendar / RMS / channel)
+require_once 'app/routes/api/supplier/pricingRoutes.php';
+// P2: groups + reviews/reputation
+require_once 'app/routes/api/supplier/groupsReviewsRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
