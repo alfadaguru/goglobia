@@ -284,6 +284,20 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
     require_once views . "includes/footer.php";
 });
 
+// POST merge a duplicate contact into a survivor (crm_contacts.edit + CSRF).
+$router->post(admin . '/crm/contact/merge', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_contacts', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    $loser    = strtolower(trim((string) ($_POST['loser_email'] ?? '')));
+    $survivor = strtolower(trim((string) ($_POST['survivor_email'] ?? '')));
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $res = function_exists('crm_contact_merge') ? crm_contact_merge($db, $loser, $survivor, $me) : ['ok' => false];
+    $_SESSION['message'] = ['type' => !empty($res['ok']) ? 'success' : 'error',
+        'text' => !empty($res['ok']) ? ('Merged — ' . (int) $res['cases'] . ' case(s), ' . (int) $res['emails'] . ' email(s) moved to ' . htmlspecialchars($survivor) . '.') : 'Could not merge (check both emails are valid and different).'];
+    header('Location: ' . root . admin . '/crm/contact?email=' . urlencode($survivor)); exit;
+});
+
 // ================================ SETTINGS ==================================
 // Canned replies (team answer snippets) + SLA policy (hours per priority). SLA
 // policy is stored in settings.crm_sla_policy JSON; canned replies in a table.
@@ -389,7 +403,10 @@ $router->get(admin . '/crm/contact', function () use ($SECURE, $db) {
             try { $convos = $db->select('gia_conversations', ['id', 'channel', 'last_message', 'last_at', 'case_ref'], ['user_id' => $c['user_id'], 'ORDER' => ['last_at' => 'DESC'], 'LIMIT' => 50]) ?: []; } catch (\Throwable $e) {}
         }
     }
-    $crmContact = compact('c', 'cases', 'convos', 'emails', 'tickets', 'bookings');
+    $deep = ($email !== '' && function_exists('crm_contact_360')) ? crm_contact_360($db, $email) : [];
+    $canMerge = admin_can($db, 'crm_contacts', 'edit');
+    $csrf = class_exists('CSRF') ? CSRF::getToken() : '';
+    $crmContact = compact('c', 'cases', 'convos', 'emails', 'tickets', 'bookings', 'deep', 'canMerge', 'csrf');
     $title = 'Contact 360';
     require_once views . "includes/header.php";
     require_once views . "admin/crm/contact.php";

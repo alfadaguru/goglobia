@@ -223,6 +223,7 @@ require_once 'app/lib/crm/csat.php';         // Care CRM — CSAT satisfaction s
 require_once 'app/lib/crm/macros.php';       // Care CRM — macros (one-click action sets) + bulk actions
 require_once 'app/lib/crm/views.php';        // Care CRM — per-agent saved inbox views
 require_once 'app/lib/crm/kb.php';           // Care CRM — knowledge base / help-center articles
+require_once 'app/lib/crm/contacts.php';     // Care CRM — contact 360 depth (LTV/rollups) + merge
 require_once 'app/lib/support/attendance.php'; // Customer Support — Phase 3 attendance/presence/shift engine (clock-in/out + heartbeat + nudge data)
 require_once 'app/lib/support/shifts.php';     // Customer Support — Phase 3 shift roster + nudge-due helpers (schema owned by attendance.php)
 require_once 'app/lib/support/campaigns.php';  // Customer Support — Phase 4 ad campaign registry + GIA attribution (schema owned here)
@@ -621,7 +622,8 @@ try {
         // v37: Care CRM knowledge base — crm_kb_articles table (crm_kb_ensure_schema).
         // v38: Care CRM customer portal — crm_cases.portal_token (+backfill) via
         //      crm_case_ensure_schema.
-        define('APP_SCHEMA_ENSURE_VERSION', 38);
+        // v39: Care CRM contact merge — crm_contact_merges table (crm_contacts_ensure_schema).
+        define('APP_SCHEMA_ENSURE_VERSION', 39);
     }
     $__runEnsures = !function_exists('appSchemaEnsureNeeded')
         || appSchemaEnsureNeeded($db, APP_SCHEMA_ENSURE_VERSION);

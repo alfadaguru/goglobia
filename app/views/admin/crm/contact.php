@@ -29,10 +29,35 @@ $sec = function (string $title, int $n): string {
     <div class="text-sm text-gray-400">Enter a customer email to see their full history.</div>
   <?php else: ?>
     <!-- Identity card -->
+    <?php $deep = $d['deep'] ?? []; ?>
     <div class="bg-white border border-gray-100 rounded-xl p-5 mb-2">
       <div class="text-base font-semibold text-gray-900"><?= htmlspecialchars($c['name'] ?: $c['email']) ?></div>
       <div class="text-sm text-gray-500"><?= htmlspecialchars($c['email']) ?><?= $c['phone'] ? ' · ' . htmlspecialchars($c['phone']) : '' ?></div>
       <?php if (empty($c['user_id'])): ?><div class="text-xs text-orange-600 mt-1">No registered account — lead/guest contact.</div><?php endif; ?>
+      <!-- 360 depth metrics -->
+      <?php if (!empty($deep)): ?>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3">
+          <div class="rounded-lg bg-gray-50 p-2"><div class="text-sm font-bold text-gray-900" style="font-variant-numeric:tabular-nums"><?= $deep['lifetime_value'] > 0 ? htmlspecialchars((string) $deep['currency']) . ' ' . number_format((float) $deep['lifetime_value'], 2) : '—' ?></div><div class="text-[11px] text-gray-500">Lifetime value</div></div>
+          <div class="rounded-lg bg-gray-50 p-2"><div class="text-sm font-bold text-gray-900"><?= (int) ($deep['bookings'] ?? 0) ?></div><div class="text-[11px] text-gray-500">Bookings</div></div>
+          <div class="rounded-lg bg-gray-50 p-2"><div class="text-sm font-bold text-gray-900"><?= (int) ($deep['cases_total'] ?? 0) ?></div><div class="text-[11px] text-gray-500">Cases (<?= (int) ($deep['cases_open'] ?? 0) ?> open)</div></div>
+          <div class="rounded-lg bg-gray-50 p-2"><div class="text-sm font-bold text-gray-900"><?= (int) ($deep['cases_resolved'] ?? 0) ?></div><div class="text-[11px] text-gray-500">Resolved</div></div>
+          <div class="rounded-lg bg-gray-50 p-2"><div class="text-sm font-bold text-gray-900"><?= ($deep['csat_avg'] ?? null) === null ? '—' : $deep['csat_avg'] . '/5' ?></div><div class="text-[11px] text-gray-500">CSAT</div></div>
+        </div>
+      <?php endif; ?>
+      <!-- Merge a duplicate into this contact -->
+      <?php if (!empty($d['canMerge']) && $c['email'] !== ''): ?>
+        <details class="mt-3">
+          <summary class="text-xs text-violet-600 cursor-pointer">Merge a duplicate into this contact</summary>
+          <form method="post" action="<?= root.admin ?>/crm/contact/merge" class="flex items-end gap-2 mt-2"
+                onsubmit="return confirm('Merge that contact\'s history into <?= htmlspecialchars($c['email']) ?>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) ($d['csrf'] ?? '')) ?>">
+            <input type="hidden" name="survivor_email" value="<?= htmlspecialchars($c['email']) ?>">
+            <label class="text-xs text-gray-500">Duplicate email to fold in
+              <input name="loser_email" type="email" required placeholder="dupe@example.com" class="mt-1 block border border-gray-200 rounded-lg px-2 py-1.5 text-sm w-64"></label>
+            <button class="text-sm font-semibold px-3 py-2 rounded-lg text-white" style="background:#C2410C">Merge in</button>
+          </form>
+        </details>
+      <?php endif; ?>
     </div>
 
     <?php $cases = $d['cases'] ?? []; echo $sec('Cases', count($cases)); ?>
