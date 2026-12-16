@@ -38,6 +38,29 @@ $chIcon = ['web' => 'language', 'whatsapp' => 'chat', 'telegram' => 'send', 'mes
     <?php endif; ?>
   </div>
 
+  <?php if (!empty($d['saved_views']) || (!empty($d['filter']) && $d['filter'] !== 'all')): ?>
+  <div class="flex flex-wrap items-center gap-2 mb-4 text-xs">
+    <?php if (!empty($d['saved_views'])): ?><span class="text-gray-400">Saved:</span><?php endif; ?>
+    <?php foreach (($d['saved_views'] ?? []) as $v): ?>
+      <span class="inline-flex items-center gap-1 bg-gray-100 rounded-full pl-2.5 pr-1 py-0.5">
+        <a href="<?= root.admin ?>/crm/inbox?filter=<?= urlencode($v['filter']) ?>" class="text-gray-700 hover:text-violet-700"><?= htmlspecialchars($v['name']) ?></a>
+        <form method="post" action="<?= root.admin ?>/crm/inbox/view/delete" class="inline" onsubmit="return confirm('Delete saved view?')">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($d['csrf']) ?>"><input type="hidden" name="id" value="<?= (int) $v['id'] ?>">
+          <button class="text-gray-400 hover:text-red-600">&times;</button>
+        </form>
+      </span>
+    <?php endforeach; ?>
+    <?php if (!empty($d['filter']) && $d['filter'] !== 'all' && !empty($d['can_edit'])): ?>
+      <form method="post" action="<?= root.admin ?>/crm/inbox/view/save" class="inline-flex items-center gap-1">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($d['csrf']) ?>">
+        <input type="hidden" name="filter" value="<?= htmlspecialchars($d['filter']) ?>">
+        <input name="name" placeholder="name this view" maxlength="80" class="border border-gray-200 rounded-full px-2 py-0.5 text-xs w-32" required>
+        <button class="text-violet-600 hover:underline">★ Save view</button>
+      </form>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+
   <div class="bg-white border border-gray-100 rounded-xl overflow-hidden">
     <?php if (empty($d['rows'])): ?>
       <div class="p-8 text-center text-sm text-gray-400">No conversations in this view.</div>

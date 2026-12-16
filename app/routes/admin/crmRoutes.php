@@ -157,12 +157,32 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
         'can_edit' => admin_can($db, 'crm_inbox', 'edit'),
         'row_tags' => $rowTags,
         'all_tags' => function_exists('crm_tags_all') ? crm_tags_all($db, 40) : [],
+        'saved_views' => function_exists('crm_views_for') ? crm_views_for($db, $me) : [],
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'CRM Inbox';
     require_once views . "includes/header.php";
     require_once views . "admin/crm/inbox.php";
     require_once views . "includes/footer.php";
+});
+
+// ---- Saved inbox views (per agent) ----
+$router->post(admin . '/crm/inbox/view/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_inbox', 'view')) { http_response_code(403); die('Access Denied!'); }
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $ok = function_exists('crm_view_save') && crm_view_save($db, $me, (string) ($_POST['name'] ?? ''), (string) ($_POST['filter'] ?? ''));
+    $_SESSION['message'] = ['type' => $ok ? 'success' : 'error', 'text' => $ok ? 'View saved.' : 'Could not save view (name + a valid filter required).'];
+    header('Location: ' . root . admin . '/crm/inbox' . (!empty($_POST['filter']) ? '?filter=' . urlencode((string) $_POST['filter']) : '')); exit;
+});
+$router->post(admin . '/crm/inbox/view/delete', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_inbox', 'view')) { http_response_code(403); die('Access Denied!'); }
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if (function_exists('crm_view_delete')) { crm_view_delete($db, (int) ($_POST['id'] ?? 0), $me); }
+    header('Location: ' . root . admin . '/crm/inbox'); exit;
 });
 
 // ================================ CASE DETAIL ===============================
