@@ -397,6 +397,9 @@ require_once 'app/routes/api/supplier/financeRoutes.php';
 // P5: supply chain & assets — procurement/stores + kitchen/laundry/spa/assets/lost&found/minibar
 require_once 'app/routes/api/supplier/storesRoutes.php';
 require_once 'app/routes/api/supplier/facilitiesRoutes.php';
+// P6: people & access — staff/roles/HR/owners/referees/chain + locks/IoT/apartments/lease
+require_once 'app/routes/api/supplier/peopleRoutes.php';
+require_once 'app/routes/api/supplier/accessRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
