@@ -375,6 +375,11 @@ require_once 'app/routes/api/auth/refreshRoutes.php';
 // GLOBIASTAY OS MOBILE — supplier app API (Phase 1: auth + me + properties)
 require_once 'app/routes/api/supplier/authRoutes.php';
 require_once 'app/routes/api/supplier/meRoutes.php';
+// Phase 2: front-desk overview + reservations list/detail + room-board (tape chart)
+require_once 'app/routes/api/supplier/frontdeskRoutes.php';
+// Phase 3: front-desk WRITES (check-in / check-out / payment) + walk-in create
+require_once 'app/routes/api/supplier/frontdeskActionsRoutes.php';
+require_once 'app/routes/api/supplier/walkinRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
