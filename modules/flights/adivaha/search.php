@@ -205,6 +205,33 @@ $router->post('flights/adivaha/search', function () use ($db) {
         }
     }
 
+    // ---- DATE guards (gaps 46 past-date, 45 return<departure) ----------------
+    // Compare at DAY granularity so "today" is allowed. Applies to oneway/return
+    // here; multicity leg dates are validated in the multicity block below.
+    if ($type !== 'multicity') {
+        $todayDay = strtotime(date('Y-m-d') . ' 00:00:00');
+        $depTs = strtotime((string) $_POST['departure_date']);
+        if ($depTs === false) {
+            echo json_encode(['status' => false, 'message' => 'Departure date is not a valid date.']);
+            exit;
+        }
+        if (strtotime(date('Y-m-d', $depTs) . ' 00:00:00') < $todayDay) {
+            echo json_encode(['status' => false, 'message' => 'The departure date is in the past. Please choose a future date.']);
+            exit;
+        }
+        if ($type !== 'oneway' && isset($_POST['return_date']) && trim((string) $_POST['return_date']) !== '') {
+            $retTs = strtotime((string) $_POST['return_date']);
+            if ($retTs === false) {
+                echo json_encode(['status' => false, 'message' => 'Return date is not a valid date.']);
+                exit;
+            }
+            if (strtotime(date('Y-m-d', $retTs) . ' 00:00:00') < strtotime(date('Y-m-d', $depTs) . ' 00:00:00')) {
+                echo json_encode(['status' => false, 'message' => 'The return date cannot be before the departure date.']);
+                exit;
+            }
+        }
+    }
+
     // ---- Map the platform cabin class to Adivaha's cabin_class enum ----------
     // Adivaha: all | economy | premium_economy | business | first (spec L769).
     $cabinMap = [
