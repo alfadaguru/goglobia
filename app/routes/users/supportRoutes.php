@@ -449,3 +449,24 @@ $router->post('crm/rate/([a-f0-9]{8,64})', function ($token) use ($SECURE, $db) 
     require_once views . "crm/rate.php";
     require_once views . "includes/footer.php";
 });
+
+// ============================================================================
+// PUBLIC help center (knowledge base) — self-service article browsing.
+// GET /help            — list + search published articles.
+// GET /help/{slug}     — read one published article (bumps view count).
+// ============================================================================
+$router->get('help', function () use ($SECURE, $db) {
+    $q = trim((string) ($_GET['q'] ?? ''));
+    $crmHelp = ['mode' => 'list', 'q' => $q, 'articles' => function_exists('crm_kb_list') ? crm_kb_list($db, true, $q, 100) : []];
+    require_once views . "includes/header.php";
+    require_once views . "crm/help.php";
+    require_once views . "includes/footer.php";
+});
+$router->get('help/([a-z0-9\-]{1,80})', function ($slug) use ($SECURE, $db) {
+    $a = function_exists('crm_kb_get') ? crm_kb_get($db, $slug, true) : null;
+    if ($a && function_exists('crm_kb_bump_views')) { crm_kb_bump_views($db, (int) $a['id']); }
+    $crmHelp = ['mode' => 'article', 'article' => $a];
+    require_once views . "includes/header.php";
+    require_once views . "crm/help.php";
+    require_once views . "includes/footer.php";
+});

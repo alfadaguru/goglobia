@@ -82,6 +82,39 @@ $router->get(admin . '/crm/reports', function () use ($SECURE, $db) {
     require_once views . "includes/footer.php";
 });
 
+// ================================ KNOWLEDGE BASE (admin) ====================
+$router->get(admin . '/crm/kb', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_dashboard', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
+    $q = trim((string) ($_GET['q'] ?? ''));
+    $crmKb = [
+        'articles' => function_exists('crm_kb_list') ? crm_kb_list($db, false, $q, 200) : [], // admin sees drafts too
+        'q' => $q, 'can_edit' => admin_can($db, 'crm_settings', 'edit'),
+        'edit' => null, 'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
+    ];
+    if (!empty($_GET['edit'])) { $crmKb['edit'] = function_exists('crm_kb_get') ? crm_kb_get($db, (string) $_GET['edit'], false) : null; }
+    $title = 'Knowledge base';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/kb.php";
+    require_once views . "includes/footer.php";
+});
+$router->post(admin . '/crm/kb/save', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $id = function_exists('crm_kb_save') ? crm_kb_save($db, (int) ($_POST['id'] ?? 0), (string) ($_POST['title'] ?? ''), (string) ($_POST['body'] ?? ''), (string) ($_POST['category'] ?? ''), !empty($_POST['published']), $me) : 0;
+    $_SESSION['message'] = ['type' => $id ? 'success' : 'error', 'text' => $id ? 'Article saved.' : 'Title and body are required.'];
+    header('Location: ' . root . admin . '/crm/kb'); exit;
+});
+$router->post(admin . '/crm/kb/delete', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (class_exists('CSRF')) { CSRF::verifyRequest(); }
+    if (!admin_can($db, 'crm_settings', 'edit')) { http_response_code(403); die('Access Denied!'); }
+    if (function_exists('crm_kb_delete')) { crm_kb_delete($db, (int) ($_POST['id'] ?? 0)); }
+    header('Location: ' . root . admin . '/crm/kb'); exit;
+});
+
 // ================================ OLD-PATH REDIRECTS =========================
 // The old GIA + Support landing pages redirect into the CRM so bookmarks and
 // in-flight links don't dead-end. The DEEP sub-routes (/support/desk,
