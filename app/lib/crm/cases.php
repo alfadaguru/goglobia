@@ -99,6 +99,19 @@ if (!function_exists('crm_case_ensure_schema')) {
             KEY `idx_created` (`created_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        // Case tags (gap fix): free-form labels for triage / reporting / automation.
+        // One row per (case, tag); UNIQUE so re-tagging is a no-op not a duplicate.
+        $ddl("CREATE TABLE IF NOT EXISTS `crm_case_tags` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `case_ref` VARCHAR(20) NOT NULL,
+            `tag` VARCHAR(40) NOT NULL,
+            `created_by` VARCHAR(255) DEFAULT NULL,
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_case_tag` (`case_ref`, `tag`),
+            KEY `idx_tag` (`tag`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         // Link columns on the interaction tables (idempotent — skip if present).
         foreach (['gia_conversations', 'tickets'] as $tbl) {
             try {
@@ -299,10 +312,74 @@ if (!function_exists('crm_case_get')) {
             $case['participants'] = $db->select('crm_case_participants', '*', [
                 'case_ref' => $caseRef, 'ORDER' => ['id' => 'ASC'],
             ]) ?: [];
+            $case['tags'] = crm_case_tags($db, $caseRef);
             return $case;
         } catch (\Throwable $e) {
             error_log('crm_case_get: ' . $e->getMessage());
             return null;
         }
+    }
+}
+
+if (!function_exists('crm_tag_normalise')) {
+    /** Normalise a tag: lowercase, trim, collapse spaces, strip unsafe chars, ≤40. */
+    function crm_tag_normalise(string $tag): string
+    {
+        $t = strtolower(trim($tag));
+        $t = preg_replace('/\s+/', ' ', $t);
+        $t = preg_replace('/[^a-z0-9 _\-]/', '', $t);
+        return mb_substr(trim($t), 0, 40);
+    }
+}
+
+if (!function_exists('crm_case_tags')) {
+    /** The tags on a case (array of strings, alpha order). */
+    function crm_case_tags($db, string $caseRef): array
+    {
+        try {
+            $rows = $db->select('crm_case_tags', ['tag'], ['case_ref' => $caseRef, 'ORDER' => ['tag' => 'ASC']]) ?: [];
+            return array_map(fn($r) => (string) $r['tag'], $rows);
+        } catch (\Throwable $e) { error_log('crm_case_tags: ' . $e->getMessage()); return []; }
+    }
+}
+
+if (!function_exists('crm_case_tag_add')) {
+    /** Add a tag to a case (idempotent via the UNIQUE key). Returns the clean tag or ''. */
+    function crm_case_tag_add($db, string $caseRef, string $tag, string $staffId = ''): string
+    {
+        $t = crm_tag_normalise($tag);
+        if ($caseRef === '' || $t === '') { return ''; }
+        try {
+            crm_case_ensure_schema($db);
+            if (!$db->has('crm_case_tags', ['AND' => ['case_ref' => $caseRef, 'tag' => $t]])) {
+                $db->insert('crm_case_tags', [
+                    'case_ref' => $caseRef, 'tag' => $t,
+                    'created_by' => $staffId !== '' ? $staffId : null,
+                    'created_at' => date('Y-m-d H:i:s'),
+                ]);
+            }
+            return $t;
+        } catch (\Throwable $e) { error_log('crm_case_tag_add: ' . $e->getMessage()); return ''; }
+    }
+}
+
+if (!function_exists('crm_case_tag_remove')) {
+    function crm_case_tag_remove($db, string $caseRef, string $tag): bool
+    {
+        $t = crm_tag_normalise($tag);
+        if ($caseRef === '' || $t === '') { return false; }
+        try { $db->delete('crm_case_tags', ['AND' => ['case_ref' => $caseRef, 'tag' => $t]]); return true; }
+        catch (\Throwable $e) { error_log('crm_case_tag_remove: ' . $e->getMessage()); return false; }
+    }
+}
+
+if (!function_exists('crm_tags_all')) {
+    /** All distinct tags in use (for filter dropdowns), with case counts. */
+    function crm_tags_all($db, int $limit = 100): array
+    {
+        try {
+            $rows = $db->query("SELECT tag, COUNT(*) n FROM crm_case_tags GROUP BY tag ORDER BY n DESC, tag ASC LIMIT " . (int) $limit)->fetchAll(\PDO::FETCH_ASSOC);
+            return $rows ?: [];
+        } catch (\Throwable $e) { error_log('crm_tags_all: ' . $e->getMessage()); return []; }
     }
 }

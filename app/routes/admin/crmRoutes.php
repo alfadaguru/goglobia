@@ -108,7 +108,8 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
     if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
 
     $me     = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
-    $filter = preg_replace('/[^a-z_:]/', '', strtolower((string) ($_GET['filter'] ?? 'all')));
+    // Allow hyphens in the filter so tag:some-tag survives.
+    $filter = preg_replace('/[^a-z0-9_:\-]/', '', strtolower((string) ($_GET['filter'] ?? 'all')));
     $where  = ['closed' => 0];
     if ($filter === 'unassigned')      { $where['assigned_staff_id'] = null; }
     elseif ($filter === 'mine')        { $where['assigned_staff_id'] = $me; }
@@ -116,6 +117,22 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
     elseif (strpos($filter, 'channel:') === 0) {
         $ch = substr($filter, 8);
         if (in_array($ch, ['web', 'whatsapp', 'telegram', 'messenger', 'email'], true)) { $where['channel'] = $ch; }
+    } elseif (strpos($filter, 'tag:') === 0 && function_exists('crm_tag_normalise')) {
+        // Tag filter: conversations whose linked case carries this tag.
+        $tag = crm_tag_normalise(substr($filter, 4));
+        $convIds = [];
+        if ($tag !== '') {
+            try {
+                $refs = $db->select('crm_case_tags', ['case_ref'], ['tag' => $tag]) ?: [];
+                $refList = array_values(array_unique(array_map(fn($r) => (string) $r['case_ref'], $refs)));
+                if ($refList) {
+                    $cs = $db->select('crm_cases', ['conv_id'], ['AND' => ['case_ref' => $refList, 'conv_id[!]' => null]]) ?: [];
+                    $convIds = array_values(array_filter(array_map(fn($r) => (int) $r['conv_id'], $cs)));
+                }
+            } catch (\Throwable $e) { error_log('[crm] inbox tag filter: ' . $e->getMessage()); }
+        }
+        // No match => force an empty result (id IN empty set).
+        $where['id'] = $convIds ?: [-1];
     }
     $where['ORDER'] = ['last_at' => 'DESC'];
     $where['LIMIT'] = 100;
@@ -128,9 +145,17 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
         ], $where) ?: [];
     } catch (\Throwable $e) { error_log('[crm] inbox list: ' . $e->getMessage()); }
 
+    // Tags per listed case (for row chips) + the global tag list (for the filter).
+    $rowTags = [];
+    foreach ($rows as $rr) {
+        $cr = (string) ($rr['case_ref'] ?? '');
+        if ($cr !== '' && function_exists('crm_case_tags')) { $rowTags[$cr] = crm_case_tags($db, $cr); }
+    }
     $crmInbox = [
         'rows' => $rows, 'filter' => $filter, 'me' => $me,
         'can_edit' => admin_can($db, 'crm_inbox', 'edit'),
+        'row_tags' => $rowTags,
+        'all_tags' => function_exists('crm_tags_all') ? crm_tags_all($db, 40) : [],
     ];
     $title = 'CRM Inbox';
     require_once views . "includes/header.php";
@@ -492,6 +517,28 @@ $router->post(admin . '/crm/email/draft', function () use ($SECURE, $db) {
         }
         echo json_encode(['ok' => true, 'message' => 'Draft saved.']);
     } catch (\Throwable $e) { error_log('[crm] draft save: ' . $e->getMessage()); echo json_encode(['ok' => false, 'message' => 'Could not save draft.']); }
+});
+
+// POST add/remove a tag on a case (gap: tags). CSRF + crm_cases.edit.
+$router->post(admin . '/crm/case/tag', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_cases', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $ref = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $tag = (string) ($_POST['tag'] ?? '');
+    $op  = ($_POST['op'] ?? 'add') === 'remove' ? 'remove' : 'add';
+    $me  = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($ref === '') { echo json_encode(['ok' => false, 'message' => 'Missing case.']); return; }
+    if ($op === 'remove') {
+        $ok = function_exists('crm_case_tag_remove') && crm_case_tag_remove($db, $ref, $tag);
+    } else {
+        $clean = function_exists('crm_case_tag_add') ? crm_case_tag_add($db, $ref, $tag, $me) : '';
+        $ok = $clean !== '';
+    }
+    echo json_encode(['ok' => (bool) $ok, 'tags' => function_exists('crm_case_tags') ? crm_case_tags($db, $ref) : []]);
 });
 
 // POST resolve a case — stamps resolved_by + resolved_at + logs the participant.
