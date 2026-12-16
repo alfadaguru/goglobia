@@ -1226,6 +1226,15 @@ if (empty($defaultGatewayId) && !empty($paymentGateways)) {
                                                     <?= T::infant ?>                 <?= T::traveller ?>                 <?= $infantIndex + 1 ?>
                                                 </h3>
 
+                                                <!-- Infant-lap notice: infants travel on an adult's lap (no separate
+                                                     seat). This is the industry default and what our suppliers
+                                                     (Adivaha, Tiqwa) support — neither issues a seated-infant fare.
+                                                     Shown so customers aren't surprised at the airport. -->
+                                                <div class="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
+                                                    <span class="material-symbols-outlined text-amber-600 text-[18px] leading-none">info</span>
+                                                    <span>This infant travels on an adult's lap — no separate seat is assigned. One infant per adult.</span>
+                                                </div>
+
                                                 <?php
                                                 if (!$isDomestic) {
                                                     $passportScanPassengerKey = 'infant_' . $infantIndex;
