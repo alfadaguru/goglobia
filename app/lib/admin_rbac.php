@@ -375,6 +375,14 @@ if (!function_exists('admin_rbac_seed_default_roles')) {
             'bookings'           => ['page_access', 'view', 'add', 'edit', 'refund', 'cancel', 'void'],
             'users'              => ['page_access', 'view'],
             'reports'            => ['page_access', 'view'],
+            // NEW CRM-native areas (the support_* keys above already alias to
+            // crm_dashboard/inbox/tickets). A Lead runs the full desk: cases,
+            // shared email, and the 360 contact view. NOT crm_settings /
+            // crm_email_admin (mailbox credentials + SLA policy stay Admin-only),
+            // and NOT crm_gia (AI engine stays Admin-only).
+            'crm_cases'          => ['page_access', 'view', 'edit'],
+            'crm_email'          => ['page_access', 'view', 'edit'],
+            'crm_contacts'       => ['page_access', 'view', 'edit'],
         ]);
 
         $supportAgent = $grant([
@@ -387,6 +395,11 @@ if (!function_exists('admin_rbac_seed_default_roles')) {
             // money actions (refund/cancel/void) remain Lead/Finance-only.
             'bookings'           => ['page_access', 'view', 'add', 'edit'],
             'users'              => ['page_access', 'view'],
+            // NEW CRM areas — front-line: work cases + reply by email, but Contacts
+            // is VIEW-only (no edit) and no settings/mailbox-admin/gia.
+            'crm_cases'          => ['page_access', 'view', 'edit'],
+            'crm_email'          => ['page_access', 'view', 'edit'],
+            'crm_contacts'       => ['page_access', 'view'],
         ]);
 
         $marketing = $grant([
@@ -394,6 +407,10 @@ if (!function_exists('admin_rbac_seed_default_roles')) {
             'support_campaigns' => ['page_access', 'view', 'edit'],
             'support_targets'   => ['page_access', 'view'],
             'reports'           => ['page_access', 'view'],
+            // NEW CRM areas — campaign-focused: work captured leads + read contact
+            // history for context. No inbox/email/cases/settings.
+            'crm_leads'         => ['page_access', 'view', 'edit'],
+            'crm_contacts'      => ['page_access', 'view'],
         ]);
 
         // OPERATIONS — runs the day-to-day booking + inventory business. Full
