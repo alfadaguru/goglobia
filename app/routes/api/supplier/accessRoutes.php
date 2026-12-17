@@ -169,14 +169,41 @@ $router->get('/api/supplier/stays/([0-9]+)/locks/log', function ($stayId) use ($
 $router->get('/api/supplier/stays/([0-9]+)/iot', function ($stayId) use ($SECURE, $db) {
     $stayId = (int) $stayId;
     _supplier_api_access_guard($db, $stayId, 'iot', 'view');
+    $devices = [];
+    $rules = [];
+    try {
+        $devices = $db->select('stays_iot_devices', '*', ['stay_id' => $stayId, 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 500]) ?: [];
+        $rules   = $db->select('stays_iot_rules', '*', ['stay_id' => $stayId, 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 500]) ?: [];
+    } catch (\Throwable $e) { error_log('supplier api iot list: ' . $e->getMessage()); }
     $live = function_exists('iot_live_status') ? iot_live_status($db, $stayId) : [];
-    supplier_api_json(['status' => true, 'data' => array_merge([
+    supplier_api_json(['status' => true, 'data' => [
         'stay_id'      => $stayId,
+        'devices' => array_map(fn($d) => [
+            'id'          => (int) ($d['id'] ?? 0),
+            'name'        => (string) ($d['name'] ?? ''),
+            'device_type' => (string) ($d['device_type'] ?? ''),
+            'metric'      => $d['metric'] ?? null,
+            'conn_state'  => (string) ($d['conn_state'] ?? ''),
+            'location'    => $d['location'] ?? null,
+            'last_value'  => isset($d['last_value']) && $d['last_value'] !== null ? round((float) $d['last_value'], 4) : null,
+            'last_unit'   => $d['last_unit'] ?? null,
+            'active'      => (int) ($d['active'] ?? 0) === 1,
+        ], (array) $devices),
+        'rules' => array_map(fn($r) => [
+            'id'        => (int) ($r['id'] ?? 0),
+            'device_id' => (int) ($r['device_id'] ?? 0),
+            'name'      => (string) ($r['name'] ?? ''),
+            'operator'  => (string) ($r['operator'] ?? ''),
+            'threshold' => round((float) ($r['threshold'] ?? 0), 4),
+            'action'    => (string) ($r['action'] ?? ''),
+            'active'    => (int) ($r['active'] ?? 0) === 1,
+        ], (array) $rules),
+        'live'         => is_array($live) ? $live : [],
         'device_types' => function_exists('iot_device_types') ? iot_device_types() : [],
         'metrics'      => function_exists('iot_metrics') ? iot_metrics() : [],
         'operators'    => function_exists('iot_rule_operators') ? iot_rule_operators() : [],
         'actions'      => function_exists('iot_rule_actions') ? iot_rule_actions() : [],
-    ], is_array($live) ? $live : [])]);
+    ]]);
 });
 
 $router->post('/api/supplier/stays/([0-9]+)/iot/device', function ($stayId) use ($SECURE, $db) {
