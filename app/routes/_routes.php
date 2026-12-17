@@ -400,6 +400,9 @@ require_once 'app/routes/api/supplier/facilitiesRoutes.php';
 // P6: people & access — staff/roles/HR/owners/referees/chain + locks/IoT/apartments/lease
 require_once 'app/routes/api/supplier/peopleRoutes.php';
 require_once 'app/routes/api/supplier/accessRoutes.php';
+// P7: events/compliance/BI — events/MICE + safety + BI/insights + workflow tasks + night audit
+require_once 'app/routes/api/supplier/eventsSafetyRoutes.php';
+require_once 'app/routes/api/supplier/biWorkflowRoutes.php';
 
 // CRON API ROUTES
 require_once 'app/routes/api/crons/creditsRemindersRoutes.php';
