@@ -39,35 +39,35 @@ if (!function_exists('cron_registry')) {
             // ---- notifications / customer comms ----
             ['key' => 'gia_payments', 'label' => 'GIA payment chase/expire', 'interval' => 60,
              'lib' => '/lib/ai/gia_booking_payment.php', 'run' => 'gia_bp_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/gia_payments_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/gia_payments_sweep'],
 
             ['key' => 'flight_reminders', 'label' => 'Flight reminders (pre/post)', 'interval' => 600,
              'lib' => '/lib/flight_reminders.php', 'run' => 'flight_reminders_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/flight-reminders'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/flight-reminders'],
 
             ['key' => 'gia_travel_reminders', 'label' => 'GIA chat flight reminders', 'interval' => 900,
              'lib' => '/lib/ai/gia_travel_reminders.php', 'run' => 'App\\lib\\ai\\gia_travel_reminders_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/gia_travel_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/gia_travel_sweep'],
 
             ['key' => 'service_comms', 'label' => 'Service pre/post comms', 'interval' => 1200,
              'lib' => '/lib/service_comms.php', 'run' => 'service_comms_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/service-comms'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/service-comms'],
 
             ['key' => 'pay_later', 'label' => 'Pay-Later reminders + deadlines', 'interval' => 300,
              'lib' => '/lib/paylater.php', 'run' => 'pay_later_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/pay_later_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/pay_later_sweep'],
 
             ['key' => 'gia_nurture', 'label' => 'GIA lead nurture', 'interval' => 3600,
              'lib' => '/lib/ai/gia_notify.php', 'run' => 'App\\lib\\ai\\gia_nurture_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/gia_nurture_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/gia_nurture_sweep'],
 
             ['key' => 'support_shift_nudge', 'label' => 'Support shift nudge', 'interval' => 900,
              'lib' => '/lib/support/shifts.php', 'run' => 'support_shift_nudge_due',
-             'enabled' => true, 'secret' => false, 'legacy' => '/support_shift_nudge'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/support_shift_nudge'],
 
             ['key' => 'crm_mailbox_poll', 'label' => 'CRM shared-mailbox IMAP poll', 'interval' => 120,
              'lib' => '/lib/crm/mailbox.php', 'run' => 'crm_mailbox_poll_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/crm_mailbox_poll'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/crm_mailbox_poll'],
 
             ['key' => 'ticket_sla', 'label' => 'Ticket SLA breach sweep', 'interval' => 600,
              'lib' => '/lib/support/tickets_ext.php', 'run' => 'support_ticket_sla_sweep',
@@ -76,12 +76,12 @@ if (!function_exists('cron_registry')) {
             // ---- email campaigns (select-and-loop special case) ----
             ['key' => 'campaigns', 'label' => 'Email campaign dispatch', 'interval' => 300,
              'lib' => '/lib/campaigns.php', 'run' => 'cron_run_campaigns',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/campaigns/dispatch'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/campaigns/dispatch'],
 
             // ---- inventory holds / expiry ----
             ['key' => 'umrah_holds', 'label' => 'Umrah holds + expiry + installments', 'interval' => 300,
              'lib' => '/lib/umrah/services.php', 'run' => 'cron_run_umrah_holds',
-             'enabled' => true, 'secret' => false, 'legacy' => '/umrah_expire_holds'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/umrah_expire_holds'],
 
             ['key' => 'abandoned_bookings', 'label' => 'Abandoned booking expiry', 'interval' => 1800,
              'lib' => '/lib/cron_jobs.php', 'run' => 'abandoned_booking_sweep',
@@ -98,34 +98,34 @@ if (!function_exists('cron_registry')) {
 
             ['key' => 'refund_retry', 'label' => 'Refund retry', 'interval' => 1200,
              'lib' => '/lib/cron_jobs.php', 'run' => 'refund_retry_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/refund_retry_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/refund_retry_sweep'],
 
             // ---- supplier booking reconciliation (money-path backstops) ----
             ['key' => 'bm_stranded_issue', 'label' => 'BM stranded-issue recovery', 'interval' => 600,
              'lib' => '/lib/cron_jobs.php', 'run' => 'bm_stranded_issue_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/bm-stranded-issue'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/bm-stranded-issue'],
 
             ['key' => 'adivaha_reconcile', 'label' => 'Adivaha reconciliation', 'interval' => 600,
              'lib' => '/lib/cron_jobs.php', 'run' => 'adivaha_reconcile_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/adivaha-reconcile'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/adivaha-reconcile'],
 
             ['key' => 'tiqwa_complete', 'label' => 'Tiqwa completion', 'interval' => 600,
              'lib' => '/lib/cron_jobs.php', 'run' => 'tiqwa_complete_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/tiqwa-complete'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/tiqwa-complete'],
 
             // ---- catalogue / rates ----
             ['key' => 'currency_rates', 'label' => 'Currency rate update', 'interval' => 900,
              'lib' => '', 'run' => 'updateCurrencyRatesFromApi',
-             'enabled' => true, 'secret' => false, 'legacy' => '/update_currency_rates'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/update_currency_rates'],
 
             ['key' => 'airalo_sync', 'label' => 'Airalo eSIM catalogue sync', 'interval' => 86400,
              'lib' => '/../modules/esim/airalo/api.php', 'run' => 'airalo_sync_countries',
-             'enabled' => true, 'secret' => false, 'legacy' => '/cron/airalo-sync'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/cron/airalo-sync'],
 
             // ---- price alerts ----
             ['key' => 'price_alerts', 'label' => 'Price alerts (own inventory)', 'interval' => 1800,
              'lib' => '/lib/price_alerts.php', 'run' => 'price_alerts_sweep',
-             'enabled' => true, 'secret' => false, 'legacy' => '/price_alerts_sweep'],
+             'enabled' => true, 'heavy' => true, 'secret' => false, 'legacy' => '/price_alerts_sweep'],
 
             // ---- credits (secret-gated) ----
             ['key' => 'credits_reminders', 'label' => 'Agent credits reminders', 'interval' => 86400,
@@ -231,6 +231,14 @@ if (!function_exists('cron_dispatch')) {
         $onlyKey  = (string) ($opts['only_key'] ?? '');
         $force    = !empty($opts['force']) || $onlyKey !== '';
         $secretOk = !empty($opts['secret_ok']);
+        // Is this the interactive PAGE-LOAD self-tick? If so, we must NOT run jobs that
+        // do slow blocking external I/O (supplier curls, IMAP, bulk email/WhatsApp) —
+        // they hold the request's PHP worker for up to their time limit (e.g. the
+        // bm_stranded_issue 110-300s supplier issue loopback), starving the worker pool
+        // so other pages 500. Those jobs are flagged 'heavy' and run ONLY on the real
+        // cron (/cron/run) or an explicit admin "Run now" (only_key). A direct only_key
+        // run is never treated as a page-load tick.
+        $pageload = !empty($opts['pageload']) && $onlyKey === '';
         // Per-tick wall-clock budget. A single run_now (only_key) is never budget-capped.
         $maxSeconds = array_key_exists('max_seconds', $opts) ? (float) $opts['max_seconds'] : 50.0;
         if ($onlyKey !== '') { $maxSeconds = 0.0; }
@@ -246,6 +254,27 @@ if (!function_exists('cron_dispatch')) {
             if ($onlyKey === '' && empty($job['enabled'])) {
                 $summary[$key] = ['ran' => false, 'skipped' => 'disabled'];
                 continue;
+            }
+            // Heavy jobs (slow blocking external I/O) are DEFERRED on the page-load
+            // self-tick so a slow supplier/IMAP call can't hold the request worker and
+            // starve the pool. They run on the real cron (/cron/run) instead.
+            //
+            // EXCEPTION — zero-crontab deployments: if /cron/run isn't running, a heavy
+            // job would never fire (breaking the money path). So if it's SEVERELY overdue
+            // (>= 5x its interval, i.e. nothing has run it for a long time), let the
+            // page-load tick run it as a last-resort fallback — but HARD time-box it to a
+            // few seconds (set_time_limit) so even then it can't wedge the request.
+            if ($pageload && !empty($job['heavy']) && !$force) {
+                $severelyOverdue = function_exists('notify_heartbeat_overdue')
+                    && notify_heartbeat_overdue($db, $key, (int) $job['interval'] * 5);
+                if (!$severelyOverdue) {
+                    $summary[$key] = ['ran' => false, 'skipped' => 'heavy_deferred'];
+                    continue;
+                }
+                // Fallback run: cap hard so a hung call still returns the request fast.
+                $cur = (int) ini_get('max_execution_time');
+                if ($cur === 0 || $cur > 8) { @set_time_limit(8); }
+                $summary[$key] = ['heavy_fallback' => true];
             }
             if (!empty($job['secret']) && !$secretOk) {
                 $summary[$key] = ['ran' => false, 'skipped' => 'secret_required'];

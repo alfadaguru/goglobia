@@ -88,6 +88,24 @@ if (!function_exists('notify_heartbeat_claim')) {
     }
 }
 
+if (!function_exists('notify_heartbeat_overdue')) {
+    /**
+     * Read-only: has this job NOT run for >= $thresholdSeconds? Used to detect that
+     * the real cron (/cron/run) isn't firing, so the page-load tick can fall back to
+     * running a heavy job. Does NOT claim/stamp (that's notify_heartbeat_job_due's
+     * job). A missing row (never run) counts as overdue. Fail-soft → false.
+     */
+    function notify_heartbeat_overdue($db, string $jobKey, int $thresholdSeconds): bool
+    {
+        try {
+            $row = $db->get('cron_heartbeat', ['last_run_at'], ['job_key' => $jobKey]);
+            if (!$row) { return true; }
+            $last = strtotime((string) $row['last_run_at']);
+            return $last === false ? true : ((time() - $last) >= $thresholdSeconds);
+        } catch (\Throwable $e) { return false; }
+    }
+}
+
 if (!function_exists('notify_heartbeat_job_due')) {
     /**
      * ATOMIC per-job claim. Returns true to AT MOST ONE caller per $intervalSeconds,
@@ -170,7 +188,10 @@ if (!function_exists('notify_heartbeat_tick')) {
         // authenticated /cron/run or their own endpoint).
         require_once __DIR__ . '/cron_registry.php';
         if (function_exists('cron_dispatch')) {
-            cron_dispatch($db, ['secret_ok' => false]);
+            // pageload=true: skip 'heavy' jobs (slow blocking supplier/IMAP/email I/O)
+            // so a slow supplier can't hold THIS request's worker and starve the pool.
+            // Heavy jobs run on the real cron (/cron/run) instead.
+            cron_dispatch($db, ['secret_ok' => false, 'pageload' => true]);
         }
     }
 }

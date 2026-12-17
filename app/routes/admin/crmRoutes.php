@@ -146,7 +146,8 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
     // each resolved to a named customer + booking + a tracked Case ID. The old
     // inbox listed raw gia_conversations (bot log) — replaced by crm_queue_items.
     $allowed = ['all', 'tickets', 'emails', 'chats', 'unassigned', 'mine', 'breaching'];
-    $filter  = in_array((string) ($_GET['filter'] ?? 'all'), $allowed, true) ? (string) $_GET['filter'] : 'all';
+    $reqFilter = (string) ($_GET['filter'] ?? 'all');
+    $filter  = in_array($reqFilter, $allowed, true) ? $reqFilter : 'all';
 
     // ONE conversation per customer-contact (groups a WhatsApp number's many
     // messages into a single thread, rolls up tickets/emails/chats of one person).
@@ -183,7 +184,8 @@ $router->get(admin . '/crm/cases', function () use ($SECURE, $db) {
     if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
     $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
     $allowed = ['all', 'open', 'pending', 'resolved', 'closed', 'unassigned', 'mine'];
-    $filter  = in_array((string) ($_GET['filter'] ?? 'all'), $allowed, true) ? (string) $_GET['filter'] : 'all';
+    $reqFilter = (string) ($_GET['filter'] ?? 'all');
+    $filter  = in_array($reqFilter, $allowed, true) ? $reqFilter : 'all';
     $q = trim((string) ($_GET['q'] ?? ''));
     $crmCases = [
         'cases'  => function_exists('crm_cases_list') ? crm_cases_list($db, $filter, $me, $q, 300) : [],
