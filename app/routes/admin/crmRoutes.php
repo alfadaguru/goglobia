@@ -311,6 +311,7 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Case ' . ($case['case_ref'] ?? '');
+    $footer = false; // full-height conversation workspace — suppress the marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/case.php";
     require_once views . "includes/footer.php";
@@ -359,6 +360,7 @@ $router->get(admin . '/crm/case/ref/([A-Za-z0-9\-]{4,40})', function ($ref) use 
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Case ' . $ref;
+    $footer = false; // full-height conversation workspace — suppress the marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/case.php";
     require_once views . "includes/footer.php";
