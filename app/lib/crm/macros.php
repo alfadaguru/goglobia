@@ -83,14 +83,16 @@ if (!function_exists('crm_macro_apply')) {
                 $done[] = 'note';
             }
             if (!empty($actions['set_status'])) {
-                $s = $actions['set_status'];
+                // Normalise the legacy 'close' token to the canonical 'closed' used by
+                // crm_case_set_status + the cases list filters/counts (consistency).
+                $s = $actions['set_status'] === 'close' ? 'closed' : $actions['set_status'];
                 if ($s === 'resolved' && function_exists('crm_case_resolve')) {
                     crm_case_resolve($db, $caseRef, $staffId, 'macro');
                 } else {
                     $fields = ['status' => $s, 'updated_at' => date('Y-m-d H:i:s')];
-                    if ($s === 'close') { $fields['closed_by'] = $staffId; $fields['closed_at'] = date('Y-m-d H:i:s'); }
+                    if ($s === 'closed') { $fields['closed_by'] = $staffId; $fields['closed_at'] = date('Y-m-d H:i:s'); }
                     $db->update('crm_cases', $fields, ['case_ref' => $caseRef]);
-                    if (function_exists('crm_case_participant_add')) { crm_case_participant_add($db, $caseRef, $staffId, $s === 'close' ? 'closed' : 'note', 'status→' . $s . ' (macro)'); }
+                    if (function_exists('crm_case_participant_add')) { crm_case_participant_add($db, $caseRef, $staffId, $s === 'closed' ? 'closed' : 'note', 'status→' . $s . ' (macro)'); }
                 }
                 $done[] = 'status→' . $s;
             }
@@ -121,7 +123,10 @@ if (!function_exists('crm_bulk_apply')) {
                 } elseif ($action === 'tag' && $arg !== '' && function_exists('crm_case_tag_add')) {
                     if (crm_case_tag_add($db, $ref, $arg, $staffId) !== '') { $out['done']++; }
                 } elseif ($action === 'close') {
-                    $db->update('crm_cases', ['status' => 'close', 'closed_by' => $staffId, 'closed_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $ref]);
+                    // 'closed' (not 'close') — must match crm_case_set_status / the cases
+                    // list filters + counts, or a bulk-closed case lands in a different
+                    // bucket than one closed from the case screen.
+                    $db->update('crm_cases', ['status' => 'closed', 'closed_by' => $staffId, 'closed_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $ref]);
                     if (function_exists('crm_case_participant_add')) { crm_case_participant_add($db, $ref, $staffId, 'closed', 'bulk'); }
                     $out['done']++;
                 }

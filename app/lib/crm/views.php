@@ -31,7 +31,9 @@ if (!function_exists('crm_view_filter_sanitise')) {
     {
         $f = preg_replace('/[^a-z0-9_:\-]/', '', strtolower(trim($filter)));
         if ($f === '') { return ''; }
-        if (in_array($f, ['all', 'unassigned', 'mine', 'needs_human'], true)) { return $f; }
+        // The conversation-inbox filters (tickets/emails/chats/breaching) PLUS the
+        // shared ones (all/unassigned/mine) + the legacy channel/tag/needs_human forms.
+        if (in_array($f, ['all', 'unassigned', 'mine', 'needs_human', 'tickets', 'emails', 'chats', 'breaching'], true)) { return $f; }
         if (preg_match('/^channel:(web|whatsapp|telegram|messenger|email)$/', $f)) { return $f; }
         if (preg_match('/^tag:[a-z0-9 _\-]{1,40}$/', $f)) { return $f; }
         return '';

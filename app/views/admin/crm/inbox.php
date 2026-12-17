@@ -65,6 +65,32 @@ $tabs = [
     <?php endforeach; ?>
   </div>
 
+  <!-- Saved views: a staff member's named filters -->
+  <?php $savedViews = $d['saved_views'] ?? []; if (!empty($savedViews) || ($cur !== 'all' && !empty($d['can_edit']))): ?>
+  <div class="flex flex-wrap items-center gap-2 mb-4 text-xs">
+    <?php if (!empty($savedViews)): ?><span class="text-gray-400">Saved:</span><?php endif; ?>
+    <?php foreach ($savedViews as $v): ?>
+      <span class="inline-flex items-center gap-1 bg-gray-100 rounded-full pl-2.5 pr-1 py-0.5">
+        <a href="<?= root.admin ?>/crm/inbox?filter=<?= urlencode((string) $v['filter']) ?>" class="text-gray-700 hover:text-violet-700"><?= htmlspecialchars((string) $v['name']) ?></a>
+        <?php if (!empty($d['can_edit'])): ?>
+        <form method="post" action="<?= root.admin ?>/crm/inbox/view/delete" class="inline" onsubmit="return confirm('Delete saved view?')">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>"><input type="hidden" name="id" value="<?= (int) $v['id'] ?>">
+          <button class="text-gray-400 hover:text-red-600" title="Delete view">&times;</button>
+        </form>
+        <?php endif; ?>
+      </span>
+    <?php endforeach; ?>
+    <?php if ($cur !== 'all' && !empty($d['can_edit'])): ?>
+      <form method="post" action="<?= root.admin ?>/crm/inbox/view/save" class="inline-flex items-center gap-1">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
+        <input type="hidden" name="filter" value="<?= htmlspecialchars($cur) ?>">
+        <input name="name" placeholder="name this view" maxlength="80" class="border border-gray-200 rounded-full px-2 py-0.5 text-xs w-32" required>
+        <button class="text-violet-600 hover:underline">★ Save view</button>
+      </form>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+
   <div class="bg-white border border-gray-100 rounded-xl overflow-hidden" id="crm-list">
     <?php if (empty($convos)): ?>
       <div class="p-10 text-center">
@@ -87,6 +113,9 @@ $tabs = [
     ?>
       <div class="crm-row border-b border-gray-50 last:border-0" data-hay="<?= htmlspecialchars($hay) ?>">
         <div class="flex items-start gap-3 px-4 py-3.5 hover:bg-violet-50/30 transition">
+          <?php if (!empty($d['can_edit']) && !empty($g['primary_case'])): ?>
+            <input type="checkbox" class="crm-bulk-cb mt-3 flex-shrink-0" value="<?= htmlspecialchars((string) $g['primary_case']) ?>" onclick="event.stopPropagation()">
+          <?php endif; ?>
           <span class="flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-[11px] font-bold mt-0.5" style="background:<?= $pcm['bg'] ?>;color:<?= $pcm['fg'] ?>"><?= htmlspecialchars($initials($name)) ?></span>
 
           <a href="<?= htmlspecialchars((string) $g['primary_url']) ?>" class="min-w-0 flex-1 block">
@@ -148,6 +177,17 @@ $tabs = [
   <p class="text-xs text-gray-400 mt-3">Showing real customer conversations — bot-only chat sessions are excluded; one row per customer-contact.</p>
 </div>
 
+<?php if (!empty($d['can_edit'])): ?>
+<!-- Bulk action bar (appears when conversations are selected) -->
+<div id="crm-bulkbar" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-gray-900 text-white rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm" style="display:none;z-index:60">
+  <span id="crm-bulkn">0 selected</span>
+  <button data-act="assign_me" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Assign to me</button>
+  <button data-act="resolve" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Resolve</button>
+  <button data-act="close" class="crm-bulk-act px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20">Close</button>
+  <button id="crm-bulk-clear" class="text-white/50 hover:text-white">&times;</button>
+</div>
+<?php endif; ?>
+
 <script>
   // Instant client-side filter across the loaded conversations.
   function crmFilterRows(q) {
@@ -156,6 +196,30 @@ $tabs = [
       r.style.display = (!q || (r.getAttribute('data-hay') || '').indexOf(q) !== -1) ? '' : 'none';
     });
   }
+  // Bulk actions over selected conversations (by primary case_ref).
+  (function () {
+    var bar = document.getElementById('crm-bulkbar'); if (!bar) return;
+    var nEl = document.getElementById('crm-bulkn');
+    function selected() { return [].slice.call(document.querySelectorAll('.crm-bulk-cb:checked')).map(function (c) { return c.value; }); }
+    function refresh() { var s = selected(); nEl.textContent = s.length + ' selected'; bar.style.display = s.length ? 'flex' : 'none'; }
+    document.querySelectorAll('.crm-bulk-cb').forEach(function (c) { c.addEventListener('change', refresh); });
+    var clr = document.getElementById('crm-bulk-clear');
+    if (clr) clr.addEventListener('click', function () { document.querySelectorAll('.crm-bulk-cb:checked').forEach(function (c) { c.checked = false; }); refresh(); });
+    document.querySelectorAll('.crm-bulk-act').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var refs = selected(); if (!refs.length) return;
+        var act = b.getAttribute('data-act');
+        if (act === 'close' && !confirm('Close ' + refs.length + ' conversation(s)?')) return;
+        b.disabled = true;
+        var fd = new URLSearchParams();
+        fd.append('csrf_token', '<?= htmlspecialchars($csrf) ?>'); fd.append('action', act); fd.append('case_refs', refs.join(','));
+        fetch('<?= root.admin ?>/crm/inbox/bulk', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: fd.toString() })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { if (j.ok || j.done) { location.reload(); } else { alert(j.message || 'Bulk action failed.'); b.disabled = false; } })
+          .catch(function () { alert('Network error.'); b.disabled = false; });
+      });
+    });
+  })();
   function crmToggleReply(id) {
     var el = document.getElementById('reply-' + id);
     if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
