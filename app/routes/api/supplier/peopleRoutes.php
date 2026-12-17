@@ -242,11 +242,28 @@ $router->get('/api/supplier/roles', function () use ($SECURE, $db) {
     [$owner] = _supplier_api_people_auth($db, 'staff', 'view');
     $roles = $db->select('supplier_roles', ['id', 'name', 'permissions', 'scope_type', 'created_at'], ['owner_user_id' => $owner, 'ORDER' => ['name' => 'ASC']]) ?: [];
     $catalog = function_exists('supplier_role_modules') ? supplier_role_modules() : [];
+    $moduleLabels = $catalog;
+    // Build the same human-readable permission summary the /team endpoint emits, so
+    // the SupplierRole model (which reads 'summary') shows it on the Roles screen too.
+    $summaryFor = function (array $r) use ($moduleLabels): string {
+        $decoded = json_decode((string) ($r['permissions'] ?? ''), true);
+        $parts = [];
+        if (is_array($decoded)) {
+            foreach ($decoded as $mod => $acts) {
+                if (!is_array($acts) || !$acts) { continue; }
+                $label = $moduleLabels[$mod]['label'] ?? ucfirst((string) $mod);
+                $parts[] = $label . ' (' . implode(', ', array_keys($acts)) . ')';
+            }
+        }
+        $scopeTag = (($r['scope_type'] ?? 'all') === 'selected') ? ' · selected properties' : '';
+        return $parts ? (implode(' · ', $parts) . $scopeTag) : 'No permissions';
+    };
     supplier_api_json(['status' => true, 'data' => [
         'roles' => array_map(fn($r) => [
             'id'          => (int) ($r['id'] ?? 0),
             'name'        => (string) ($r['name'] ?? ''),
             'scope_type'  => (string) ($r['scope_type'] ?? 'all'),
+            'summary'     => $summaryFor($r),
             'permissions' => json_decode((string) ($r['permissions'] ?? '{}'), true) ?: new stdClass(),
             'created_at'  => $r['created_at'] ?? null,
         ], (array) $roles),
