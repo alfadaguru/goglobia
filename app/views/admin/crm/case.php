@@ -77,7 +77,7 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-sm font-semibold text-gray-900 truncate"><?= htmlspecialchars($custName) ?></span>
             <span class="font-mono text-[11px] text-violet-700 bg-violet-50 rounded px-1.5"><?= htmlspecialchars($ref ?: 'CASE —') ?></span>
-            <span class="text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5" style="color:#fff;background:<?= $statusColor ?>"><?= htmlspecialchars($status) ?></span>
+            <span id="crm-status-pill" class="text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5" style="color:#fff;background:<?= $statusColor ?>"><?= htmlspecialchars($status) ?></span>
             <span class="text-[10px] text-gray-400 uppercase"><?= htmlspecialchars($channel) ?></span>
           </div>
           <!-- Tags -->
@@ -210,9 +210,10 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
       <?php endif; ?>
 
       <?php if (empty($parts)): ?>
-        <div class="text-xs text-gray-400">No staff activity yet.</div>
+        <div id="crm-trail-empty" class="text-xs text-gray-400">No staff activity yet.</div>
+        <ol id="crm-trail" class="relative border-l border-gray-100 ml-1.5" style="display:none"></ol>
       <?php else: ?>
-        <ol class="relative border-l border-gray-100 ml-1.5">
+        <ol id="crm-trail" class="relative border-l border-gray-100 ml-1.5">
           <?php foreach (array_reverse($parts) as $p): $isNote = ($p['action'] ?? '') === 'note'; ?>
             <li class="ml-3 pb-2.5">
               <span class="absolute -left-[5px] w-2 h-2 rounded-full <?= $isNote ? 'bg-amber-400' : 'bg-violet-400' ?>" style="margin-top:3px"></span>
@@ -283,10 +284,43 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
   function flash(el, msg, good) { if (!el) return; el.textContent = msg; el.className = 'text-xs ' + (good ? 'text-green-700' : 'text-red-600'); }
   function action(url, extra, done) { var fd = new FormData(); fd.append('csrf_token', CSRF); fd.append('case_ref', REF); Object.keys(extra).forEach(function (k) { fd.append(k, extra[k]); }); fetch(url, { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(done).catch(function () { done({ ok: false, message: 'Network error' }); }); }
   var asg = document.getElementById('crm-assign'); if (asg) asg.addEventListener('change', function () { asg.disabled = true; action('<?= root.admin ?>/crm/case/assign', { to: asg.value }, function (j) { asg.disabled = false; flash(out, j.message || (j.ok ? 'Assigned' : 'Failed'), j.ok); if (j.ok) setTimeout(function () { location.reload(); }, 500); }); });
-  var st = document.getElementById('crm-status'); if (st) st.addEventListener('change', function () { st.disabled = true; action('<?= root.admin ?>/crm/case/status', { status: st.value }, function (j) { st.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok); if (j.ok) setTimeout(function () { location.reload(); }, 500); }); });
-  var pr = document.getElementById('crm-priority'); if (pr) pr.addEventListener('change', function () { pr.disabled = true; action('<?= root.admin ?>/crm/case/priority', { priority: pr.value }, function (j) { pr.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok); if (j.ok) setTimeout(function () { location.reload(); }, 500); }); });
+  // Status — update the header pill LIVE (no reload). Colours mirror the PHP map.
+  var STATUS_COLORS = { open: '#0058E6', pending: '#C2410C', resolved: '#1F9D6B', closed: '#6B6B76' };
+  var st = document.getElementById('crm-status'); if (st) st.addEventListener('change', function () {
+    st.disabled = true;
+    action('<?= root.admin ?>/crm/case/status', { status: st.value }, function (j) {
+      st.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok);
+      if (j.ok) { var pill = document.getElementById('crm-status-pill'); if (pill) { pill.textContent = st.value; pill.style.background = STATUS_COLORS[st.value] || '#6B6B76'; } }
+    });
+  });
+  // Priority — confirmation flash is enough (no visible header pill to update).
+  var pr = document.getElementById('crm-priority'); if (pr) pr.addEventListener('change', function () {
+    pr.disabled = true;
+    action('<?= root.admin ?>/crm/case/priority', { priority: pr.value }, function (j) { pr.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok); });
+  });
+  // Internal note — inserted LIVE into the trail (no full reload).
+  function prependNote(n) {
+    var ol = document.getElementById('crm-trail'); if (!ol) return;
+    var empty = document.getElementById('crm-trail-empty'); if (empty) empty.style.display = 'none';
+    ol.style.display = '';
+    var li = document.createElement('li'); li.className = 'ml-3 pb-2.5';
+    var dot = document.createElement('span'); dot.className = 'absolute -left-[5px] w-2 h-2 rounded-full bg-amber-400'; dot.style.marginTop = '3px'; li.appendChild(dot);
+    var head = document.createElement('div'); head.className = 'text-xs text-gray-800';
+    var strong = document.createElement('strong'); strong.textContent = n.staff_name || 'You'; head.appendChild(strong); head.appendChild(document.createTextNode(' added a note')); li.appendChild(head);
+    var body = document.createElement('div'); body.className = 'text-[11px] text-gray-800 bg-amber-50 border border-amber-100 rounded px-2 py-1 mt-0.5 whitespace-pre-wrap'; body.textContent = n.detail || ''; li.appendChild(body);
+    var ts = document.createElement('div'); ts.className = 'text-[10px] text-gray-400'; ts.textContent = n.created_at || ''; li.appendChild(ts);
+    ol.insertBefore(li, ol.firstChild); // newest at top (trail is reverse-chronological)
+  }
   var nb = document.getElementById('crm-note-add'), nbody = document.getElementById('crm-note-body'), nres = document.getElementById('crm-note-result');
-  if (nb) nb.addEventListener('click', function () { var t = (nbody.value || '').trim(); if (!t) return; nb.disabled = true; flash(nres, 'Saving…', true); nres.className = 'text-[11px] text-gray-400'; action('<?= root.admin ?>/crm/case/note', { note: t }, function (j) { nb.disabled = false; if (j.ok) { nbody.value = ''; flash(nres, '✓ Added', true); setTimeout(function () { location.reload(); }, 500); } else { flash(nres, j.message || 'Could not add note', false); } }); });
+  if (nb) nb.addEventListener('click', function () {
+    var t = (nbody.value || '').trim(); if (!t) return;
+    nb.disabled = true; flash(nres, 'Saving…', true); nres.className = 'text-[11px] text-gray-400';
+    action('<?= root.admin ?>/crm/case/note', { note: t }, function (j) {
+      nb.disabled = false;
+      if (j.ok) { nbody.value = ''; flash(nres, '✓ Added', true); if (j.note) prependNote(j.note); else setTimeout(function () { location.reload(); }, 400); }
+      else { flash(nres, j.message || 'Could not add note', false); }
+    });
+  });
 })();
 
 // Tags

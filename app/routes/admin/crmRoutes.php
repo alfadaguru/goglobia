@@ -833,7 +833,11 @@ $router->post(admin . '/crm/case/note', function () use ($SECURE, $db, $__crmCas
         $note = trim((string) ($_POST['note'] ?? ''));
         if ($note === '' || !function_exists('crm_case_note')) { return ['ok' => false, 'message' => 'Write a note first.']; }
         $ok = crm_case_note($db, $ref, $me, $note);
-        return ['ok' => $ok, 'message' => $ok ? 'Note added.' : 'Could not add note.'];
+        if (!$ok) { return ['ok' => false, 'message' => 'Could not add note.']; }
+        // Return the entry so the UI can render it in place (no full reload).
+        $name = $me;
+        try { $u = $db->get('users', ['first_name', 'last_name'], ['user_id' => $me]); if ($u) { $name = trim(((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? ''))) ?: $me; } } catch (\Throwable $e) {}
+        return ['ok' => true, 'message' => 'Note added.', 'note' => ['staff_name' => $name, 'detail' => $note, 'created_at' => date('Y-m-d H:i:s')]];
     });
 });
 
