@@ -735,10 +735,15 @@ try {
 
 // GIA floating chat widget — site-wide "Ask GIA" bubble. Self-gates on the AI
 // feature flag (returns early when AI is off), and is skipped on the GIA full page
-// itself (/gia) to avoid a double chat. No-op if the view errors.
+// itself (/gia) to avoid a double chat. Also skipped on the ADMIN PANEL — it's a
+// customer-facing sales/planning assistant that has no place on an internal staff
+// tool (a support agent working the CRM doesn't need "Need a hand planning
+// something?"). No-op if the view errors.
 try {
-    $__onGiaPage = isset($_GET['url']) && rtrim((string) $_GET['url'], '/') === 'gia';
-    if (!$__onGiaPage) {
+    $__url      = isset($_GET['url']) ? rtrim((string) $_GET['url'], '/') : '';
+    $__onGiaPage = $__url === 'gia';
+    $__onAdmin   = $__url === 'admin' || strpos($__url, 'admin/') === 0;
+    if (!$__onGiaPage && !$__onAdmin) {
         require_once views . "ai/gia-widget.php";
     }
 } catch (\Throwable $e) {

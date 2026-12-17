@@ -27,7 +27,12 @@ $e = $d['edit'] ?? null;
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
     <!-- List -->
     <div class="lg:col-span-2 bg-white border border-gray-100 rounded-xl overflow-hidden">
-      <?php if (empty($d['articles'])): ?><div class="p-6 text-sm text-gray-400">No articles yet.</div>
+      <?php if (empty($d['articles'])): ?>
+        <div class="py-12 px-6 text-center">
+          <span class="w-12 h-12 rounded-full bg-violet-50 flex items-center justify-center mx-auto"><span class="material-symbols-outlined text-violet-500" style="font-size:26px">menu_book</span></span>
+          <h3 class="text-sm font-semibold text-gray-800 mt-2.5">No articles yet</h3>
+          <p class="text-xs text-gray-500 mt-1 max-w-xs mx-auto">Write your first help-center article on the right. Published ones appear at <code class="bg-gray-100 rounded px-1"><?= root ?>help</code> for customers to self-serve.</p>
+        </div>
       <?php else: foreach ($d['articles'] as $a): ?>
         <div class="flex items-center justify-between px-4 py-3 border-b border-gray-50 last:border-0">
           <div class="min-w-0">

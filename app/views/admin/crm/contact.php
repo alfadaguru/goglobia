@@ -26,7 +26,11 @@ $sec = function (string $title, int $n): string {
   </form>
 
   <?php if ($c['email'] === ''): ?>
-    <div class="text-sm text-gray-400">Enter a customer email to see their full history.</div>
+    <div class="bg-white border border-gray-100 rounded-xl py-14 px-6 text-center max-w-lg">
+      <span class="w-14 h-14 rounded-full bg-violet-50 flex items-center justify-center mx-auto"><span class="material-symbols-outlined text-violet-500" style="font-size:30px">person_search</span></span>
+      <h3 class="text-sm font-semibold text-gray-800 mt-3">Look up a customer</h3>
+      <p class="text-xs text-gray-500 mt-1 max-w-xs mx-auto">Enter an email above to see everything in one place — lifetime value, bookings, every case, email and chat, and their CSAT.</p>
+    </div>
   <?php else: ?>
     <!-- Identity card -->
     <?php $deep = $d['deep'] ?? []; ?>
