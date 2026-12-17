@@ -396,12 +396,34 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
     if (out) { out.textContent = 'Saving…'; out.style.color = '#6B6B76'; }
     fetch('<?= root.admin ?>/crm/email/draft', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { if (out) { out.textContent = (j && j.message) || '—'; out.style.color = (j && j.ok) ? '#1F9D6B' : '#B4232A'; } }).catch(function () { if (out) { out.textContent = 'Network error.'; out.style.color = '#B4232A'; } });
   });
+  // Append a sent EMAIL as a staff bubble in the unified thread (no reload).
+  function appendEmailBubble(to, subject, body) {
+    var thread = document.getElementById('crm-thread'); if (!thread) return;
+    var empty = thread.querySelector('.h-full'); if (empty) empty.remove();
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var d = new Date(), ts = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    var row = document.createElement('div'); row.className = 'crm-row-c me';
+    var wrap = document.createElement('div'); wrap.style.maxWidth = '80%';
+    var meta = document.createElement('div'); meta.className = 'crm-meta text-right'; meta.textContent = 'Sent · ' + (to || '') + ' · ' + ts + ' · ✉'; wrap.appendChild(meta);
+    if (subject) { var subj = document.createElement('div'); subj.className = 'text-[11px] font-semibold text-right text-violet-700 mb-0.5'; subj.textContent = subject; wrap.appendChild(subj); }
+    var bub = document.createElement('div'); bub.className = 'crm-bubble'; bub.setAttribute('style', 'background:#6D28D9;color:#fff'); bub.textContent = body; wrap.appendChild(bub);
+    row.appendChild(wrap); thread.appendChild(row);
+    thread.scrollTop = thread.scrollHeight;
+  }
   send.addEventListener('click', function () {
     var body = (bodyEl.value || '').trim();
     if (!body) { if (out) { out.textContent = 'Write a reply first.'; out.style.color = '#B4232A'; } return; }
+    var subject = subjEl.value || '', to = <?= json_encode((string) ($d['reply_to'] ?? '')) ?>;
     send.disabled = true; if (out) { out.textContent = 'Sending…'; out.style.color = '#6B6B76'; }
-    var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('case_ref', ref); fd.append('to', <?= json_encode((string) ($d['reply_to'] ?? '')) ?>); fd.append('subject', subjEl.value || ''); fd.append('body', body);
-    fetch('<?= root.admin ?>/crm/email/reply', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { if (j && j.ok) { location.reload(); } else { if (out) { out.textContent = (j && j.message) || 'Could not send.'; out.style.color = '#B4232A'; } send.disabled = false; } }).catch(function () { if (out) { out.textContent = 'Network error.'; out.style.color = '#B4232A'; } send.disabled = false; });
+    var fd = new FormData(); fd.append('csrf_token', csrf); fd.append('case_ref', ref); fd.append('to', to); fd.append('subject', subject); fd.append('body', body);
+    fetch('<?= root.admin ?>/crm/email/reply', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) {
+      send.disabled = false;
+      if (j && j.ok) {
+        if (out) { out.textContent = '✓ Sent'; out.style.color = '#1F9D6B'; }
+        appendEmailBubble(to, subject, body);
+        bodyEl.value = ''; bodyEl.style.height = 'auto'; subjEl.value = '';
+      } else { if (out) { out.textContent = (j && j.message) || 'Could not send.'; out.style.color = '#B4232A'; } }
+    }).catch(function () { if (out) { out.textContent = 'Network error.'; out.style.color = '#B4232A'; } send.disabled = false; });
   });
 })();
 </script>
