@@ -76,7 +76,7 @@ $counter = function (string $label, $val, string $icon, string $color): string {
   </div>
 
   <p class="text-xs text-gray-400 mt-6">
-    Care CRM is rolling out in phases. Live areas open their current screen; “Coming” areas
-    (unified Inbox, shared Email, Cases, Settings) arrive in the next build phases.
+    One home for your whole care team — the unified inbox, shared email, tickets, cases,
+    contacts and reports are all live. Pick an area above to get started.
   </p>
 </div>
