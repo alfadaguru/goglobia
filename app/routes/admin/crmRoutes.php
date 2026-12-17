@@ -54,6 +54,7 @@ $router->get(admin . '/crm', function () use ($SECURE, $db) {
     } catch (\Throwable $e) { error_log('[crm] overview ticket count: ' . $e->getMessage()); }
 
     $title = 'Care CRM';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/overview.php";
     require_once views . "includes/footer.php";
@@ -77,6 +78,7 @@ $router->get(admin . '/crm/reports', function () use ($SECURE, $db) {
         'csat'       => function_exists('crm_csat_summary')       ? crm_csat_summary($db, $fromSql, $toSql) : [],
     ];
     $title = 'CRM Reports';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/reports.php";
     require_once views . "includes/footer.php";
@@ -94,6 +96,7 @@ $router->get(admin . '/crm/kb', function () use ($SECURE, $db) {
     ];
     if (!empty($_GET['edit'])) { $crmKb['edit'] = function_exists('crm_kb_get') ? crm_kb_get($db, (string) $_GET['edit'], false) : null; }
     $title = 'Knowledge base';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/kb.php";
     require_once views . "includes/footer.php";
@@ -169,6 +172,7 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Care Inbox';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/inbox.php";
     require_once views . "includes/footer.php";
@@ -195,6 +199,7 @@ $router->get(admin . '/crm/cases', function () use ($SECURE, $db) {
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
     $title = 'Cases';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/cases.php";
     require_once views . "includes/footer.php";
@@ -396,6 +401,7 @@ $router->get(admin . '/crm/settings', function () use ($SECURE, $db) {
     } catch (\Throwable $e) { /* column may not exist yet — defaults shown */ }
     $crmSettings = ['canned' => $canned, 'sla' => $sla, 'macros' => function_exists('crm_macros_list') ? crm_macros_list($db) : [], 'csrf' => class_exists('CSRF') ? CSRF::getToken() : ''];
     $title = 'CRM Settings';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/settings.php";
     require_once views . "includes/footer.php";
@@ -490,6 +496,7 @@ $router->get(admin . '/crm/contact', function () use ($SECURE, $db) {
     $csrf = class_exists('CSRF') ? CSRF::getToken() : '';
     $crmContact = compact('c', 'cases', 'convos', 'emails', 'tickets', 'bookings', 'deep', 'canMerge', 'csrf');
     $title = 'Contact 360';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/contact.php";
     require_once views . "includes/footer.php";
@@ -511,6 +518,7 @@ $router->get(admin . '/crm/email/settings', function () use ($SECURE, $db) {
     try { $roles = $db->select('users_roles', ['slug', 'type_name'], ['base_type' => 'employee']) ?: []; } catch (\Throwable $e) {}
     $crmMail = ['boxes' => $boxes, 'roles' => $roles, 'csrf' => class_exists('CSRF') ? CSRF::getToken() : '', 'imap' => function_exists('imap_open')];
     $title = 'CRM Mailboxes';
+    $footer = false; // CRM is a staff tool — no public marketing footer
     require_once views . "includes/header.php";
     require_once views . "admin/crm/email-settings.php";
     require_once views . "includes/footer.php";
