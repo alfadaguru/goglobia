@@ -304,9 +304,18 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
     $canChat = $isChat && admin_can($db, 'support_desk', 'edit');
     $staffActive = !empty($conv['staff_active']);
 
+    // Who are they? Resolve the contact to a REAL registered user (by email or the
+    // chat's phone/handle) and load their bookings — so the agent instantly sees who
+    // they're talking to + their full history, even from a WhatsApp-only chat.
+    $contactEmail = (string) ($case['contact_email'] ?? '');
+    $contactPhone = (string) ($case['contact_phone'] ?? ($conv['channel'] === 'whatsapp' ? ($conv['channel_user_id'] ?? '') : ''));
+    $linkedUser = function_exists('crm_user_resolve') ? crm_user_resolve($db, $contactEmail, $contactPhone) : [];
+    $userBookings = function_exists('crm_user_bookings') ? crm_user_bookings($db, $linkedUser['user_id'] ?? '', $contactEmail, $contactPhone, 25) : ['items' => [], 'count' => 0];
+
     $crmCase = [
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
         'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
+        'linked_user' => $linkedUser, 'user_bookings' => $userBookings,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
         'can_edit' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),
@@ -353,9 +362,15 @@ $router->get(admin . '/crm/case/ref/([A-Za-z0-9\-]{4,40})', function ($ref) use 
         $dr = $db->get('crm_email_messages', ['subject', 'body_text'], ['AND' => ['case_ref' => $ref, 'direction' => 'draft', 'staff_id' => $me]]);
         if ($dr) { $draft = ['subject' => (string) ($dr['subject'] ?? ''), 'body' => (string) ($dr['body_text'] ?? '')]; }
     } catch (\Throwable $e) { error_log('[crm] case(ref) emails: ' . $e->getMessage()); }
+    // Resolve the contact to a registered user + load their bookings (email/phone).
+    $contactEmail = (string) ($case['contact_email'] ?? '');
+    $contactPhone = (string) ($case['contact_phone'] ?? '');
+    $linkedUser = function_exists('crm_user_resolve') ? crm_user_resolve($db, $contactEmail, $contactPhone) : [];
+    $userBookings = function_exists('crm_user_bookings') ? crm_user_bookings($db, $linkedUser['user_id'] ?? '', $contactEmail, $contactPhone, 25) : ['items' => [], 'count' => 0];
     $crmCase = [
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
         'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
+        'linked_user' => $linkedUser, 'user_bookings' => $userBookings,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
         'can_edit' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),

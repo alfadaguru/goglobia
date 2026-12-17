@@ -81,6 +81,121 @@ if (!function_exists('crm_contact_merge')) {
     }
 }
 
+if (!function_exists('crm_phone_norm')) {
+    /**
+     * Normalise a phone number to its last 10 significant digits for matching.
+     * Handles +234 / 234 / 0 prefixes, spaces, dashes, brackets — so a WhatsApp
+     * handle (+2348023456789), a stored country-code+number (234 / 08023456789)
+     * and a plain 8023456789 all collapse to the same key (8023456789). Returns ''
+     * if fewer than 7 digits remain (too short to match on).
+     */
+    function crm_phone_norm(string $raw): string
+    {
+        $d = preg_replace('/\D+/', '', $raw);
+        if ($d === '' || strlen($d) < 7) { return ''; }
+        return substr($d, -10); // last 10 — the local significant digits
+    }
+}
+
+if (!function_exists('crm_user_resolve')) {
+    /**
+     * Resolve a conversation's contact to a REGISTERED user by email OR phone.
+     * Email is the strong key; phone is normalised (crm_phone_norm) and matched on
+     * the last-10-digits so country-code/leading-zero variations still match.
+     * Returns the user row (user_id/name/email/phone) or [] if no match. Fail-soft.
+     */
+    function crm_user_resolve($db, string $email = '', string $phone = ''): array
+    {
+        // 1) Exact email match (strongest).
+        $email = strtolower(trim($email));
+        if ($email !== '') {
+            try {
+                $u = $db->get('users', ['user_id', 'first_name', 'last_name', 'email', 'phone', 'phone_country_code'], ['email' => $email]);
+                if ($u) { return crm_user_shape($u, 'email'); }
+            } catch (\Throwable $e) {}
+        }
+        // 2) Phone match (normalised last-10). Scan candidates ending in the same
+        //    digits — bounded, and we confirm the normalised form in PHP.
+        $pn = crm_phone_norm($phone);
+        if ($pn !== '') {
+            try {
+                $cands = $db->select('users', ['user_id', 'first_name', 'last_name', 'email', 'phone', 'phone_country_code'],
+                    ['AND' => ['phone[~]' => substr($pn, -7), 'phone[!]' => ''], 'LIMIT' => 50]) ?: [];
+                foreach ($cands as $u) {
+                    if (crm_phone_norm((string) ($u['phone'] ?? '')) === $pn) { return crm_user_shape($u, 'phone'); }
+                    // also try country_code + phone concatenated
+                    if (crm_phone_norm(((string) ($u['phone_country_code'] ?? '')) . ((string) ($u['phone'] ?? ''))) === $pn) { return crm_user_shape($u, 'phone'); }
+                }
+            } catch (\Throwable $e) { error_log('crm_user_resolve phone: ' . $e->getMessage()); }
+        }
+        return [];
+    }
+}
+
+if (!function_exists('crm_user_shape')) {
+    /** Normalise a users row into the compact shape the CRM uses. */
+    function crm_user_shape(array $u, string $matchedBy = ''): array
+    {
+        $cc = trim((string) ($u['phone_country_code'] ?? ''));
+        $ph = trim((string) ($u['phone'] ?? ''));
+        return [
+            'user_id'    => (string) ($u['user_id'] ?? ''),
+            'name'       => trim(((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? ''))),
+            'email'      => (string) ($u['email'] ?? ''),
+            'phone'      => $ph !== '' ? trim(($cc !== '' ? '+' . ltrim($cc, '+') . ' ' : '') . $ph) : '',
+            'matched_by' => $matchedBy,
+        ];
+    }
+}
+
+if (!function_exists('crm_user_bookings')) {
+    /**
+     * All bookings for a resolved user — matched by user_id, OR email, OR normalised
+     * phone — so a WhatsApp-only contact still surfaces their past web/agent bookings.
+     * Returns newest-first, each with invoice/module/status/amount, plus a summary
+     * (count + lifetime value of PAID bookings). Fail-soft.
+     */
+    function crm_user_bookings($db, string $userId = '', string $email = '', string $phone = '', int $limit = 50): array
+    {
+        $out = ['items' => [], 'count' => 0, 'paid_count' => 0, 'lifetime_value' => 0.0, 'currency' => ''];
+        $email = strtolower(trim($email));
+        $pn = crm_phone_norm($phone);
+        try {
+            $or = [];
+            if ($userId !== '') { $or['user_id'] = $userId; }
+            if ($email !== '')  { $or['email'] = $email; }
+            if (!$or) { return $out; }
+            $rows = $db->select('bookings',
+                ['invoice_id', 'module', 'module_type', 'booking_status', 'payment_status', 'price_markup', 'currency_markup', 'created_at', 'phone', 'phone_country_code', 'email', 'user_id'],
+                ['OR' => $or, 'ORDER' => ['id' => 'DESC'], 'LIMIT' => $limit]) ?: [];
+            // If we matched by phone only (no user_id/email), scan a bounded set.
+            if (!$rows && $pn !== '') {
+                $rows = $db->select('bookings',
+                    ['invoice_id', 'module', 'module_type', 'booking_status', 'payment_status', 'price_markup', 'currency_markup', 'created_at', 'phone', 'phone_country_code', 'email', 'user_id'],
+                    ['AND' => ['phone[~]' => substr($pn, -7)], 'ORDER' => ['id' => 'DESC'], 'LIMIT' => 200]) ?: [];
+                $rows = array_values(array_filter($rows, fn($b) => crm_phone_norm((string) ($b['phone'] ?? '')) === $pn));
+            }
+            $seen = [];
+            foreach ($rows as $b) {
+                $inv = (string) ($b['invoice_id'] ?? '');
+                if ($inv !== '' && isset($seen[$inv])) { continue; }
+                $seen[$inv] = true;
+                $paid = strtolower((string) ($b['payment_status'] ?? '')) === 'paid';
+                if ($paid) { $out['paid_count']++; $out['lifetime_value'] += (float) ($b['price_markup'] ?? 0); if ($out['currency'] === '') { $out['currency'] = (string) ($b['currency_markup'] ?? ''); } }
+                $out['items'][] = [
+                    'invoice' => $inv, 'module' => (string) ($b['module'] ?? $b['module_type'] ?? ''),
+                    'booking_status' => (string) ($b['booking_status'] ?? ''), 'payment_status' => (string) ($b['payment_status'] ?? ''),
+                    'amount' => (float) ($b['price_markup'] ?? 0), 'currency' => (string) ($b['currency_markup'] ?? ''),
+                    'created_at' => (string) ($b['created_at'] ?? ''),
+                ];
+            }
+            $out['count'] = count($out['items']);
+            $out['lifetime_value'] = round($out['lifetime_value'], 2);
+        } catch (\Throwable $e) { error_log('crm_user_bookings: ' . $e->getMessage()); }
+        return $out;
+    }
+}
+
 if (!function_exists('crm_contact_360')) {
     /**
      * Deep 360 for a contact email: identity, lifetime value (sum of PAID bookings),

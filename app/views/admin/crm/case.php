@@ -183,14 +183,44 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
     <div class="crm-rail px-4 py-4">
       <!-- Contact + booking -->
       <div class="mb-4">
-        <h3 class="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5">Contact</h3>
-        <div class="text-sm font-medium text-gray-900"><?= htmlspecialchars($custName) ?></div>
-        <?php if (!empty($case['contact_email'])): ?><div class="text-xs text-gray-500 flex items-center gap-1 mt-0.5"><span class="material-symbols-outlined" style="font-size:13px">mail</span><?= htmlspecialchars((string) $case['contact_email']) ?></div><?php endif; ?>
-        <?php if (!empty($case['contact_phone'])): ?><div class="text-xs text-gray-500 flex items-center gap-1"><span class="material-symbols-outlined" style="font-size:13px">call</span><?= htmlspecialchars((string) $case['contact_phone']) ?></div><?php endif; ?>
-        <?php if (!empty($case['booking_invoice'])): ?>
+        <?php $lu = $d['linked_user'] ?? []; $ub = $d['user_bookings'] ?? ['items' => [], 'count' => 0]; ?>
+        <h3 class="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5 flex items-center gap-1.5">Contact
+          <?php if (!empty($lu['user_id'])): ?>
+            <span class="text-[9px] font-semibold text-green-700 bg-green-100 rounded-full px-1.5 py-0.5" title="Matched to a registered account by <?= htmlspecialchars((string) ($lu['matched_by'] ?? '')) ?>">● REGISTERED</span>
+          <?php else: ?>
+            <span class="text-[9px] font-semibold text-orange-600 bg-orange-100 rounded-full px-1.5 py-0.5">GUEST</span>
+          <?php endif; ?>
+        </h3>
+        <div class="text-sm font-medium text-gray-900"><?= htmlspecialchars((!empty($lu['name']) ? $lu['name'] : $custName)) ?></div>
+        <?php $showEmail = $lu['email'] ?? ($case['contact_email'] ?? ''); if ($showEmail): ?><div class="text-xs text-gray-500 flex items-center gap-1 mt-0.5"><span class="material-symbols-outlined" style="font-size:13px">mail</span><?= htmlspecialchars((string) $showEmail) ?></div><?php endif; ?>
+        <?php $showPhone = $lu['phone'] ?? ($case['contact_phone'] ?? ''); if ($showPhone): ?><div class="text-xs text-gray-500 flex items-center gap-1"><span class="material-symbols-outlined" style="font-size:13px">call</span><?= htmlspecialchars((string) $showPhone) ?><?= (!empty($lu['matched_by']) && $lu['matched_by'] === 'phone') ? ' <span class="text-green-600">(matched)</span>' : '' ?></div><?php endif; ?>
+        <?php if (!empty($lu['user_id'])): ?>
+          <a href="<?= root.admin ?>/users/edit/<?= urlencode((string) $lu['user_id']) ?>" class="text-[11px] text-violet-600 hover:underline mt-1 inline-block">Open customer profile →</a>
+        <?php endif; ?>
+
+        <!-- Their bookings (resolved from the user base by email/phone) -->
+        <?php if (!empty($ub['items'])): ?>
+          <div class="mt-3 pt-3 border-t border-gray-50">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Bookings (<?= (int) ($ub['count'] ?? 0) ?>)</span>
+              <?php if (($ub['lifetime_value'] ?? 0) > 0): ?><span class="text-[10px] text-gray-500">LTV <?= htmlspecialchars((string) ($ub['currency'] ?? '')) ?> <?= number_format((float) $ub['lifetime_value'], 0) ?></span><?php endif; ?>
+            </div>
+            <div class="space-y-1">
+              <?php foreach (array_slice($ub['items'], 0, 6) as $bk): $paid = strtolower((string) ($bk['payment_status'] ?? '')) === 'paid'; ?>
+                <a href="<?= root.admin ?>/bookings?search=<?= urlencode((string) $bk['invoice']) ?>" class="flex items-center justify-between text-[11px] rounded-lg px-2 py-1.5 bg-gray-50 hover:bg-violet-50">
+                  <span class="min-w-0"><span class="font-mono text-gray-700"><?= htmlspecialchars((string) $bk['invoice']) ?></span> <span class="text-gray-400">· <?= htmlspecialchars((string) $bk['module']) ?></span></span>
+                  <span class="flex items-center gap-1 flex-shrink-0">
+                    <span class="rounded px-1 <?= $paid ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600' ?>"><?= htmlspecialchars((string) ($bk['payment_status'] ?? '')) ?></span>
+                  </span>
+                </a>
+              <?php endforeach; ?>
+              <?php if (($ub['count'] ?? 0) > 6): ?><div class="text-[10px] text-gray-400 pl-1"><?= (int) $ub['count'] - 6 ?> more…</div><?php endif; ?>
+            </div>
+          </div>
+        <?php elseif (!empty($case['booking_invoice'])): ?>
           <a href="<?= root.admin ?>/bookings?search=<?= urlencode((string) $case['booking_invoice']) ?>" class="mt-2 flex items-center gap-1.5 text-xs text-violet-700 bg-violet-50 rounded-lg px-2.5 py-1.5"><span class="material-symbols-outlined" style="font-size:14px">receipt_long</span>Booking <?= htmlspecialchars((string) $case['booking_invoice']) ?></a>
         <?php endif; ?>
-        <?php if (!empty($case['contact_email'])): ?><a href="<?= root.admin ?>/crm/contact?email=<?= urlencode((string) $case['contact_email']) ?>" class="text-[11px] text-violet-600 hover:underline mt-1 inline-block">View full contact 360 →</a><?php endif; ?>
+        <?php if ($showEmail): ?><a href="<?= root.admin ?>/crm/contact?email=<?= urlencode((string) $showEmail) ?>" class="text-[11px] text-violet-600 hover:underline mt-2 inline-block">View full contact 360 →</a><?php endif; ?>
       </div>
 
       <?php if (!empty($case['resolved_at'])): ?>
