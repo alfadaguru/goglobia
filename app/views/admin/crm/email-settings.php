@@ -14,7 +14,7 @@ $d = $crmMail ?? ['boxes' => [], 'roles' => [], 'csrf' => '', 'imap' => true];
   <?php endif; ?>
 
   <div class="mb-5 flex items-center gap-3">
-    <span class="w-9 h-9 rounded-lg bg-violet-100 flex items-center justify-center"><span class="material-symbols-outlined text-violet-600">mail</span></span>
+    <span class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:#EDE9FE"><span class="material-symbols-outlined" style="color:#6D28D9">mail</span></span>
     <div>
       <h1 class="text-xl font-bold text-gray-900">Shared mailboxes</h1>
       <p class="text-sm text-gray-500 mt-0.5">Add a team inbox (care@, bookings@, complaints@). One login is used for both receiving and sending.</p>

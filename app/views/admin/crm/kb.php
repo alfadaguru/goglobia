@@ -14,7 +14,7 @@ $e = $d['edit'] ?? null;
 
   <div class="mb-4 flex items-center justify-between gap-3 flex-wrap">
     <div class="flex items-center gap-3">
-      <span class="w-9 h-9 rounded-lg bg-violet-100 flex items-center justify-center"><span class="material-symbols-outlined text-violet-600">menu_book</span></span>
+      <span class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:#EDE9FE"><span class="material-symbols-outlined" style="color:#6D28D9">menu_book</span></span>
       <div><h1 class="text-xl font-bold text-gray-900">Knowledge base</h1>
         <p class="text-sm text-gray-500 mt-0.5">Help-center articles. Published ones appear at <code><?= root ?>help</code>.</p></div>
     </div>

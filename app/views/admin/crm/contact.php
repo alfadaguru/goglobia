@@ -11,7 +11,7 @@ $sec = function (string $title, int $n): string {
 ?>
 <div class="container my-4">
   <div class="mb-4 flex items-center gap-3">
-    <span class="w-9 h-9 rounded-lg bg-violet-100 flex items-center justify-center"><span class="material-symbols-outlined text-violet-600">contacts</span></span>
+    <span class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:#EDE9FE"><span class="material-symbols-outlined" style="color:#6D28D9">contacts</span></span>
     <div>
       <h1 class="text-xl font-bold text-gray-900">Contact 360</h1>
       <p class="text-sm text-gray-500 mt-0.5">Everything we know about one customer, in one place.</p>
