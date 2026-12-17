@@ -478,7 +478,10 @@ if (!function_exists('crm_mailbox_send_reply')) {
                 'AND' => ['case_ref' => $caseRef, 'direction' => 'in'],
                 'ORDER' => ['id' => 'DESC'],
             ]);
-            if ($parent && !empty($parent['message_id'])) { $parentMid = (string) $parent['message_id']; }
+            // Strip any stored angle brackets — the In-Reply-To/References builder
+            // re-wraps in <> below, so keeping them here produced malformed
+            // "<<id>>" headers that strict mail clients won't thread on.
+            if ($parent && !empty($parent['message_id'])) { $parentMid = trim((string) $parent['message_id'], '<> '); }
         } catch (\Throwable $e) {}
 
         if ($subject === '') { $subject = 'Re: your message'; }
