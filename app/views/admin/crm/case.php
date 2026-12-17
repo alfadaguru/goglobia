@@ -283,7 +283,8 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
   var out = document.getElementById('crm-action-result');
   function flash(el, msg, good) { if (!el) return; el.textContent = msg; el.className = 'text-xs ' + (good ? 'text-green-700' : 'text-red-600'); }
   function action(url, extra, done) { var fd = new FormData(); fd.append('csrf_token', CSRF); fd.append('case_ref', REF); Object.keys(extra).forEach(function (k) { fd.append(k, extra[k]); }); fetch(url, { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(done).catch(function () { done({ ok: false, message: 'Network error' }); }); }
-  var asg = document.getElementById('crm-assign'); if (asg) asg.addEventListener('change', function () { asg.disabled = true; action('<?= root.admin ?>/crm/case/assign', { to: asg.value }, function (j) { asg.disabled = false; flash(out, j.message || (j.ok ? 'Assigned' : 'Failed'), j.ok); if (j.ok) setTimeout(function () { location.reload(); }, 500); }); });
+  // Assign — the dropdown already shows the chosen owner; just confirm (no reload).
+  var asg = document.getElementById('crm-assign'); if (asg) asg.addEventListener('change', function () { asg.disabled = true; action('<?= root.admin ?>/crm/case/assign', { to: asg.value }, function (j) { asg.disabled = false; flash(out, j.message || (j.ok ? (asg.value ? 'Assigned' : 'Unassigned') : 'Failed'), j.ok); }); });
   // Status — update the header pill LIVE (no reload). Colours mirror the PHP map.
   var STATUS_COLORS = { open: '#0058E6', pending: '#C2410C', resolved: '#1F9D6B', closed: '#6B6B76' };
   var st = document.getElementById('crm-status'); if (st) st.addEventListener('change', function () {
@@ -349,15 +350,32 @@ $bk = $d['booking'] ?? ($case['booking'] ?? []);
   var cid = <?= (int) ($conv['id'] ?? 0) ?>, csrf = '<?= htmlspecialchars((string) ($d['csrf'] ?? '')) ?>';
   var sendBtn = document.getElementById('crm-chat-send'), body = document.getElementById('crm-chat-body'), out = document.getElementById('crm-chat-result'), takeBtn = document.getElementById('crm-chat-takeover');
   function postForm(url, data, cb) { var b = new URLSearchParams(); b.append('csrf_token', csrf); Object.keys(data).forEach(function (k) { b.append(k, data[k]); }); fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrf }, body: b.toString() }).then(function (r) { return r.json(); }).then(cb).catch(function () { cb({ status: false, message: 'Network error' }); }); }
+  // Append a sent STAFF bubble to the thread + scroll to it (no reload).
+  function appendStaffBubble(text) {
+    var thread = document.getElementById('crm-thread'); if (!thread) return;
+    var empty = thread.querySelector('.h-full'); if (empty) empty.remove(); // clear "no messages" state
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var d = new Date(), ts = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    var row = document.createElement('div'); row.className = 'crm-row-c me';
+    var wrap = document.createElement('div'); wrap.style.maxWidth = '80%';
+    var meta = document.createElement('div'); meta.className = 'crm-meta text-right'; meta.textContent = 'Staff · ' + ts; wrap.appendChild(meta);
+    var bub = document.createElement('div'); bub.className = 'crm-bubble'; bub.setAttribute('style', 'background:#6D28D9;color:#fff'); bub.textContent = text; wrap.appendChild(bub);
+    row.appendChild(wrap); thread.appendChild(row);
+    thread.scrollTop = thread.scrollHeight;
+  }
   if (sendBtn) sendBtn.addEventListener('click', function () {
     var t = (body.value || '').trim(); if (!t) return;
     sendBtn.disabled = true; if (out) { out.textContent = 'Sending…'; out.className = 'text-[11px] text-gray-400'; }
     postForm('<?= root.admin ?>/support/desk/reply', { id: cid, text: t }, function (j) {
       sendBtn.disabled = false;
-      if (j.status || j.ok) { if (out) { out.textContent = '✓ Sent'; out.className = 'text-[11px] text-green-700'; } body.value = ''; setTimeout(function () { location.reload(); }, 500); }
-      else if (out) { out.textContent = j.message || 'Could not send'; out.className = 'text-[11px] text-red-600'; }
+      if (j.status || j.ok) {
+        if (out) { out.textContent = '✓ Sent'; out.className = 'text-[11px] text-green-700'; }
+        appendStaffBubble(t);
+        body.value = ''; body.style.height = 'auto';
+      } else if (out) { out.textContent = j.message || 'Could not send'; out.className = 'text-[11px] text-red-600'; }
     });
   });
+  // Takeover changes the handling state banner — a reload is the clean way to reflect it.
   if (takeBtn) takeBtn.addEventListener('click', function () { var mode = takeBtn.getAttribute('data-mode'); takeBtn.disabled = true; postForm('<?= root.admin ?>/support/desk/takeover', { id: cid, mode: mode }, function (j) { takeBtn.disabled = false; if (j.status || j.ok) { location.reload(); } else if (out) { out.textContent = j.message || 'Could not ' + mode; out.className = 'text-[11px] text-red-600'; } }); });
 })();
 <?php endif; ?>
