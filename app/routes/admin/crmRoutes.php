@@ -141,96 +141,82 @@ $router->get(admin . '/crm/inbox', function () use ($SECURE, $db) {
     if (!admin_can($db, 'crm_inbox', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
     if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
 
-    $me     = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
-    // Allow hyphens in the filter so tag:some-tag survives.
-    $filter = preg_replace('/[^a-z0-9_:\-]/', '', strtolower((string) ($_GET['filter'] ?? 'all')));
-    $where  = ['closed' => 0];
-    if ($filter === 'unassigned')      { $where['assigned_staff_id'] = null; }
-    elseif ($filter === 'mine')        { $where['assigned_staff_id'] = $me; }
-    elseif ($filter === 'needs_human') { $where['needs_human'] = 1; }
-    elseif (strpos($filter, 'channel:') === 0) {
-        $ch = substr($filter, 8);
-        if (in_array($ch, ['web', 'whatsapp', 'telegram', 'messenger', 'email'], true)) { $where['channel'] = $ch; }
-    } elseif (strpos($filter, 'tag:') === 0 && function_exists('crm_tag_normalise')) {
-        // Tag filter: conversations whose linked case carries this tag.
-        $tag = crm_tag_normalise(substr($filter, 4));
-        $convIds = [];
-        if ($tag !== '') {
-            try {
-                $refs = $db->select('crm_case_tags', ['case_ref'], ['tag' => $tag]) ?: [];
-                $refList = array_values(array_unique(array_map(fn($r) => (string) $r['case_ref'], $refs)));
-                if ($refList) {
-                    $cs = $db->select('crm_cases', ['conv_id'], ['AND' => ['case_ref' => $refList, 'conv_id[!]' => null]]) ?: [];
-                    $convIds = array_values(array_filter(array_map(fn($r) => (int) $r['conv_id'], $cs)));
-                }
-            } catch (\Throwable $e) { error_log('[crm] inbox tag filter: ' . $e->getMessage()); }
-        }
-        // No match => force an empty result (id IN empty set).
-        $where['id'] = $convIds ?: [-1];
-    }
-    $where['ORDER'] = ['last_at' => 'DESC'];
-    $where['LIMIT'] = 100;
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    // The REAL care queue: open tickets + inbound emails + genuine chat hand-offs,
+    // each resolved to a named customer + booking + a tracked Case ID. The old
+    // inbox listed raw gia_conversations (bot log) — replaced by crm_queue_items.
+    $allowed = ['all', 'tickets', 'emails', 'chats', 'unassigned', 'mine', 'breaching'];
+    $filter  = in_array((string) ($_GET['filter'] ?? 'all'), $allowed, true) ? (string) $_GET['filter'] : 'all';
 
-    $rows = [];
-    try {
-        $rows = $db->select('gia_conversations', [
-            'id', 'channel', 'channel_user_id', 'last_message', 'last_at',
-            'needs_human', 'staff_active', 'assigned_staff_id', 'case_ref', 'user_id',
-        ], $where) ?: [];
-    } catch (\Throwable $e) { error_log('[crm] inbox list: ' . $e->getMessage()); }
+    // ONE conversation per customer-contact (groups a WhatsApp number's many
+    // messages into a single thread, rolls up tickets/emails/chats of one person).
+    $convos = function_exists('crm_queue_conversations') ? crm_queue_conversations($db, $filter, $me, 200) : [];
+    $counts = function_exists('crm_queue_counts') ? crm_queue_counts($db) : ['tickets' => 0, 'emails' => 0, 'chats' => 0, 'breaching' => 0];
 
-    // EMAIL-origin cases have NO gia_conversation (conv_id IS NULL), so the select
-    // above misses them — a received email would never show in the inbox. Merge
-    // those cases in as synthetic rows (id=0 → the view links them by case_ref to
-    // /crm/case/ref/{REF}). Honour the active filter so they don't leak past it.
-    if (!in_array($filter, ['needs_human'], true) && strpos($filter, 'channel:') !== 0 || $filter === 'channel:email') {
-        try {
-            $ecWhere = ['AND' => ['origin' => 'email', 'conv_id' => null, 'status[!]' => ['closed']]];
-            if ($filter === 'unassigned')   { $ecWhere['AND']['owner_staff_id'] = null; }
-            elseif ($filter === 'mine')     { $ecWhere['AND']['owner_staff_id'] = $me; }
-            elseif (strpos($filter, 'tag:') === 0 && function_exists('crm_tag_normalise')) {
-                $tag = crm_tag_normalise(substr($filter, 4));
-                $refs = $tag !== '' ? array_column($db->select('crm_case_tags', ['case_ref'], ['tag' => $tag]) ?: [], 'case_ref') : [];
-                $ecWhere['AND']['case_ref'] = $refs ?: ['__none__'];
-            }
-            $ecWhere['ORDER'] = ['updated_at' => 'DESC'];
-            $ecWhere['LIMIT'] = 100;
-            $emailCases = $db->select('crm_cases',
-                ['case_ref', 'subject', 'contact_email', 'owner_staff_id', 'channel', 'updated_at'], $ecWhere) ?: [];
-            foreach ($emailCases as $ec) {
-                $rows[] = [
-                    'id' => 0, 'channel' => (string) ($ec['channel'] ?? 'email'),
-                    'channel_user_id' => (string) ($ec['contact_email'] ?? ''),
-                    'last_message' => (string) ($ec['subject'] ?? '(no subject)'),
-                    'last_at' => (string) ($ec['updated_at'] ?? ''),
-                    'needs_human' => 0, 'staff_active' => 0,
-                    'assigned_staff_id' => (string) ($ec['owner_staff_id'] ?? ''),
-                    'case_ref' => (string) ($ec['case_ref'] ?? ''), 'user_id' => '',
-                ];
-            }
-            // Keep newest-first across the merged set.
-            usort($rows, fn($a, $b) => strcmp((string) ($b['last_at'] ?? ''), (string) ($a['last_at'] ?? '')));
-        } catch (\Throwable $e) { error_log('[crm] inbox email-cases merge: ' . $e->getMessage()); }
-    }
-
-    // Tags per listed case (for row chips) + the global tag list (for the filter).
+    // Tags per conversation — keyed on each group's primary case_ref.
     $rowTags = [];
-    foreach ($rows as $rr) {
-        $cr = (string) ($rr['case_ref'] ?? '');
+    foreach ($convos as $g) {
+        $cr = (string) ($g['primary_case'] ?? '');
         if ($cr !== '' && function_exists('crm_case_tags')) { $rowTags[$cr] = crm_case_tags($db, $cr); }
     }
     $crmInbox = [
-        'rows' => $rows, 'filter' => $filter, 'me' => $me,
+        'convos' => $convos, 'counts' => $counts, 'filter' => $filter, 'me' => $me,
         'can_edit' => admin_can($db, 'crm_inbox', 'edit'),
+        'can_email' => admin_can($db, 'crm_email', 'edit'),
         'row_tags' => $rowTags,
-        'all_tags' => function_exists('crm_tags_all') ? crm_tags_all($db, 40) : [],
         'saved_views' => function_exists('crm_views_for') ? crm_views_for($db, $me) : [],
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
-    $title = 'CRM Inbox';
+    $title = 'Care Inbox';
     require_once views . "includes/header.php";
     require_once views . "admin/crm/inbox.php";
     require_once views . "includes/footer.php";
+});
+
+// ================================ CASES LIST ================================
+// The unified tracking screen: every conversation (any channel) as a Case, with
+// customer, channel, owner, status and response/resolution timing — "who handled
+// what, who solved it and when". Previously /admin/crm/cases was a 404.
+$router->get(admin . '/crm/cases', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    if (!admin_can($db, 'crm_cases', 'view') && !admin_can($db, 'crm_inbox', 'view')) { header('Location: ' . root . admin . '/crm'); exit; }
+    if (function_exists('crm_case_ensure_schema')) { crm_case_ensure_schema($db); }
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    $allowed = ['all', 'open', 'pending', 'resolved', 'closed', 'unassigned', 'mine'];
+    $filter  = in_array((string) ($_GET['filter'] ?? 'all'), $allowed, true) ? (string) $_GET['filter'] : 'all';
+    $q = trim((string) ($_GET['q'] ?? ''));
+    $crmCases = [
+        'cases'  => function_exists('crm_cases_list') ? crm_cases_list($db, $filter, $me, $q, 300) : [],
+        'counts' => function_exists('crm_cases_counts') ? crm_cases_counts($db) : [],
+        'filter' => $filter, 'q' => $q, 'me' => $me,
+        'can_merge' => admin_can($db, 'crm_cases', 'edit'),
+        'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
+    ];
+    $title = 'Cases';
+    require_once views . "includes/header.php";
+    require_once views . "admin/crm/cases.php";
+    require_once views . "includes/footer.php";
+});
+
+// POST merge cases — fold loser cases into a survivor (one conversation). JSON.
+// crm_cases.edit + CSRF. Combines email + ticket + chat for the same issue, or a
+// WhatsApp number split across several cases, into one tracked thread.
+$router->post(admin . '/crm/cases/merge', function () use ($SECURE, $db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired. Refresh and retry.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_cases', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $survivor = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['survivor'] ?? '')));
+    $losersRaw = $_POST['losers'] ?? '';
+    $losers = is_array($losersRaw) ? $losersRaw : array_filter(array_map('trim', explode(',', (string) $losersRaw)));
+    $losers = array_map(fn($r) => preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) $r)), $losers);
+    $me = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($survivor === '' || empty($losers) || !function_exists('crm_cases_merge')) { echo json_encode(['ok' => false, 'message' => 'Pick a survivor case + at least one to merge in.']); return; }
+    $res = crm_cases_merge($db, $survivor, $losers, $me);
+    echo json_encode(['ok' => !empty($res['ok']), 'merged' => $res['merged'] ?? 0, 'survivor' => $survivor,
+        'message' => !empty($res['ok']) ? ($res['merged'] . ' case(s) merged into ' . $survivor) : ('Could not merge' . (!empty($res['reason']) ? ' — ' . $res['reason'] : '') . '.')]);
 });
 
 // ---- Saved inbox views (per agent) ----

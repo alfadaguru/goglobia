@@ -351,6 +351,158 @@ if (!function_exists('crm_case_get')) {
     }
 }
 
+if (!function_exists('crm_case_first_response')) {
+    /**
+     * First STAFF response on a case (the first participant action that is a real
+     * reply/takeover, not a passive 'viewed'/'opened'). Returns the datetime or ''.
+     * Powers "staff response time" tracking.
+     */
+    function crm_case_first_response($db, string $caseRef): string
+    {
+        try {
+            $row = $db->get('crm_case_participants', ['created_at'], [
+                'AND' => ['case_ref' => $caseRef, 'action' => ['replied', 'resolved', 'takeover', 'assigned', 'note']],
+                'ORDER' => ['id' => 'ASC'],
+            ]);
+            return $row ? (string) $row['created_at'] : '';
+        } catch (\Throwable $e) { return ''; }
+    }
+}
+
+if (!function_exists('crm_cases_list')) {
+    /**
+     * The unified CASE LIST — every tracked conversation (any channel), newest-first,
+     * with the customer, origin channel, owner, and computed timing (first response +
+     * resolution). This is the tracking screen: "who handled what, who solved it and
+     * when". $filter: all|open|pending|resolved|closed|unassigned|mine. Fail-soft.
+     */
+    function crm_cases_list($db, string $filter = 'all', string $me = '', string $q = '', int $limit = 200): array
+    {
+        $out = [];
+        try {
+            crm_case_ensure_schema($db);
+            $where = [];
+            if (in_array($filter, ['open', 'pending', 'resolved', 'closed'], true)) { $where['status'] = $filter; }
+            elseif ($filter === 'unassigned') { $where['OR'] = ['owner_staff_id' => null, 'owner_staff_id' => '']; }
+            elseif ($filter === 'mine' && $me !== '') { $where['owner_staff_id'] = $me; }
+            if ($q !== '') {
+                $where['OR #search'] = [
+                    'case_ref[~]' => $q, 'contact_name[~]' => $q, 'contact_email[~]' => $q,
+                    'contact_phone[~]' => $q, 'subject[~]' => $q, 'booking_invoice[~]' => $q,
+                ];
+            }
+            $where['ORDER'] = ['updated_at' => 'DESC'];
+            $where['LIMIT'] = $limit;
+            $rows = $db->select('crm_cases',
+                ['case_ref', 'subject', 'contact_name', 'contact_email', 'contact_phone', 'contact_user_id',
+                 'channel', 'origin', 'conv_id', 'ticket_id', 'booking_invoice', 'priority', 'status',
+                 'owner_staff_id', 'resolved_by', 'resolved_at', 'created_at', 'updated_at'], $where) ?: [];
+            foreach ($rows as $r) {
+                $ref = (string) $r['case_ref'];
+                $first = crm_case_first_response($db, $ref);
+                $created = (string) ($r['created_at'] ?? '');
+                $respMins = ($first !== '' && $created !== '') ? max(0, (int) round((strtotime($first) - strtotime($created)) / 60)) : null;
+                $resMins  = (!empty($r['resolved_at']) && $created !== '') ? max(0, (int) round((strtotime((string) $r['resolved_at']) - strtotime($created)) / 60)) : null;
+                // The screen to open this case (chat→conv route, else case-ref route).
+                $url = !empty($r['conv_id'])
+                    ? (root . admin . '/crm/case/' . (int) $r['conv_id'])
+                    : (root . admin . '/crm/case/ref/' . rawurlencode($ref));
+                $out[] = array_merge($r, [
+                    'first_response_at' => $first,
+                    'response_mins' => $respMins,
+                    'resolution_mins' => $resMins,
+                    'url' => $url,
+                    'tags' => function_exists('crm_case_tags') ? crm_case_tags($db, $ref) : [],
+                ]);
+            }
+        } catch (\Throwable $e) { error_log('crm_cases_list: ' . $e->getMessage()); }
+        return $out;
+    }
+}
+
+if (!function_exists('crm_cases_counts')) {
+    /** Status counts for the cases-list filter chips. */
+    function crm_cases_counts($db): array
+    {
+        $c = ['all' => 0, 'open' => 0, 'pending' => 0, 'resolved' => 0, 'closed' => 0, 'unassigned' => 0];
+        try {
+            $c['all'] = (int) $db->count('crm_cases', ['case_ref[!]' => null]);
+            foreach (['open', 'pending', 'resolved', 'closed'] as $s) { $c[$s] = (int) $db->count('crm_cases', ['status' => $s]); }
+            $c['unassigned'] = (int) $db->count('crm_cases', ['AND' => ['status' => ['open', 'pending'], 'OR' => ['owner_staff_id' => null, 'owner_staff_id' => '']]]);
+        } catch (\Throwable $e) {}
+        return $c;
+    }
+}
+
+if (!function_exists('crm_cases_merge')) {
+    /**
+     * MERGE multiple cases into ONE conversation. Folds each loser case's touchpoints
+     * — its ticket link, chat conv, email messages, tags and participant trail — into
+     * the survivor, then closes the loser (status 'closed', pointer note). This is how
+     * a WhatsApp number split across 3 cases, or an email + ticket + chat for the same
+     * issue, become one tracked thread. Returns ['ok','merged'=>n,'survivor'=>ref].
+     *
+     * $survivorRef: the case to keep. $loserRefs: array of case_refs to fold in.
+     */
+    function crm_cases_merge($db, string $survivorRef, array $loserRefs, string $staffId = ''): array
+    {
+        $survivorRef = trim($survivorRef);
+        $out = ['ok' => false, 'merged' => 0, 'survivor' => $survivorRef, 'reason' => ''];
+        if ($survivorRef === '') { $out['reason'] = 'no survivor'; return $out; }
+        try {
+            crm_case_ensure_schema($db);
+            $survivor = $db->get('crm_cases', '*', ['case_ref' => $survivorRef]);
+            if (!$survivor) { $out['reason'] = 'survivor not found'; return $out; }
+            foreach ($loserRefs as $loserRef) {
+                $loserRef = trim((string) $loserRef);
+                if ($loserRef === '' || $loserRef === $survivorRef) { continue; }
+                $loser = $db->get('crm_cases', '*', ['case_ref' => $loserRef]);
+                if (!$loser) { continue; }
+                // Re-point touchpoints that key off case_ref to the survivor.
+                try { $db->update('crm_email_messages', ['case_ref' => $survivorRef], ['case_ref' => $loserRef]); } catch (\Throwable $e) {}
+                try { $db->update('tickets', ['case_ref' => $survivorRef], ['case_ref' => $loserRef]); } catch (\Throwable $e) {}
+                try { $db->update('gia_conversations', ['case_ref' => $survivorRef], ['case_ref' => $loserRef]); } catch (\Throwable $e) {}
+                // Move tags (ignore dupes) + the participant history.
+                try {
+                    $tags = $db->select('crm_case_tags', ['tag'], ['case_ref' => $loserRef]) ?: [];
+                    foreach ($tags as $t) {
+                        $tag = (string) $t['tag'];
+                        if (!$db->has('crm_case_tags', ['AND' => ['case_ref' => $survivorRef, 'tag' => $tag]])) {
+                            $db->update('crm_case_tags', ['case_ref' => $survivorRef], ['AND' => ['case_ref' => $loserRef, 'tag' => $tag]]);
+                        } else {
+                            $db->delete('crm_case_tags', ['AND' => ['case_ref' => $loserRef, 'tag' => $tag]]);
+                        }
+                    }
+                } catch (\Throwable $e) {}
+                try { $db->update('crm_case_participants', ['case_ref' => $survivorRef], ['case_ref' => $loserRef]); } catch (\Throwable $e) {}
+                // If the survivor lacks a booking/contact the loser has, inherit it.
+                $patch = [];
+                foreach (['booking_invoice', 'contact_email', 'contact_phone', 'contact_user_id', 'contact_name'] as $f) {
+                    if (empty($survivor[$f]) && !empty($loser[$f])) { $patch[$f] = $loser[$f]; $survivor[$f] = $loser[$f]; }
+                }
+                if ($patch) { try { $db->update('crm_cases', $patch, ['case_ref' => $survivorRef]); } catch (\Throwable $e) {} }
+                // Close the loser with a pointer.
+                try {
+                    $db->update('crm_cases', [
+                        'status' => 'closed', 'closed_by' => $staffId !== '' ? $staffId : null,
+                        'closed_at' => date('Y-m-d H:i:s'), 'subject' => '↳ merged into ' . $survivorRef,
+                        'updated_at' => date('Y-m-d H:i:s'),
+                    ], ['case_ref' => $loserRef]);
+                } catch (\Throwable $e) {}
+                // Audit on the survivor's trail.
+                if (function_exists('crm_case_participant_add') && $staffId !== '') {
+                    crm_case_participant_add($db, $survivorRef, $staffId, 'merged', 'Merged ' . $loserRef . ' into this case');
+                }
+                $out['merged']++;
+            }
+            try { $db->update('crm_cases', ['updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $survivorRef]); } catch (\Throwable $e) {}
+            $out['ok'] = $out['merged'] > 0;
+            if (!$out['ok'] && $out['reason'] === '') { $out['reason'] = 'nothing to merge'; }
+        } catch (\Throwable $e) { error_log('crm_cases_merge: ' . $e->getMessage()); $out['reason'] = 'error'; }
+        return $out;
+    }
+}
+
 if (!function_exists('crm_case_auto_assign')) {
     /**
      * Auto-assign a case to the least-loaded ONLINE agent eligible to work the inbox

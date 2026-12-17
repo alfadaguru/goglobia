@@ -217,6 +217,7 @@ require_once 'app/lib/notify_heartbeat.php'; // fallback scheduler: runs due not
 // (support_roles/support_staff) was removed in the Employee RBAC consolidation (S3).
 require_once 'app/lib/support/livedesk.php'; // Customer Support — Phase 2 Live Chat Desk engine (channel-aware staff reply/takeover)
 require_once 'app/lib/crm/cases.php';        // Care CRM — Phase B case engine (Case IDs + staff-involvement/resolution tracking)
+require_once 'app/lib/crm/queue.php';        // Care CRM — unified inbox queue (tickets + emails + chat hand-offs → one Case ID each)
 require_once 'app/lib/crm/mailbox.php';      // Care CRM — Phase C shared-mailbox engine (IMAP receive + threading)
 require_once 'app/lib/crm/reports.php';      // Care CRM — reporting/analytics (read-only over cases/participants/tickets)
 require_once 'app/lib/crm/csat.php';         // Care CRM — CSAT satisfaction survey (token-scoped public rating)
