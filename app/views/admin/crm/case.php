@@ -52,7 +52,28 @@ $actLabel = [
           <?php endif; ?>
         </div>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
+        <?php if (!empty($d['can_edit']) && $ref): $curPrio = (string) ($case['priority'] ?? 'normal'); ?>
+          <!-- Assign -->
+          <select id="crm-assign" class="text-xs border border-gray-200 rounded-lg px-2 py-2 text-gray-700" title="Assign to a staff member">
+            <option value="">Unassigned</option>
+            <?php foreach (($d['staff'] ?? []) as $s): ?>
+              <option value="<?= htmlspecialchars($s['id']) ?>" <?= ((string) ($case['owner_staff_id'] ?? '') === $s['id']) ? 'selected' : '' ?>><?= htmlspecialchars($s['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+          <!-- Status -->
+          <select id="crm-status" class="text-xs border border-gray-200 rounded-lg px-2 py-2 text-gray-700" title="Change status">
+            <?php foreach (['open' => 'Open', 'pending' => 'Pending', 'resolved' => 'Resolved', 'closed' => 'Closed'] as $sv => $sl): ?>
+              <option value="<?= $sv ?>" <?= $status === $sv ? 'selected' : '' ?>><?= $sl ?></option>
+            <?php endforeach; ?>
+          </select>
+          <!-- Priority -->
+          <select id="crm-priority" class="text-xs border border-gray-200 rounded-lg px-2 py-2 text-gray-700" title="Change priority">
+            <?php foreach (['low' => 'Low', 'normal' => 'Normal', 'high' => 'High', 'urgent' => 'Urgent'] as $pv => $pl): ?>
+              <option value="<?= $pv ?>" <?= $curPrio === $pv ? 'selected' : '' ?>><?= $pl ?></option>
+            <?php endforeach; ?>
+          </select>
+        <?php endif; ?>
         <?php if (!empty($d['macros'])): ?>
           <select id="crm-macro" class="text-xs border border-gray-200 rounded-lg px-2 py-2 text-gray-600">
             <option value="">Apply macro…</option>
@@ -62,6 +83,7 @@ $actLabel = [
         <?php if (!empty($d['can_resolve']) && $ref && $status !== 'resolved'): ?>
           <button id="crm-resolve" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#1F9D6B">Mark resolved</button>
         <?php endif; ?>
+        <span id="crm-action-result" class="text-xs"></span>
       </div>
     </div>
   </div>
@@ -83,6 +105,68 @@ $actLabel = [
           <div class="max-w-[85%] rounded-xl px-3 py-2 text-sm <?= $bubble ?>"><?= nl2br(htmlspecialchars((string) ($m['text'] ?? ''))) ?></div>
         </div>
       <?php endforeach; endif; ?>
+
+      <!-- Chat workspace: take over + reply to a GIA/web/WhatsApp/etc. chat RIGHT HERE -->
+      <?php if (!empty($d['is_chat'])): $cid = (int) ($conv['id'] ?? 0); ?>
+        <div class="border-t border-gray-100 pt-3 mt-3" id="crm-chat">
+          <?php if (empty($d['can_chat'])): ?>
+            <div class="text-xs text-gray-400">You don't have permission to reply to live chats. (Needs the Live Desk grant.)</div>
+          <?php else: ?>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs <?= !empty($d['staff_active']) ? 'text-green-700' : 'text-gray-500' ?>" id="crm-chat-state">
+                <?= !empty($d['staff_active']) ? '🟢 You/your team have taken this chat over from GIA' : 'GIA is currently handling this chat' ?>
+              </span>
+              <button type="button" id="crm-chat-takeover" data-mode="<?= !empty($d['staff_active']) ? 'release' : 'take' ?>"
+                      class="text-xs font-semibold px-3 py-1.5 rounded-lg <?= !empty($d['staff_active']) ? 'border border-gray-200 text-gray-700' : 'text-white' ?>"
+                      style="<?= !empty($d['staff_active']) ? '' : 'background:#C2410C' ?>">
+                <?= !empty($d['staff_active']) ? 'Release back to GIA' : 'Take over chat' ?>
+              </button>
+            </div>
+            <textarea id="crm-chat-body" rows="2" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Reply to the customer…"></textarea>
+            <div class="flex items-center gap-2 mt-1.5">
+              <button type="button" id="crm-chat-send" class="text-sm font-semibold px-4 py-2 rounded-lg text-white" style="background:#6D4AE0">Send reply</button>
+              <span id="crm-chat-result" class="text-xs"></span>
+            </div>
+            <p class="text-[11px] text-gray-400 mt-1">Sends to the customer on their channel (<?= htmlspecialchars((string) ($conv['channel'] ?? 'web')) ?>) via the Live Desk — logged on this case.</p>
+          <?php endif; ?>
+        </div>
+        <?php if (!empty($d['can_chat'])): ?>
+        <script>
+        (function () {
+          var cid = <?= $cid ?>, csrf = '<?= htmlspecialchars((string) ($d['csrf'] ?? '')) ?>';
+          var sendBtn = document.getElementById('crm-chat-send'),
+              body = document.getElementById('crm-chat-body'),
+              out = document.getElementById('crm-chat-result'),
+              takeBtn = document.getElementById('crm-chat-takeover'),
+              stateEl = document.getElementById('crm-chat-state');
+          function postForm(url, data, cb) {
+            var b = new URLSearchParams(); b.append('csrf_token', csrf);
+            Object.keys(data).forEach(function (k) { b.append(k, data[k]); });
+            fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrf }, body: b.toString() })
+              .then(function (r) { return r.json(); }).then(cb).catch(function () { cb({ status: false, message: 'Network error' }); });
+          }
+          if (sendBtn) sendBtn.addEventListener('click', function () {
+            var t = (body.value || '').trim(); if (!t) return;
+            sendBtn.disabled = true; out.textContent = 'Sending…'; out.className = 'text-xs text-gray-400';
+            postForm('<?= root.admin ?>/support/desk/reply', { id: cid, text: t }, function (j) {
+              sendBtn.disabled = false;
+              if (j.status || j.ok) { out.textContent = '✓ Sent'; out.className = 'text-xs text-green-700'; body.value = ''; setTimeout(function(){ location.reload(); }, 600); }
+              else { out.textContent = j.message || 'Could not send'; out.className = 'text-xs text-red-600'; }
+            });
+          });
+          if (takeBtn) takeBtn.addEventListener('click', function () {
+            var mode = takeBtn.getAttribute('data-mode');
+            takeBtn.disabled = true;
+            postForm('<?= root.admin ?>/support/desk/takeover', { id: cid, mode: mode }, function (j) {
+              takeBtn.disabled = false;
+              if (j.status || j.ok) { location.reload(); }
+              else { out.textContent = j.message || 'Could not ' + mode; out.className = 'text-xs text-red-600'; }
+            });
+          });
+        })();
+        </script>
+        <?php endif; ?>
+      <?php endif; ?>
     </div>
 
     <!-- Email thread + reply (only when the case has email) -->
@@ -122,21 +206,34 @@ $actLabel = [
     </div>
     <?php endif; ?>
 
-    <!-- People involved -->
+    <!-- Internal notes + activity trail (staff-only) -->
     <div class="bg-white border border-gray-100 rounded-xl p-5">
-      <h2 class="text-sm font-semibold text-gray-900 mb-3">People involved</h2>
+      <h2 class="text-sm font-semibold text-gray-900 mb-3">Internal notes &amp; activity</h2>
+
+      <?php if (!empty($d['can_edit']) && $ref): ?>
+        <div class="mb-4">
+          <textarea id="crm-note-body" rows="2" class="w-full border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-2 text-sm" placeholder="Add an internal note for other staff (not sent to the customer)…"></textarea>
+          <div class="flex items-center gap-2 mt-1.5">
+            <button type="button" id="crm-note-add" class="text-xs font-semibold px-3 py-1.5 rounded-lg text-white" style="background:#B45309">Add note</button>
+            <span id="crm-note-result" class="text-xs"></span>
+          </div>
+        </div>
+      <?php endif; ?>
+
       <?php if (empty($parts)): ?>
         <div class="text-sm text-gray-400">No staff activity recorded yet.</div>
       <?php else: ?>
         <ol class="relative border-l border-gray-100 ml-2">
-          <?php foreach ($parts as $p): ?>
+          <?php foreach ($parts as $p): $isNote = ($p['action'] ?? '') === 'note'; ?>
             <li class="ml-4 pb-3">
-              <span class="absolute -left-[5px] w-2.5 h-2.5 rounded-full bg-violet-400"></span>
+              <span class="absolute -left-[5px] w-2.5 h-2.5 rounded-full <?= $isNote ? 'bg-amber-400' : 'bg-violet-400' ?>"></span>
               <div class="text-sm text-gray-800">
                 <strong><?= htmlspecialchars((string) ($p['staff_name'] ?: $p['staff_id'])) ?></strong>
                 <?= htmlspecialchars($actLabel[$p['action']] ?? $p['action']) ?>
               </div>
-              <?php if (!empty($p['detail'])): ?><div class="text-xs text-gray-500"><?= htmlspecialchars((string) $p['detail']) ?></div><?php endif; ?>
+              <?php if (!empty($p['detail'])): ?>
+                <div class="text-xs <?= $isNote ? 'text-gray-800 bg-amber-50 border border-amber-100 rounded px-2 py-1 mt-0.5 whitespace-pre-wrap' : 'text-gray-500' ?>"><?= htmlspecialchars((string) $p['detail']) ?></div>
+              <?php endif; ?>
               <div class="text-[10px] text-gray-400"><?= htmlspecialchars((string) $p['created_at']) ?></div>
             </li>
           <?php endforeach; ?>
@@ -204,6 +301,58 @@ $actLabel = [
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j && j.ok) { location.reload(); } else { alert((j && j.message) || 'Macro failed.'); sel.disabled = false; sel.value = ''; } })
       .catch(function () { alert('Network error.'); sel.disabled = false; });
+  });
+})();
+
+// Case actions: assign / status / priority / internal note — all post + reflect.
+(function () {
+  var CSRF = <?= json_encode((string) ($d['csrf'] ?? '')) ?>, REF = <?= json_encode((string) $ref) ?>;
+  var out = document.getElementById('crm-action-result');
+  function flash(el, msg, good) { if (!el) return; el.textContent = msg; el.className = 'text-xs ' + (good ? 'text-green-700' : 'text-red-600'); }
+  function action(url, extra, before, done) {
+    var fd = new FormData(); fd.append('csrf_token', CSRF); fd.append('case_ref', REF);
+    Object.keys(extra).forEach(function (k) { fd.append(k, extra[k]); });
+    if (before) before();
+    fetch(url, { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(done)
+      .catch(function () { done({ ok: false, message: 'Network error' }); });
+  }
+  // Assign
+  var asg = document.getElementById('crm-assign');
+  if (asg) asg.addEventListener('change', function () {
+    asg.disabled = true;
+    action('<?= root.admin ?>/crm/case/assign', { to: asg.value }, null, function (j) {
+      asg.disabled = false; flash(out, j.message || (j.ok ? 'Assigned' : 'Failed'), j.ok);
+      if (j.ok) setTimeout(function () { location.reload(); }, 500);
+    });
+  });
+  // Status
+  var st = document.getElementById('crm-status');
+  if (st) st.addEventListener('change', function () {
+    st.disabled = true;
+    action('<?= root.admin ?>/crm/case/status', { status: st.value }, null, function (j) {
+      st.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok);
+      if (j.ok) setTimeout(function () { location.reload(); }, 500);
+    });
+  });
+  // Priority
+  var pr = document.getElementById('crm-priority');
+  if (pr) pr.addEventListener('change', function () {
+    pr.disabled = true;
+    action('<?= root.admin ?>/crm/case/priority', { priority: pr.value }, null, function (j) {
+      pr.disabled = false; flash(out, j.message || (j.ok ? 'Updated' : 'Failed'), j.ok);
+      if (j.ok) setTimeout(function () { location.reload(); }, 500);
+    });
+  });
+  // Internal note
+  var nb = document.getElementById('crm-note-add'), nbody = document.getElementById('crm-note-body'), nres = document.getElementById('crm-note-result');
+  if (nb) nb.addEventListener('click', function () {
+    var t = (nbody.value || '').trim(); if (!t) return;
+    nb.disabled = true; flash(nres, 'Saving…', true); nres.className = 'text-xs text-gray-400';
+    action('<?= root.admin ?>/crm/case/note', { note: t }, null, function (j) {
+      nb.disabled = false;
+      if (j.ok) { nbody.value = ''; flash(nres, '✓ Note added', true); setTimeout(function () { location.reload(); }, 500); }
+      else { flash(nres, j.message || 'Could not add note', false); }
+    });
   });
 })();
 

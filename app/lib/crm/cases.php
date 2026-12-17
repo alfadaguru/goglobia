@@ -331,6 +331,112 @@ if (!function_exists('crm_case_resolve')) {
     }
 }
 
+if (!function_exists('crm_case_note')) {
+    /**
+     * Add an INTERNAL note to a case — visible to all staff on the case (in the
+     * participant trail), never sent to the customer. The core "add notes for other
+     * staff to see" action. Returns bool.
+     */
+    function crm_case_note($db, string $caseRef, string $staffId, string $note): bool
+    {
+        $note = trim($note);
+        if ($caseRef === '' || $staffId === '' || $note === '') { return false; }
+        try {
+            crm_case_ensure_schema($db);
+            if (!$db->has('crm_cases', ['case_ref' => $caseRef])) { return false; }
+            crm_case_participant_add($db, $caseRef, $staffId, 'note', $note);
+            $db->update('crm_cases', ['updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $caseRef]);
+            return true;
+        } catch (\Throwable $e) { error_log('crm_case_note: ' . $e->getMessage()); return false; }
+    }
+}
+
+if (!function_exists('crm_case_assign')) {
+    /**
+     * Assign (or re-assign) a case to a staff member — sets owner_staff_id and logs
+     * an 'assigned' trail entry naming who did it + to whom. Pass $toStaffId='' to
+     * unassign. Returns bool.
+     */
+    function crm_case_assign($db, string $caseRef, string $toStaffId, string $byStaffId): bool
+    {
+        if ($caseRef === '') { return false; }
+        try {
+            crm_case_ensure_schema($db);
+            if (!$db->has('crm_cases', ['case_ref' => $caseRef])) { return false; }
+            $db->update('crm_cases', ['owner_staff_id' => $toStaffId !== '' ? $toStaffId : null, 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $caseRef]);
+            $toName = '';
+            if ($toStaffId !== '') {
+                try { $u = $db->get('users', ['first_name', 'last_name'], ['user_id' => $toStaffId]); if ($u) { $toName = trim(((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? ''))); } } catch (\Throwable $e) {}
+            }
+            $detail = $toStaffId === '' ? 'unassigned' : ('assigned to ' . ($toName !== '' ? $toName : $toStaffId));
+            crm_case_participant_add($db, $caseRef, $byStaffId !== '' ? $byStaffId : ($toStaffId ?: 'system'), 'assigned', $detail);
+            return true;
+        } catch (\Throwable $e) { error_log('crm_case_assign: ' . $e->getMessage()); return false; }
+    }
+}
+
+if (!function_exists('crm_case_set_status')) {
+    /**
+     * Change a case's status (open|pending|resolved|closed) + log it. Resolving goes
+     * through crm_case_resolve (stamps resolved_by/at); reopening clears the stamp.
+     * Returns bool.
+     */
+    function crm_case_set_status($db, string $caseRef, string $status, string $staffId): bool
+    {
+        $status = strtolower(trim($status));
+        if ($caseRef === '' || !in_array($status, ['open', 'pending', 'resolved', 'closed'], true)) { return false; }
+        try {
+            crm_case_ensure_schema($db);
+            $c = $db->get('crm_cases', ['status'], ['case_ref' => $caseRef]);
+            if (!$c) { return false; }
+            if ($status === 'resolved') { return crm_case_resolve($db, $caseRef, $staffId !== '' ? $staffId : 'system'); }
+            $now = date('Y-m-d H:i:s');
+            $patch = ['status' => $status, 'updated_at' => $now];
+            $action = 'status';
+            if ($status === 'closed') { $patch['closed_by'] = $staffId ?: null; $patch['closed_at'] = $now; $action = 'closed'; }
+            if ($status === 'open' && in_array((string) $c['status'], ['resolved', 'closed'], true)) {
+                // Reopen: clear the resolution stamp so timing/metrics stay honest.
+                $patch['resolved_by'] = null; $patch['resolved_at'] = null; $patch['closed_by'] = null; $patch['closed_at'] = null;
+                $action = 'reopened';
+            }
+            $db->update('crm_cases', $patch, ['case_ref' => $caseRef]);
+            crm_case_participant_add($db, $caseRef, $staffId !== '' ? $staffId : 'system', $action, 'status → ' . $status);
+            return true;
+        } catch (\Throwable $e) { error_log('crm_case_set_status: ' . $e->getMessage()); return false; }
+    }
+}
+
+if (!function_exists('crm_case_set_priority')) {
+    /** Change a case priority (low|normal|high|urgent) + log it. Returns bool. */
+    function crm_case_set_priority($db, string $caseRef, string $priority, string $staffId): bool
+    {
+        $priority = strtolower(trim($priority));
+        if ($caseRef === '' || !in_array($priority, ['low', 'normal', 'high', 'urgent'], true)) { return false; }
+        try {
+            crm_case_ensure_schema($db);
+            if (!$db->has('crm_cases', ['case_ref' => $caseRef])) { return false; }
+            $db->update('crm_cases', ['priority' => $priority, 'updated_at' => date('Y-m-d H:i:s')], ['case_ref' => $caseRef]);
+            crm_case_participant_add($db, $caseRef, $staffId !== '' ? $staffId : 'system', 'priority', 'priority → ' . $priority);
+            return true;
+        } catch (\Throwable $e) { error_log('crm_case_set_priority: ' . $e->getMessage()); return false; }
+    }
+}
+
+if (!function_exists('crm_staff_list')) {
+    /** Active staff/admins eligible to own a case (for the assign dropdown). */
+    function crm_staff_list($db): array
+    {
+        try {
+            $rows = $db->select('users', ['user_id', 'first_name', 'last_name', 'email'],
+                ['AND' => ['role' => ['admin', 'employee'], 'status' => 'active'], 'ORDER' => ['first_name' => 'ASC'], 'LIMIT' => 200]) ?: [];
+            return array_map(fn($u) => [
+                'id' => (string) $u['user_id'],
+                'name' => trim(((string) ($u['first_name'] ?? '')) . ' ' . ((string) ($u['last_name'] ?? ''))) ?: (string) $u['email'],
+            ], $rows);
+        } catch (\Throwable $e) { return []; }
+    }
+}
+
 if (!function_exists('crm_case_get')) {
     /** Fetch a case row + its participants (chronological). Null if not found. */
     function crm_case_get($db, string $caseRef): ?array

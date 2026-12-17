@@ -292,11 +292,21 @@ $router->get(admin . '/crm/case/([0-9]+)', function ($convId) use ($SECURE, $db)
             if ($dr) { $draft = ['subject' => (string) ($dr['subject'] ?? ''), 'body' => (string) ($dr['body_text'] ?? '')]; }
         } catch (\Throwable $e) { error_log('[crm] case emails: ' . $e->getMessage()); }
     }
+    // Chat workspace: a real conversation (web/WhatsApp/Telegram/Messenger GIA
+    // chat) can be answered + taken over RIGHT HERE via the existing Live Desk
+    // engine — so a support agent never has to leave the inbox. Gated support_desk.edit.
+    $isChat = !empty($conv['id']) && in_array((string) ($conv['channel'] ?? ''), ['web', 'whatsapp', 'telegram', 'messenger'], true);
+    $canChat = $isChat && admin_can($db, 'support_desk', 'edit');
+    $staffActive = !empty($conv['staff_active']);
+
     $crmCase = [
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
         'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
+        'can_edit' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),
+        'can_chat' => $canChat, 'is_chat' => $isChat, 'staff_active' => $staffActive,
+        'staff' => (admin_can($db, 'crm_cases', 'edit') && function_exists('crm_staff_list')) ? crm_staff_list($db) : [],
         'macros' => (admin_can($db, 'crm_inbox', 'edit') && function_exists('crm_macros_list')) ? crm_macros_list($db) : [],
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
@@ -341,7 +351,10 @@ $router->get(admin . '/crm/case/ref/([A-Za-z0-9\-]{4,40})', function ($ref) use 
         'conv' => $conv, 'case' => $case, 'messages' => $messages, 'me' => $me,
         'emails' => $emails, 'reply_to' => $replyTo, 'draft' => $draft,
         'can_resolve' => admin_can($db, 'crm_cases', 'edit'),
+        'can_edit' => admin_can($db, 'crm_cases', 'edit'),
         'can_email' => admin_can($db, 'crm_email', 'edit'),
+        'can_chat' => false, 'is_chat' => false, 'staff_active' => false,
+        'staff' => (admin_can($db, 'crm_cases', 'edit') && function_exists('crm_staff_list')) ? crm_staff_list($db) : [],
         'macros' => (admin_can($db, 'crm_inbox', 'edit') && function_exists('crm_macros_list')) ? crm_macros_list($db) : [],
         'csrf' => class_exists('CSRF') ? CSRF::getToken() : '',
     ];
@@ -786,4 +799,60 @@ $router->post(admin . '/crm/case/resolve', function () use ($SECURE, $db) {
         } catch (\Throwable $e) { error_log('[crm] csat request: ' . $e->getMessage()); }
     }
     echo json_encode(['ok' => $ok, 'message' => $ok ? 'Case resolved.' : 'Could not resolve.']);
+});
+
+// ---- Case actions a support agent takes IN the case: note / assign / status /
+// priority. All JSON POST, CSRF + crm_cases.edit, and all log to the participant
+// trail so other staff see who did what and when. ----
+$__crmCaseAction = function (callable $do) use ($db) {
+    ADMIN_AUTH();
+    header('Content-Type: application/json');
+    if (class_exists('CSRF') && method_exists('CSRF', 'validateToken')) {
+        if (!CSRF::validateToken((string) ($_POST['csrf_token'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Session expired. Refresh and retry.']); return; }
+    } else { echo json_encode(['ok' => false, 'message' => 'CSRF unavailable.']); return; }
+    if (!admin_can($db, 'crm_cases', 'edit')) { http_response_code(403); echo json_encode(['ok' => false, 'message' => 'Not allowed.']); return; }
+    $ref = preg_replace('/[^A-Z0-9\-]/', '', strtoupper((string) ($_POST['case_ref'] ?? '')));
+    $me  = function_exists('admin_staff_id') ? admin_staff_id($db) : '';
+    if ($ref === '') { echo json_encode(['ok' => false, 'message' => 'Missing case.']); return; }
+    echo json_encode($do($ref, $me));
+};
+
+// Add an internal note (staff-only; shows in the trail for other staff).
+$router->post(admin . '/crm/case/note', function () use ($SECURE, $db, $__crmCaseAction) {
+    $__crmCaseAction(function ($ref, $me) use ($db) {
+        $note = trim((string) ($_POST['note'] ?? ''));
+        if ($note === '' || !function_exists('crm_case_note')) { return ['ok' => false, 'message' => 'Write a note first.']; }
+        $ok = crm_case_note($db, $ref, $me, $note);
+        return ['ok' => $ok, 'message' => $ok ? 'Note added.' : 'Could not add note.'];
+    });
+});
+
+// Assign the case to a staff member (or '' to unassign).
+$router->post(admin . '/crm/case/assign', function () use ($SECURE, $db, $__crmCaseAction) {
+    $__crmCaseAction(function ($ref, $me) use ($db) {
+        $to = trim((string) ($_POST['to'] ?? ''));
+        if (!function_exists('crm_case_assign')) { return ['ok' => false, 'message' => 'Unavailable.']; }
+        $ok = crm_case_assign($db, $ref, $to, $me);
+        return ['ok' => $ok, 'message' => $ok ? ($to === '' ? 'Unassigned.' : 'Assigned.') : 'Could not assign.'];
+    });
+});
+
+// Change status (open|pending|resolved|closed).
+$router->post(admin . '/crm/case/status', function () use ($SECURE, $db, $__crmCaseAction) {
+    $__crmCaseAction(function ($ref, $me) use ($db) {
+        $status = strtolower(trim((string) ($_POST['status'] ?? '')));
+        if (!function_exists('crm_case_set_status')) { return ['ok' => false, 'message' => 'Unavailable.']; }
+        $ok = crm_case_set_status($db, $ref, $status, $me);
+        return ['ok' => $ok, 'message' => $ok ? ('Status → ' . $status) : 'Invalid status.'];
+    });
+});
+
+// Change priority (low|normal|high|urgent).
+$router->post(admin . '/crm/case/priority', function () use ($SECURE, $db, $__crmCaseAction) {
+    $__crmCaseAction(function ($ref, $me) use ($db) {
+        $p = strtolower(trim((string) ($_POST['priority'] ?? '')));
+        if (!function_exists('crm_case_set_priority')) { return ['ok' => false, 'message' => 'Unavailable.']; }
+        $ok = crm_case_set_priority($db, $ref, $p, $me);
+        return ['ok' => $ok, 'message' => $ok ? ('Priority → ' . $p) : 'Invalid priority.'];
+    });
 });
