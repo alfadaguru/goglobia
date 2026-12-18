@@ -79,9 +79,18 @@ if (!function_exists('flight_create_deferred_booking')) {
         // never applies to this non-agent gateway path).
         $ctx = is_array($draftData['pending_ctx'] ?? null) ? $draftData['pending_ctx'] : [];
 
-        // Delete the draft (replay / double-booking guard) now the row exists.
-        try { $db->delete('logs_bookings', ['hash' => $bookingHash]); }
-        catch (\Throwable $e) { error_log('flight_create_deferred_booking draft-delete: ' . $e->getMessage()); }
+        // KEEP THE DRAFT at payment-intent — do NOT delete it here. (Previously this
+        // deleted it, which dead-ended a retry: the customer opens the Paystack popup
+        // [this runs, draft gone], the popup fails/closes, they click Pay again →
+        // submitBooking() re-runs the pre-pay /revalidate, which looks the draft up by
+        // hash → "Booking draft not found. Please search again." — with no way to
+        // recover even though this unpaid row already exists.) The real double-booking
+        // guard is the invoice_id idempotency check at the top of this function (an
+        // existing row is reused, never duplicated), NOT the draft deletion — so
+        // keeping the draft is safe and lets a retry revalidate succeed. Stale drafts
+        // (paid or abandoned) are purged by the abandoned-booking sweep, which now
+        // also drops flight drafts older than its grace window — so this does not leak
+        // (drafts are tiny JSON rows and already accumulated harmlessly before this).
 
         // Record promo-code usage (idempotent per invoice).
         try {

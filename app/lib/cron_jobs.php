@@ -661,6 +661,23 @@ if (!function_exists('abandoned_booking_sweep')) {
             }
         }
 
+        // ── STALE BOOKING-DRAFT PURGE ───────────────────────────────────────────────
+        // Booking drafts (logs_bookings) are short-lived checkout scratch rows keyed by
+        // a 16-char hash. The flights deferred-payment path intentionally KEEPS its
+        // draft at payment-intent (so a retry's /revalidate still finds it — see
+        // flight_deferred_booking.php), which means the draft is no longer deleted at
+        // intent. Purge drafts older than the grace window here so they do not
+        // accumulate: by that age any real checkout has long since paid or been
+        // abandoned (its booking row is cancelled by the sweep above), so the draft is
+        // dead weight. Tiny JSON rows; best-effort (never block the sweep on failure).
+        $out['drafts_purged'] = 0;
+        try {
+            $del = $db->delete('logs_bookings', ['created_at[<]' => $cutoff]);
+            $out['drafts_purged'] = (is_object($del) && method_exists($del, 'rowCount')) ? (int) $del->rowCount() : 0;
+        } catch (\Throwable $e) {
+            error_log('abandoned_booking_sweep draft-purge: ' . $e->getMessage());
+        }
+
         return $out;
     }
 }
